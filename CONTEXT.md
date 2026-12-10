@@ -731,12 +731,12 @@ The maintainer plans the work in local notes (`docs/plans/`, not published). The
 
 **0.6: tablet experience** (next)
 
-- **Menu** (`viewer/`): last shard used, search and categories.
-- **Configurable floating button**: position, size and auto-hide.
-- **Automatic shard switching:** the tablet opens the shard tied to the app that comes to the foreground, using the existing `apps` (per-device setting).
-- Haptic feedback on taps (`navigator.vibrate`), per device.
-- **Fixed network name** (`main.js`): advertise `libreshard.local` over mDNS alongside the QRs. Android doesn't always resolve it, so the QRs stay the main way in.
-- **Optional HTTPS with a local certificate**, which also allows installing the viewer as a PWA (`manifest.webmanifest` and icons already exist).
+- **Menu** (`viewer/`): a "Recent" row with the last shards opened on that tablet, search (by name, description, author, apps and category) and category chips once the list grows. Categories come from a new optional `tags` field in the manifest, using the gallery's closed list; unknown values are dropped without rejecting the shard, and the panel editor lets the user pick them.
+- **Configurable floating button**: any of the four corners, normal or large, and an auto-hide that fades it out without moving or shrinking where it can be tapped. Shards learn which corner is taken (`Shard.corner`), so the shared CSS can leave that corner clear instead of always the top-left one.
+- **Automatic shard switching** (off by default, per device): when the foreground app changes, the tablet opens a shard whose `apps` match it. If the open shard already matches, nothing changes; otherwise the first match in menu order wins (favorites first). Shards without `apps` never open by themselves, and the tablet stays where it is when nothing matches. The PC only sends the shard's id, never the app's name.
+- **Haptic feedback** on taps, which is already on, becomes a per-device setting (shown only where `navigator.vibrate` exists).
+- **Fixed network name** shown under the QRs: `<pc-name>.local` if the system already advertises it (Windows 10/11 and Ubuntu do), otherwise `libreshard.local` over mDNS. Android doesn't always resolve it, so the QRs stay the main way in.
+- **Optional HTTPS with a local certificate**, which would allow installing the viewer as a PWA (`manifest.webmanifest` and icons already exist). A short test on Android and iPad decides first whether it ships in 0.6: it must work on both, never ask the tablet to trust an unrestricted certificate authority, and take a few guided steps at most. Otherwise it moves to research.
 
 **1.0: first stable version**
 

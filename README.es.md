@@ -217,7 +217,7 @@ timeline
         0.4 : Shards sin programar : Editor visual e importación de Stream Deck
         0.5 : Ecosistema de shards : Galería comunitaria y más idiomas
     section Siguiente
-        0.6 : Experiencia en la tablet : Menú mejorado, cambio automático y HTTPS
+        0.6 : Experiencia en la tablet : Menú mejorado, cambio automático y botón de menú configurable
     section Prevista
         1.0 : Primera versión estable : Firma y actualizaciones automáticas
     section Tentativa
