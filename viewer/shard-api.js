@@ -37,6 +37,15 @@
   const lang = (query.get('lang') || navigator.language || 'en').toLowerCase();
   const platform = query.get('os') || '';
 
+  // The corner the viewer's floating button covers on this device ('tl', 'tr', 'bl' or 'br') and how
+  // much room to leave there, in px. libreshard.css reads data-ls-corner and --ls-corner; a shard
+  // with its own styles can read Shard.corner and Shard.cornerSize. Opened on its own: top-left, 64.
+  const corner = ['tl', 'tr', 'bl', 'br'].includes(query.get('corner')) ? query.get('corner') : 'tl';
+  const size = parseInt(query.get('cornerSize'), 10);
+  const cornerSize = size >= 64 && size <= 128 ? size : 64;
+  document.documentElement.dataset.lsCorner = corner;
+  if (cornerSize !== 64) document.documentElement.style.setProperty('--ls-corner', cornerSize + 'px');
+
   // Optional translations: a shard may define window.SHARD_STRINGS = { en: {...}, es: {...} } (for
   // example in its own strings.js, loaded before this script). Lookup order: exact language, its
   // base ("pt" for "pt-br"), English, then the key itself.
@@ -62,6 +71,8 @@
   window.Shard = {
     lang,
     platform, // 'windows', 'linux', 'mac' or '' when unknown (the shard opened on its own)
+    corner, // the corner to leave clear for the floating button: 'tl', 'tr', 'bl' or 'br'
+    cornerSize, // and its size in px
     t,
     translate,
     press: (k) => send('press', k),

@@ -84,7 +84,8 @@ Follow these rules from docs/shards.md:
 - Nothing from the internet: no CDNs, web fonts, fetch or external images. Everything lives in the
   folder or is embedded.
 - Fill the whole screen with relative units (%, vw, vh, grid, flex) and work upright and sideways.
-- Keep the top-left corner (about 64 px) free for LibreShard's floating button.
+- Keep the corner of LibreShard's floating button free: Shard.corner says which ('tl', 'tr', 'bl'
+  or 'br'; top-left when it's missing) and Shard.cornerSize how many px (64 by default).
 - Make buttons at least 48 px and give them touch-action: none.
 - Use Shard.save() and Shard.load() instead of localStorage.
 - Set minAppVersion to "0.4.0".
@@ -136,8 +137,8 @@ Every time you change `manifest.json`, new keys need your approval again.
   names. The PC window lists shards it rejected, with the reason.
 - **It presses the wrong thing:** check the shortcut in the program's own list, and that the
   program is in front on the PC. Symbols follow the PC's keyboard layout.
-- **Buttons hide under the round floating button:** remind the assistant to keep the top-left
-  corner free.
+- **Buttons hide under the floating button:** remind the assistant to keep the corner in
+  `Shard.corner` free (top-left unless you moved the button in the tablet's settings).
 - **It looks wrong upright or sideways:** say which, and that it must use relative units.
 
 To see errors, open `http://localhost:7878/` in the PC's browser, enter the code from the Connect

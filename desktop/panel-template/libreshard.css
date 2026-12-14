@@ -15,7 +15,7 @@
   --ls-muted: #8ea6bf;
   --ls-gap: clamp(8px, 1.5vmin, 16px);
   --ls-radius: clamp(10px, 1.8vmin, 18px);
-  --ls-corner: 64px; /* the viewer's floating button covers the top-left corner */
+  --ls-corner: 64px; /* room for the viewer's floating button (shard-api.js sets more for a larger one) */
   --ls-font: system-ui, -apple-system, "Segoe UI", Roboto, Ubuntu, "Noto Sans", sans-serif;
   --ls-mono: ui-monospace, "Cascadia Mono", Consolas, "DejaVu Sans Mono", monospace;
   color-scheme: dark;
@@ -59,6 +59,15 @@ body {
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .ls-body { flex: 1; min-height: 0; }
+
+/* The floating button in another corner (data-ls-corner on <html>, set by the viewer through
+   shard-api.js). On the right, the header leaves its right end clear; at the bottom, the header
+   moves below the body, so the corner it keeps clear is the button's. */
+:root[data-ls-corner="tr"] .ls-head, :root[data-ls-corner="br"] .ls-head {
+  padding-left: 0; padding-right: calc(var(--ls-corner) - var(--ls-gap) + 6px);
+}
+:root[data-ls-corner="bl"] .ls-app, :root[data-ls-corner="br"] .ls-app { padding: var(--ls-gap) var(--ls-gap) 0; }
+:root[data-ls-corner="bl"] .ls-head, :root[data-ls-corner="br"] .ls-head { order: 1; }
 .ls-grid { display: grid; gap: var(--ls-gap); height: 100%; }
 
 /* Buttons: at least 48 px, a pressed state for taps and for held keys (.is-active) */
@@ -105,6 +114,9 @@ body {
   background: var(--ls-raised); border: 1px solid var(--ls-line); white-space: nowrap;
 }
 .ls-close { position: fixed; top: 8px; right: 8px; z-index: 11; }
+:root[data-ls-corner="tr"] .ls-close { right: auto; left: 8px; }
+/* At the bottom the sheet keeps its top padding too: the close button is there */
+:root[data-ls-corner="bl"] .ls-sheet, :root[data-ls-corner="br"] .ls-sheet { padding-bottom: var(--ls-corner); }
 .ls-muted { color: var(--ls-muted); }
 .ls-gold { color: var(--ls-gold); }
 

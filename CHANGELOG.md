@@ -6,6 +6,22 @@ All notable changes to LibreShard are listed here. The format follows
 
 ## [Unreleased]
 
+### Tablet viewer
+
+- **Floating button settings** in **This device** (the gear in the menu): put the button in any
+  corner, make it larger, or let it fade when it isn't in use (after 3 seconds it's barely
+  visible, but it stays in the same place and a tap there still opens it). The bundled shards keep
+  the chosen corner clear by themselves; other shards may only keep the top-left one clear, and
+  the setting says so.
+- **Vibrate on each press** can now be turned off per device. It stays on by default, and the
+  option only shows where the browser can vibrate.
+
+### Shards
+
+- `Shard.corner` (`'tl'`, `'tr'`, `'bl'` or `'br'`) and `Shard.cornerSize` (in px) say which corner
+  the floating button covers on this tablet. The shared `libreshard.css` follows them by itself
+  (header, help sheet and close button), so shards built on the template only need its new copy.
+
 ## [0.5.3] - 2026-11-18
 
 ### App
