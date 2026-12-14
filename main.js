@@ -74,6 +74,8 @@ const SETTINGS = {
   openAtLogin: { default: false, valid: (v) => typeof v === 'boolean' },
   language: { default: 'auto', valid: (v) => v === 'auto' || i18n.languages.includes(v) },
   panelAlwaysOnTop: { default: true, valid: (v) => typeof v === 'boolean' },
+  // The This PC panel opens the shard made for the app in front (tablets have their own option)
+  panelAutoSwitch: { default: false, valid: (v) => typeof v === 'boolean' },
   // The daily check for a new version (updates.js): the app's only connection outside the network
   checkUpdates: { default: true, valid: (v) => typeof v === 'boolean' },
   // A new version the user chose to ignore; its notice doesn't come back, a later version's does
@@ -305,6 +307,7 @@ async function start() {
       onShardOpened: countShardDay,
       confirmPairing: (info) => (cfg.confirmDevices ? askDevice(info) : true),
       allowAppsFromTablet: () => cfg.allowAppsFromTablet,
+      autoSwitchLocal: () => cfg.panelAutoSwitch,
       language: () => cfg.language,
       appVersion: app.getVersion(),
       log,
@@ -398,7 +401,7 @@ async function start() {
       settings: {
         port: cfg.port, allowPublicNetworks: cfg.allowPublicNetworks, confirmDevices: cfg.confirmDevices,
         allowAppsFromTablet: cfg.allowAppsFromTablet, language: cfg.language,
-        closeToTray: cfg.closeToTray, openAtLogin: cfg.openAtLogin, panelAlwaysOnTop: cfg.panelAlwaysOnTop,
+        closeToTray: cfg.closeToTray, openAtLogin: cfg.openAtLogin, panelAlwaysOnTop: cfg.panelAlwaysOnTop, panelAutoSwitch: cfg.panelAutoSwitch,
         checkUpdates: cfg.checkUpdates,
       },
     };
@@ -630,6 +633,7 @@ async function start() {
     if (key === 'openAtLogin') applyOpenAtLogin(value);
     if (key === 'checkUpdates' && value && !update.checkedAt) checkForUpdates();
     if (key === 'panelAlwaysOnTop' && panel) panel.setAlwaysOnTop(value, PANEL_TOP_LEVEL);
+    if (key === 'panelAutoSwitch') server.autoSwitchChanged();
     push();
   }
   handle('settings:set', applySetting);

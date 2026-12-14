@@ -928,12 +928,12 @@ async function nextSwitch(c) {
 }
 
 // Polls every 50 ms instead of 500, so these tests stay short
-async function withSwitchServer(fn) {
+async function withSwitchServer(fn, opts = {}) {
   const stateFile = path.join(os.tmpdir(), `libreshard-switch-${process.pid}-${Date.now()}.json`);
   const store = new ShardStore({ dirs: [{ dir: switchDir, bundled: true }], stateFile });
   const focus = fakeFocus({ ok: true }, PHOTOSHOP);
   try {
-    await withServer({ store, focus, focusPollMs: 50 }, (s) => fn(s, store, focus));
+    await withServer({ store, focus, focusPollMs: 50, ...opts }, (s) => fn(s, store, focus));
   } finally { fs.rmSync(stateFile, { force: true }); }
 }
 
@@ -996,6 +996,34 @@ test('auto-switch skips disabled shards and stops when turned off', () => withSw
   await quiet(c);
   assert.equal(focus.activeCalls, calls, 'polling stopped');
 }));
+
+test('the This PC panel auto-switches with the PC setting, never by its own message', () => {
+  let on = false;
+  return withSwitchServer(async (s, store, focus) => {
+    const c = await localPanel(s);
+    c.send({ type: 'auto-switch', on: true });
+    await quiet(c);
+    assert.equal(focus.activeCalls, 0, 'the panel cannot turn it on itself');
+
+    // Turned on in the PC's settings: decides at once
+    on = true;
+    s.server.autoSwitchChanged();
+    assert.deepEqual(await nextSwitch(c), { type: 'switch', shard: 'alpha' });
+    await open(c, 'alpha');
+    focus.app = SPOTIFY;
+    assert.deepEqual(await nextSwitch(c), { type: 'switch', shard: 'music' });
+
+    // Turned off: polling stops (nothing else needs it)
+    on = false;
+    s.server.autoSwitchChanged();
+    await open(c, null);
+    await new Promise((r) => setTimeout(r, 100));
+    const calls = focus.activeCalls;
+    focus.app = PHOTOSHOP;
+    await quiet(c);
+    assert.equal(focus.activeCalls, calls);
+  }, { autoSwitchLocal: () => on });
+});
 
 test('/api/shards follows the menu order and marks favorites', async () => {
   const { store, cleanup } = userStore();

@@ -704,6 +704,7 @@ function renderSettings() {
     toggle('allowAppsFromTablet', t('settings.allowAppsFromTablet'), t('settings.allowAppsFromTabletHint')),
     // On Linux the panel always stays on top (see openPanel in main.js), so the choice is hidden
     state.platform === 'linux' ? null : toggle('panelAlwaysOnTop', t('settings.panelAlwaysOnTop'), t('settings.panelAlwaysOnTopHint')),
+    toggle('panelAutoSwitch', t('settings.panelAutoSwitch'), t('settings.panelAutoSwitchHint')),
     toggle('allowPublicNetworks', t('settings.publicNetworks'), t('settings.publicNetworksHint')),
     h('h2', null, t('settings.folders')),
     h('div', { class: 'row' },

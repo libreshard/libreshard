@@ -32,7 +32,7 @@ All notable changes to LibreShard are listed here. The format follows
   open shard is already one of them it stays; otherwise the first one in the menu opens, so
   favorites win. Nothing changes when no shard is made for the app, and the switch waits while you
   hold a key or have the floating menu open. A shard you pick by hand stays until you change apps
-  again.
+  again. The **This PC** panel has the same option in **Settings** on the PC.
 
 ### Shards
 

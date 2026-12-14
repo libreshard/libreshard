@@ -191,6 +191,8 @@
   "settings.allowAppsFromTabletHint": "Quand un shard n'agit pas parce qu'une autre application est au premier plan, la tablette propose « Autoriser ici aussi » et ajoute cette application.",
   "settings.panelAlwaysOnTop": "Garder le panneau de ce PC au premier plan",
   "settings.panelAlwaysOnTopHint": "La fenêtre du panneau reste au-dessus de toutes les autres.",
+  "settings.panelAutoSwitch": "Panneau de ce PC : changer de shard selon l'app",
+  "settings.panelAutoSwitchHint": "Quand vous passez à une autre app, le panneau ouvre le shard prévu pour elle. Les tablettes ont leur propre option dans Cet appareil, avec la roue dentée du menu.",
   "viewer.title": "Vos shards",
   "viewer.subtitle": "Choisissez-en un pour l'ouvrir en plein écran.",
   "viewer.openMenu": "Ouvrir le menu des shards",
