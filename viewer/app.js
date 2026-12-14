@@ -95,7 +95,7 @@ function connect(mode) {
       $('offline').hidden = true;
       setPaused(m.paused);
       checkVersion(m.version);
-      fixedUrl = typeof m.fixedUrl === 'string' ? m.fixedUrl : null;
+      fixedUrl = fixedOrigin(m.fixedUrl);
       updateMove();
       if (current) send({ type: 'open', shard: current });
       const listed = wasAuthed ? resync() : stringsReady.then(loadShards).then(firstRoute);
@@ -851,11 +851,22 @@ window.addEventListener('message', (e) => {
 // A tablet that came in by IP, which may change, can move to the PC's fixed name. The browser keeps
 // storage per address, so it carries its own along: the PC holds it with a one-time token
 // (/api/move) and gives it back at the new address with the device's new token.
-let fixedUrl = null; // from the PC on every sign-in; null while it has no fixed name
+let fixedUrl = null; // from the PC on every sign-in (checked by fixedOrigin); null while it has no fixed name
 const MOVE_HINT_KEY = 'move-hint'; // 'off': the menu's notice was dismissed (the sheet still offers it)
 const MOVED_KEY = 'moved-to'; // the fixed address this tablet left for (its origin), to explain the old one
 const MOVE_CARRY_MAX = 512 * 1024; // characters carried; shards' data beyond it stays behind
 const MOVE_CHECK_MS = 5000;
+// Only the names mdns.js answers (net.js FIXED_NAME) and a numeric port: the viewer never fetches or
+// opens any other address it is given
+const FIXED_NAMES = ['libreshard.local', ...[2, 3, 4, 5, 6, 7, 8, 9].map((n) => `libreshard-${n}.local`)];
+function fixedOrigin(value) {
+  let u;
+  try { u = new URL(String(value)); } catch { return null; }
+  const name = FIXED_NAMES.find((n) => n === u.hostname);
+  const port = parseInt(u.port || '80', 10);
+  if (u.protocol !== 'http:' || !name || !(port > 0 && port < 65536)) return null;
+  return `http://${name}:${port}`;
+}
 const movable = () => !embedded && !!fixedUrl && new URL(fixedUrl).host !== location.host;
 const fixedHost = () => new URL(fixedUrl).host;
 
@@ -886,12 +897,12 @@ function carryStorage() {
 // The token here no longer works: either this tablet moved to the fixed address (then a link
 // takes it there) or the PC forgot it
 function showMovedOrRevoked() {
-  let moved = null;
-  try { moved = new URL(localStorage.getItem(MOVED_KEY)); } catch {}
-  if (!moved || moved.protocol !== 'http:') return showLock(t('viewer.revoked'));
-  showLock(t('viewer.movedAway', { address: moved.host }));
-  $('movedLink').href = moved.origin + '/';
-  $('movedLink').textContent = t('viewer.movedOpen', { address: moved.host });
+  const origin = fixedOrigin(localStorage.getItem(MOVED_KEY));
+  if (!origin) return showLock(t('viewer.revoked'));
+  const address = new URL(origin).host;
+  showLock(t('viewer.movedAway', { address }));
+  $('movedLink').href = origin + '/';
+  $('movedLink').textContent = t('viewer.movedOpen', { address });
   $('movedLink').hidden = false;
 }
 
@@ -942,10 +953,12 @@ async function moveToFixed() {
       body: JSON.stringify({ carry: carryStorage() }),
     });
     if (!r.ok) throw new Error('HTTP ' + r.status);
-    const { url } = await r.json();
-    localStorage.setItem(MOVED_KEY, new URL(fixedUrl).origin);
+    // Only the token is taken from the answer: the address is the one checked above
+    const token = new URL((await r.json()).url).searchParams.get('move');
+    if (!token) throw new Error('no token');
+    localStorage.setItem(MOVED_KEY, fixedUrl);
     releaseHeld();
-    location.href = url;
+    location.href = fixedUrl + '/?move=' + encodeURIComponent(token);
   } catch {
     setMoving(false);
     showToast(t('viewer.moveFailed'));
