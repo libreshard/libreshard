@@ -178,7 +178,8 @@ function startServer({
   app.get('/api/strings', (req, res) => {
     const preference = typeof language === 'function' ? language() : language;
     const locale = i18n.pickLocale(preference, String(req.query.lang || ''));
-    const viewer = Object.entries(i18n.strings(locale)).filter(([k]) => k.startsWith('viewer.'));
+    // The viewer's own strings, plus the category names it shares with the gallery
+    const viewer = Object.entries(i18n.strings(locale)).filter(([k]) => k.startsWith('viewer.') || k.startsWith('gallery.tag.'));
     // Shards get the raw language (a shard may ship languages the app doesn't) and the PC's system
     const wanted = preference && preference !== 'auto' ? preference : String(req.query.lang || '');
     const shardLang = LANG_TAG.test(wanted) ? wanted.toLowerCase() : locale;

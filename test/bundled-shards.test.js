@@ -48,6 +48,8 @@ test('bundled manifests are complete: name, icon, description, author, license a
     assert.equal(raw.id, id, 'the folder is named after the id');
     for (const field of ['name', 'icon', 'description', 'author', 'version', 'license', 'url']) assert.ok(raw[field], `${id}: ${field}`);
     assert.ok(raw.description.length <= 120, `${id}: the menu shows 120 characters`);
+    assert.ok(Array.isArray(raw.tags) && raw.tags.length, `${id}: tags, so the tablet's menu can filter it`);
+    assert.deepEqual(validateManifest(raw).manifest.tags, raw.tags, `${id}: every tag is a known one`);
   }
 });
 

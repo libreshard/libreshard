@@ -79,6 +79,7 @@ and use the developer tools on the shard's iframe.
 | `icon` | no | An emoji or a letter. Without it, the name's initial is used. |
 | `description` | no | One line for the menu card. |
 | `apps` | no | Programs the shard is meant for (see [below](#limiting-a-shard-to-certain-apps)). |
+| `tags` | no | Up to 3 categories for the tablet's menu, which can filter by them: `games`, `streaming`, `creative`, `video`, `audio`, `office`, `development`, `desktop`, `accessibility` or `other`. Others are ignored (needs LibreShard 0.6; older versions ignore the field). Use the same ones as your gallery entry. |
 | `settings` | no | Settings the user changes on the PC (see [below](#settings-the-user-changes-on-the-pc)). |
 | `license` | no | Your shard's license as an [SPDX identifier](https://spdx.org/licenses/): `MIT`, `GPL-3.0-or-later`, `CC-BY-4.0`, or `LicenseRef-Proprietary` for your own terms. Shown on the PC before installing and on the shard's card. |
 | `url` | no | The shard's page (its repository, your shop): `https://` only. The PC shows a "Shard's page" button. |
@@ -293,7 +294,8 @@ Two side effects: `mask-image` with a file from the shard may fail (embed masks 
 ## Shards made in the editor
 
 You don't need any of the above for a grid of buttons: **New shard** in the Shards tab opens the
-shard editor, where you place buttons, choose their keys, texts, icons and colors, and add pages.
+shard editor, where you place buttons, choose their keys, texts, icons and colors, add pages and
+pick its categories.
 Saving installs it like any other shard, ready on the tablet; its card shows an "Editor" badge.
 
 **Edit** on its card opens it again. A shard made in the editor that you got from someone else (from

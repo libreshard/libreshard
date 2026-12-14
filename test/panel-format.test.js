@@ -272,6 +272,8 @@ test('buildShard writes a valid manifest and a layout.js that cannot break out o
   const checked = validateManifest(JSON.parse(files['manifest.json']), { appVersion: '0.4.0' });
   assert.deepEqual(checked.errors, []);
   assert.deepEqual(checked.manifest.apps, ['obs64.exe']);
+  assert.equal(manifest.tags, undefined, 'no tags chosen: no field');
+  assert.deepEqual(buildShard({ panel, meta: { name: 'Tagged', tags: ['streaming', 'audio'] } }).manifest.tags, ['streaming', 'audio']);
   assert.deepEqual(JSON.parse(files['panel.json']), panel);
 
   assert.ok(!/<\/script/i.test(files['layout.js']));

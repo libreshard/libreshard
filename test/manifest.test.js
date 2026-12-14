@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { validateManifest, classifyKeys, compareVersions, httpsUrl } = require('../manifest');
+const { validateManifest, classifyKeys, compareVersions, httpsUrl, TAGS, cleanTags } = require('../manifest');
 
 const base = { id: 'demo', name: 'Demo', permissions: { keys: ['ctrl+s', 'F5'] } };
 
@@ -29,6 +29,21 @@ test('bad ids, types and keys are reported', () => {
   assert.match(validateManifest({ ...base, permissions: { keys: ['ctrl+banana'] } }).errors.join(), /unknown key "ctrl\+banana"/);
   const many = Array.from({ length: 301 }, (_, i) => 'f' + ((i % 24) + 1));
   assert.match(validateManifest({ ...base, permissions: { keys: many } }).errors.join(), /more than 300/);
+});
+
+test('tags: known categories only, without repeats, at most 3; unknown ones are dropped, not refused', () => {
+  const r = validateManifest({ ...base, tags: ['Games', ' audio ', 'games', 'holograms', 'video', 'office'] });
+  assert.ok(r.ok, r.errors.join());
+  assert.deepEqual(r.manifest.tags, ['games', 'audio', 'video']);
+  const none = validateManifest({ ...base, tags: ['holograms'] });
+  assert.ok(none.ok);
+  assert.equal(none.manifest.tags, undefined, 'no known tag: no tags at all');
+  assert.equal(validateManifest(base).manifest.tags, undefined);
+  for (const tags of ['games', [1], { games: true }]) {
+    assert.deepEqual(validateManifest({ ...base, tags }).errors, ['"tags" must be a list of texts']);
+  }
+  assert.ok(TAGS.includes('other') && TAGS.length === 10);
+  assert.deepEqual(cleanTags(['other', 'nope', 'other']), ['other']);
 });
 
 test('a shard without keys is valid (it just can\'t press anything)', () => {

@@ -9,7 +9,7 @@ const { startServer } = require('./server');
 const { Pairing, Devices, RateLimiter } = require('./pairing');
 const { ShardStore } = require('./shard-store');
 const moved = require('./moved');
-const { classifyKeys, validateManifest, httpsUrl } = require('./manifest');
+const { classifyKeys, validateManifest, httpsUrl, TAGS, MAX_TAGS, cleanTags } = require('./manifest');
 const { validatePanel, imagesOf, importedImages, imageFile, buildShard, isOwnPanel, copyOfPanel, LIMITS: PANEL_LIMITS } = require('./panel-format');
 const zip = require('./zip');
 const download = require('./download');
@@ -374,7 +374,7 @@ async function start() {
       shards: await Promise.all(store.all().map(async (e) => ({
         id: e.id, name: e.manifest.name, author: e.manifest.author, version: e.manifest.version,
         license: e.manifest.license, url: e.manifest.url, source: store.sourceOf(e.id), gallery: galleryStatus(e),
-        icon: e.manifest.icon, description: e.manifest.description, keys: e.manifest.keys,
+        icon: e.manifest.icon, description: e.manifest.description, tags: e.manifest.tags || [], keys: e.manifest.keys,
         bundled: e.bundled, linked: e.linked, enabled: e.enabled, apps: e.apps.map(appLabel),
         appEntries: await withIcons(e.apps), customApps: e.customApps, suggestedApps: e.suggestedApps,
         settings: e.settings, favorite: store.isFavorite(e.id), panel: e.panel,
@@ -1059,7 +1059,7 @@ async function start() {
       const e = entry(id);
       if (!e.panel) throw new Error('Not a panel');
       const m = e.manifest;
-      const meta = { name: m.name, icon: m.icon, description: m.description, author: m.author, apps: m.apps, version: m.version, license: m.license, url: m.url };
+      const meta = { name: m.name, icon: m.icon, description: m.description, author: m.author, apps: m.apps, version: m.version, license: m.license, url: m.url, tags: m.tags };
       const { file, ...read } = readPanel(e);
       const source = store.sourceOf(e.id);
       if (isOwnPanel(source)) {
@@ -1181,7 +1181,7 @@ async function start() {
 
   editorHandle('editor:init', () => ({
     ok: true, platform: process.platform, locale, strings: i18n.strings(locale), icons: iconBodies, limits: PANEL_LIMITS,
-    id: editing.id, meta: { name: editing.meta.name || '', icon: editing.meta.icon || '' },
+    id: editing.id, meta: { name: editing.meta.name || '', icon: editing.meta.icon || '', tags: editing.meta.tags || [] }, tags: TAGS, maxTags: MAX_TAGS,
     panel: editing.panel, images: editing.images, warnings: editing.warnings, imported: editing.imported || null,
     copyOf: editing.copy ? { name: editing.copy.name, version: editing.copy.from.version, kind: editing.copy.kind } : null,
   }));
@@ -1218,9 +1218,10 @@ async function start() {
     const name = typeof meta?.name === 'string' ? meta.name.trim() : '';
     if (!name) throw new Error(t('editor.nameRequired'));
     const icon = typeof meta?.icon === 'string' ? [...meta.icon.trim()].slice(0, 4).join('') : '';
+    const tags = Array.isArray(meta?.tags) ? cleanTags(meta.tags.filter((x) => typeof x === 'string')) : [];
     const template = {};
     for (const f of fs.readdirSync(PANEL_TEMPLATE)) template[f] = fs.readFileSync(path.join(PANEL_TEMPLATE, f), 'utf8');
-    const built = buildShard({ panel: r.panel, meta: { ...editing.meta, id: editing.id || undefined, name, icon }, template });
+    const built = buildShard({ panel: r.panel, meta: { ...editing.meta, id: editing.id || undefined, name, icon, tags }, template });
     const checked = validateManifest(built.manifest, { appVersion: app.getVersion() });
     if (!checked.ok) throw new Error(checked.errors.join('\n'));
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'libreshard-save-'));
@@ -1252,7 +1253,7 @@ async function start() {
       pages: r.panel.pages.length, buttons: r.panel.pages.reduce((n, p) => n + p.buttons.length, 0),
     });
     editing.id = built.manifest.id;
-    editing.meta = { ...editing.meta, name, icon, version: built.manifest.version };
+    editing.meta = { ...editing.meta, name, icon, tags, version: built.manifest.version };
     editing.imported = null;
     editing.copy = null; // from now on the copy is the user's own and saves in place
     editing.dirty = false;

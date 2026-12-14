@@ -204,7 +204,7 @@ class ShardStore extends EventEmitter {
   publicList() {
     return this.all().filter((e) => e.enabled).map((e) => ({
       id: e.id, name: e.manifest.name, author: e.manifest.author, icon: e.manifest.icon,
-      description: e.manifest.description, apps: e.apps.map(appLabel), pending: e.pendingKeys.length > 0,
+      description: e.manifest.description, tags: e.manifest.tags || [], apps: e.apps.map(appLabel), pending: e.pendingKeys.length > 0,
       settings: e.settings, favorite: this.isFavorite(e.id),
     }));
   }

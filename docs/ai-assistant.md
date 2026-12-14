@@ -89,6 +89,8 @@ Follow these rules from docs/shards.md:
 - Make buttons at least 48 px and give them touch-action: none.
 - Use Shard.save() and Shard.load() instead of localStorage.
 - Set minAppVersion to "0.4.0".
+- Add "tags" to manifest.json: 1 to 3 of games, streaming, creative, video, audio, office,
+  development, desktop, accessibility or other.
 Give me each file complete, ready to save.
 ```
 
