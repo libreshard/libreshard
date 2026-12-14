@@ -66,7 +66,7 @@ test('a paired device authenticates with its token', () => withServer({}, async 
   const ok = await c.next();
   assert.match(ok.session, /^[0-9a-f]{32}$/, 'a session token for the shard list and files');
   delete ok.session;
-  assert.deepEqual(ok, { type: 'ok', device: { id: s.device.id, name: 'Test tablet' }, paused: false });
+  assert.deepEqual(ok, { type: 'ok', device: { id: s.device.id, name: 'Test tablet' }, paused: false, fixedUrl: null });
 }));
 
 test('an unknown token closes the socket with 4001', () => withServer({}, async ({ port }) => {

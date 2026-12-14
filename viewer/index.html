@@ -141,11 +141,15 @@
   .field small { color:var(--muted); font-size:13px; line-height:1.4; }
   #devVersion { margin:0; color:var(--muted); font-size:13px; }
   /* The PC was updated while this page stayed open */
-  #updateBanner { display:flex; align-items:center; justify-content:space-between; gap:12px; margin:0 0 18px; padding:10px 14px; border-radius:12px; background:var(--cell); border:1px solid var(--accent); font-size:14px; }
-  #updateBanner button { flex:none; min-height:40px; padding:8px 14px; border:0; border-radius:10px; background:var(--accent); color:var(--bg); font-weight:600; cursor:pointer; }
+  #updateBanner, #moveBanner { display:flex; align-items:center; justify-content:space-between; gap:12px; margin:0 0 18px; padding:10px 14px; border-radius:12px; background:var(--cell); border:1px solid var(--accent); font-size:14px; }
+  #moveBanner .actions { display:flex; gap:8px; flex:none; }
+  #moveBanner #moveLater { background:none; color:var(--text); border:1px solid var(--line); }
+  #updateBanner button, #moveBanner button, #moveBtn { flex:none; min-height:40px; padding:8px 14px; border:0; border-radius:10px; background:var(--accent); color:var(--bg); font-weight:600; cursor:pointer; }
   .check { display:flex; align-items:flex-start; gap:12px; min-height:44px; cursor:pointer; }
   .check input { flex:none; width:22px; height:22px; margin:2px 0 0; accent-color:var(--accent); }
   .check small { display:block; margin-top:4px; color:var(--muted); font-size:13px; line-height:1.4; }
+  #movedLink { display:block; padding:12px; border-radius:10px; background:var(--accent); color:var(--bg); font-size:18px; font-weight:600; text-align:center; text-decoration:none; }
+  #movedLink[hidden] { display:none; }
   #msg { color:var(--danger); min-height:1.2em; text-align:center; margin:0; }
   /* Linux panel: its own title bar and resize grip, since the window has no frame. Moving --st (the
      top safe area) pushes the menu, the floating button and the notices below the bar. */
@@ -192,6 +196,10 @@
     </div>
   </header>
   <div id="updateBanner" role="status" hidden><span data-i18n="viewer.updateAvailable"></span><button id="updateReload" type="button" data-i18n="viewer.reload"></button></div>
+  <div id="moveBanner" role="status" hidden>
+    <span id="moveBannerText"></span>
+    <span class="actions"><button id="moveLater" type="button" data-i18n="viewer.moveLater"></button><button id="moveBannerBtn" type="button" data-i18n="viewer.moveUse"></button></span>
+  </div>
   <!-- Search and categories: only once the list is long enough (see renderMenu) -->
   <div id="filters" hidden>
     <input id="search" type="search" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search">
@@ -257,6 +265,11 @@
     <input id="fabFade" type="checkbox">
     <span><span data-i18n="viewer.fabFade"></span><small data-i18n="viewer.fabFadeHint"></small></span>
   </label>
+  <div class="field" id="moveRow" hidden>
+    <h3 data-i18n="viewer.moveTitle"></h3>
+    <small id="moveText"></small>
+    <button id="moveBtn" type="button" data-i18n="viewer.moveUse"></button>
+  </div>
   <p id="devVersion"></p>
 </div>
 
@@ -272,6 +285,7 @@
     <input id="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" data-i18n-aria="viewer.codeLabel">
     <button data-i18n="viewer.pair"></button>
     <p id="msg"></p>
+    <a id="movedLink" hidden></a>
   </form>
 </div>
 

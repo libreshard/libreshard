@@ -14,6 +14,11 @@ All notable changes to LibreShard are listed here. The format follows
   (Windows' own `<pc-name>.local` doesn't reach Android tablets). If another PC on the network
   already uses it, the name becomes `libreshard-2.local`. Some older tablets can't open `.local`
   addresses; the QRs still work there.
+- **Move a tablet to the fixed address:** a tablet that paired with a QR (by the PC's IP) gets a
+  notice in its menu, and a button in **This device**, to switch to `libreshard.local`. It first
+  checks that the tablet can reach that name, then moves it as the same device, with its settings,
+  recent shards and the shards' saved data. The old address stops working on that tablet and
+  links to the new one.
 
 ### Tablet viewer
 

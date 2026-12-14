@@ -59,23 +59,30 @@ function showLock(message) {
     for (const el of $('pairForm').querySelectorAll('input, button, [data-i18n="viewer.pairPrompt"]')) el.hidden = true;
   }
   $('msg').textContent = message || '';
+  $('movedLink').hidden = true;
   $('code').value = '';
   $('lock').classList.add('on');
   $('offline').hidden = true;
 }
 
-// mode: { token } for a paired device, { pairToken } from the QR, or { code } typed by hand
+// mode: { token } for a paired device, { pairToken } from the QR, { code } typed by hand, or
+// { moveToken } when the tablet arrives at the fixed address (see moveToFixed)
 function connect(mode) {
   clearTimeout(retryTimer);
   let lastError = null;
   ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws');
   ws.onopen = () => {
     if (mode.token) send({ type: 'auth', token: mode.token });
+    else if (mode.moveToken) send({ type: 'move', token: mode.moveToken });
     else send({ type: 'pair', token: mode.pairToken, code: mode.code, name: deviceName() });
   };
   ws.onmessage = (e) => {
     const m = JSON.parse(e.data);
-    if (m.type === 'paired') localStorage.setItem(TOKEN_KEY, m.token);
+    if (m.type === 'paired') {
+      localStorage.setItem(TOKEN_KEY, m.token);
+      localStorage.removeItem(MOVED_KEY);
+      if (m.carry) applyCarry(m.carry);
+    }
     if (m.type === 'ok' || m.type === 'paired') {
       authed = true;
       // The shard list and files need this session token; a new one (the PC restarted) reloads the open shard
@@ -88,6 +95,8 @@ function connect(mode) {
       $('offline').hidden = true;
       setPaused(m.paused);
       checkVersion(m.version);
+      fixedUrl = fixedOrigin(m.fixedUrl);
+      updateMove();
       if (current) send({ type: 'open', shard: current });
       const listed = wasAuthed ? resync() : stringsReady.then(loadShards).then(firstRoute);
       // Each connection starts with auto-switch off on the PC. It's turned on once the list is
@@ -130,10 +139,17 @@ function connect(mode) {
     $('focusbar').hidden = true;
     if (e.code === 4001) {
       if (mode.token) {
-        // The PC no longer knows this device (revoked, or its data was reset)
+        // The PC no longer knows this device (revoked, or its data was reset), or this tablet moved
+        // to the fixed address and its token here was replaced
         localStorage.removeItem(TOKEN_KEY);
         if (pendingPair) return connect({ pairToken: pendingPair });
-        return showLock(t('viewer.revoked'));
+        return showMovedOrRevoked();
+      }
+      if (mode.moveToken) {
+        // The move token expired or was used: this address may know the tablet already
+        const token = localStorage.getItem(TOKEN_KEY);
+        if (token) return connect({ token });
+        return showLock(t('viewer.moveExpired'));
       }
       pendingPair = null;
       return showLock(mode.pairToken
@@ -831,6 +847,127 @@ window.addEventListener('message', (e) => {
   send({ type: d.t, shard: current, keys: d.keys });
 });
 
+/* ---------- Moving to the fixed address ---------- */
+// A tablet that came in by IP, which may change, can move to the PC's fixed name. The browser keeps
+// storage per address, so it carries its own along: the PC holds it with a one-time token
+// (/api/move) and gives it back at the new address with the device's new token.
+let fixedUrl = null; // from the PC on every sign-in (checked by fixedOrigin); null while it has no fixed name
+const MOVE_HINT_KEY = 'move-hint'; // 'off': the menu's notice was dismissed (the sheet still offers it)
+const MOVED_KEY = 'moved-to'; // the fixed address this tablet left for (its origin), to explain the old one
+const MOVE_CARRY_MAX = 512 * 1024; // characters carried; shards' data beyond it stays behind
+const MOVE_CHECK_MS = 5000;
+// Only the names mdns.js answers (net.js FIXED_NAME) and a numeric port: the viewer never fetches or
+// opens any other address it is given
+const FIXED_NAMES = ['libreshard.local', ...[2, 3, 4, 5, 6, 7, 8, 9].map((n) => `libreshard-${n}.local`)];
+function fixedOrigin(value) {
+  let u;
+  try { u = new URL(String(value)); } catch { return null; }
+  const name = FIXED_NAMES.find((n) => n === u.hostname);
+  const port = parseInt(u.port || '80', 10);
+  if (u.protocol !== 'http:' || !name || !(port > 0 && port < 65536)) return null;
+  return `http://${name}:${port}`;
+}
+const movable = () => !embedded && !!fixedUrl && new URL(fixedUrl).host !== location.host;
+const fixedHost = () => new URL(fixedUrl).host;
+
+function updateMove() {
+  const can = movable();
+  $('moveRow').hidden = !can;
+  $('moveBanner').hidden = !can || localStorage.getItem(MOVE_HINT_KEY) === 'off';
+  if (!can) return;
+  $('moveBannerText').textContent = t('viewer.moveBanner', { address: fixedHost() });
+  $('moveText').textContent = t('viewer.moveText', { address: fixedHost() });
+}
+
+// Settings first, then the shards' saved data while it fits. Never the device token.
+function carryStorage() {
+  const keys = Object.keys(localStorage).filter((k) => ![TOKEN_KEY, MOVE_HINT_KEY, MOVED_KEY].includes(k))
+    .sort((a, b) => a.startsWith('shard-data:') - b.startsWith('shard-data:'));
+  const carry = {};
+  let size = 0;
+  for (const k of keys) {
+    const v = localStorage.getItem(k);
+    if (v === null || size + k.length + v.length > MOVE_CARRY_MAX) continue;
+    carry[k] = v;
+    size += k.length + v.length;
+  }
+  return carry;
+}
+
+// The token here no longer works: either this tablet moved to the fixed address (then a link
+// takes it there) or the PC forgot it
+function showMovedOrRevoked() {
+  const origin = fixedOrigin(localStorage.getItem(MOVED_KEY));
+  if (!origin) return showLock(t('viewer.revoked'));
+  const address = new URL(origin).host;
+  showLock(t('viewer.movedAway', { address }));
+  $('movedLink').href = origin + '/';
+  $('movedLink').textContent = t('viewer.movedOpen', { address });
+  $('movedLink').hidden = false;
+}
+
+function applyCarry(carry) {
+  if (!carry || typeof carry !== 'object') return;
+  for (const [k, v] of Object.entries(carry)) {
+    if (typeof v !== 'string' || [TOKEN_KEY, MOVE_HINT_KEY, MOVED_KEY].includes(k)) continue;
+    try { localStorage.setItem(k, v); } catch {}
+  }
+}
+
+// Some networks and older Android versions don't resolve .local names: check before leaving, so
+// the tablet never lands on the browser's error page
+async function fixedReachable() {
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), MOVE_CHECK_MS);
+  try {
+    await fetch(fixedUrl + '/api/strings', { mode: 'no-cors', cache: 'no-store', signal: ctl.signal });
+    return true;
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+let moving = false;
+function setMoving(on) {
+  moving = on;
+  for (const id of ['moveBtn', 'moveBannerBtn']) {
+    $(id).disabled = on;
+    $(id).textContent = t(on ? 'viewer.moveChecking' : 'viewer.moveUse');
+  }
+}
+
+async function moveToFixed() {
+  if (moving || !movable()) return;
+  setMoving(true);
+  const address = fixedHost();
+  if (!(await fixedReachable())) {
+    setMoving(false);
+    return showToast(t('viewer.moveNotFound', { address }));
+  }
+  try {
+    const r = await fetch('/api/move', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-LibreShard-Session': session || '' },
+      body: JSON.stringify({ carry: carryStorage() }),
+    });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    // Only the token is taken from the answer: the address is the one checked above
+    const token = new URL((await r.json()).url).searchParams.get('move');
+    if (!token) throw new Error('no token');
+    localStorage.setItem(MOVED_KEY, fixedUrl);
+    releaseHeld();
+    location.href = fixedUrl + '/?move=' + encodeURIComponent(token);
+  } catch {
+    setMoving(false);
+    showToast(t('viewer.moveFailed'));
+  }
+}
+$('moveBtn').onclick = moveToFixed;
+$('moveBannerBtn').onclick = moveToFixed;
+$('moveLater').onclick = () => { localStorage.setItem(MOVE_HINT_KEY, 'off'); updateMove(); };
+
 // If the screen turns off or the user switches apps, release anything held
 document.addEventListener('visibilitychange', () => { if (document.hidden) releaseHeld(); });
 window.addEventListener('pagehide', releaseHeld);
@@ -839,10 +976,13 @@ window.addEventListener('pagehide', releaseHeld);
 // The QR carries a one-time pairing token: take it and remove it from the address bar
 const params = new URLSearchParams(location.search);
 const qrToken = params.get('pair');
-if (params.has('pair')) history.replaceState(null, '', location.pathname + location.hash);
+const moveToken = params.get('move');
+if (params.has('pair') || params.has('move')) history.replaceState(null, '', location.pathname + location.hash);
 const savedToken = localStorage.getItem(TOKEN_KEY);
 stringsReady.then(() => {
-  if (savedToken) {
+  if (moveToken) {
+    connect({ moveToken });
+  } else if (savedToken) {
     pendingPair = qrToken;
     connect({ token: savedToken });
   } else if (qrToken) {

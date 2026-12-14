@@ -86,6 +86,22 @@ test('devices can be renamed and removed', () => {
   assert.ok(!d.remove(device.id));
 });
 
+test('a device can get a new token, and its old one stops working', () => {
+  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'libreshard-renew-')), 'devices.json');
+  const d = new Devices(file);
+  const { device, token } = d.add('Tablet', '10.0.0.5');
+  const renewed = d.renewToken(device.id);
+  assert.equal(renewed.device.id, device.id);
+  assert.equal(renewed.device.name, 'Tablet');
+  assert.notEqual(renewed.token, token);
+  assert.equal(d.verify(token), null);
+  assert.equal(d.verify(renewed.token).id, device.id);
+  assert.equal(new Devices(file).verify(renewed.token).id, device.id, 'saved');
+  assert.equal(d.all().length, 1);
+  assert.equal(d.renewToken('nope'), null);
+  fs.rmSync(path.dirname(file), { recursive: true, force: true });
+});
+
 test('device names are cleaned up', () => {
   assert.equal(cleanName('  iPad\u0000\n  '), 'iPad');
   assert.equal(cleanName(''), 'Dispositivo');
