@@ -9,7 +9,7 @@ const { parse, normalize, unavailable, withLayout } = require('./keys');
 const { hostAllowed, isLoopback, isPrivateAddress } = require('./net');
 const { Pairing, Devices, RateLimiter, cleanName } = require('./pairing');
 const { ShardStore } = require('./shard-store');
-const { appLabel, isSelfApp } = require('./focus/apps');
+const { appLabel, appMatches, exeKey, isSelfApp } = require('./focus/apps');
 const i18n = require('./i18n');
 const { nullLog, once, shortId } = require('./log');
 
@@ -30,7 +30,7 @@ const MAX_PENDING = 100; // queued messages per connection before it's considere
 const MAX_HELD = 10; // combos held at once per connection
 const MAX_FIELD = 64; // length of "shard" and "keys"
 const ALLOW_WINDOW_MS = 60000; // how long after a block the tablet may answer "allow here too"
-const FOCUS_POLL_MS = 500; // how often the foreground app is checked while a restricted shard is open
+const FOCUS_POLL_MS = 500; // how often the foreground app is checked while a restricted shard is open or a tablet auto-switches
 // HTTP requests per minute per address. A shard loads all its files at once and a tablet may open
 // several in a row, so this is far above normal use; it only stops floods that would keep the
 // file system busy.
@@ -100,13 +100,14 @@ const validField = (v) => typeof v === 'string' && v.length > 0 && v.length <= M
 // - isElevated(app): true when the detected app surely runs at a higher integrity level than LibreShard
 //   (Windows drops our keys then), null when unknown (focus/elevation above; injectable for tests).
 // - httpRate: HTTP requests per minute per address (HTTP_RATE; lower in tests).
+// - focusPollMs: how often the foreground app is polled (FOCUS_POLL_MS; shorter in tests).
 // - log: where events and errors go (log.js); by default nowhere. Never device names, IPs or keys typed.
 // The returned server also has releaseAll(), setPaused(on) and isPaused().
 function startServer({
   port, host = '0.0.0.0', store, shardDirs, rulesFile, appVersion,
   keyboard, focus, devices, pairing, limiter, allowPublic = false, onAlert, confirmPairing,
   allowAppsFromTablet = false, unavailableKeys = unavailable, language = 'auto',
-  platform = shardPlatform(process.platform), isSelf = isSelfApp, isElevated, httpRate = HTTP_RATE, sessionGraceMs = SESSION_GRACE_MS, log = nullLog,
+  platform = shardPlatform(process.platform), isSelf = isSelfApp, isElevated, httpRate = HTTP_RATE, sessionGraceMs = SESSION_GRACE_MS, focusPollMs = FOCUS_POLL_MS, log = nullLog,
   confirmTimeoutMs = CONFIRM_TIMEOUT_MS, onShardOpened, layoutModifiers,
 }) {
   const warnOnce = once(log);
@@ -260,23 +261,28 @@ function startServer({
   };
 
   // Live indicator: each tablet says which shard it has open ('open'). While any of them has a
-  // shard limited to certain apps, the foreground app is checked every FOCUS_POLL_MS and each tablet
+  // shard limited to certain apps, the foreground app is checked every focusPollMs and each tablet
   // is told when its shard becomes active or paused ('focus'), only when that changes.
+  // Auto-switch: a tablet that turned it on ('auto-switch') is told which shard to open ('switch')
+  // when the app in front changes, if a shard is limited to that app.
   let focusTimer = null;
   let polling = false;
   const restricted = (c) => {
     const shard = c.authed && c.open ? store.get(c.open) : null;
     return shard && shard.apps.length ? shard : null;
   };
+  const autoSwitching = (c) => c.authed && c.autoSwitch;
+  const autoSwitchLogged = new Map(); // device id → last state logged, so reconnecting logs nothing
   function updateFocusPolling() {
-    const needed = [...conns].some(restricted);
-    if (needed && !focusTimer) focusTimer = setInterval(pollFocus, FOCUS_POLL_MS);
+    const needed = [...conns].some((c) => restricted(c) || autoSwitching(c));
+    if (needed && !focusTimer) focusTimer = setInterval(pollFocus, focusPollMs);
     if (!needed && focusTimer) { clearInterval(focusTimer); focusTimer = null; }
   }
   async function pollFocus() {
     if (polling) return;
     polling = true;
     try {
+      if ([...conns].some(autoSwitching)) await autoSwitch();
       for (const c of conns) {
         const shard = restricted(c);
         if (!shard) continue;
@@ -292,6 +298,25 @@ function startServer({
       warnOnce('focus-poll-failed', { error: e });
     } finally {
       polling = false;
+    }
+  }
+  // Only the shard's id is sent and switches aren't logged: the app's name stays on the PC.
+  // Decides only when the app in front changes, so a shard picked by hand stays until the user moves
+  // to another app. An unknown app or LibreShard itself (the user went to the PC window for a moment)
+  // changes nothing. With several matching shards the open one stays if it is one of them, otherwise
+  // the first in menu order (favorites first) opens; with none, the tablet stays where it is.
+  async function autoSwitch() {
+    const front = await focus.active();
+    if (!front || isSelf(front)) return;
+    const key = front.exe ? exeKey(front.exe) : 'title:' + front.title;
+    let candidates = null;
+    for (const c of conns) {
+      if (!autoSwitching(c) || c.autoFront === key) continue;
+      c.autoFront = key;
+      candidates = candidates || store.all().filter((e) => e.enabled && !e.pendingKeys.length
+        && e.apps.some((entry) => appMatches(front, entry))).map((e) => e.id);
+      if (!candidates.length || candidates.includes(c.open)) continue;
+      if (c.ws.readyState === c.ws.OPEN) c.ws.send(JSON.stringify({ type: 'switch', shard: candidates[0] }));
     }
   }
   server.on('close', detach);
@@ -423,6 +448,20 @@ function startServer({
         c.focusState = null;
         updateFocusPolling();
         if (restricted(c)) pollFocus();
+        return;
+      }
+
+      // Auto-switch on or off for this tablet, sent after each sign-in. Turning it on decides at once
+      // for the app that is in front now.
+      if (msg.type === 'auto-switch') {
+        c.autoSwitch = msg.on === true;
+        c.autoFront = null;
+        if (autoSwitchLogged.get(c.device.id) !== c.autoSwitch) {
+          autoSwitchLogged.set(c.device.id, c.autoSwitch);
+          log.info('auto-switch', { device: shortId(c.device.id), on: c.autoSwitch });
+        }
+        updateFocusPolling();
+        if (c.autoSwitch) pollFocus();
         return;
       }
 

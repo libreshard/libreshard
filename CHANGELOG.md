@@ -18,6 +18,12 @@ All notable changes to LibreShard are listed here. The format follows
 - **A smarter menu:** with 5 or more shards, a **Recent** row shows the last ones opened on that
   tablet. With 9 or more, a search box (it ignores accents, and looks in names, descriptions,
   authors, apps and categories) and category chips appear.
+- **Switch shards with the app on the PC** (in **This device**, off by default): when you move to
+  another app on the PC, the tablet opens the shard made for it (one whose apps include it). If the
+  open shard is already one of them it stays; otherwise the first one in the menu opens, so
+  favorites win. Nothing changes when no shard is made for the app, and the switch waits while you
+  hold a key or have the floating menu open. A shard you pick by hand stays until you change apps
+  again.
 
 ### Shards
 

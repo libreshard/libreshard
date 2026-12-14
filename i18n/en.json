@@ -229,6 +229,8 @@
   "viewer.autoFullscreenHint": "When you pick a shard from the menu. Saved on this device only.",
   "viewer.vibrate": "Vibrate on each press",
   "viewer.vibrateHint": "A short vibration when a button sends a key. Saved on this device only.",
+  "viewer.autoSwitch": "Switch shards with the app on the PC",
+  "viewer.autoSwitchHint": "Opens the shard made for the app in front on the PC, when you change apps. Saved on this device only.",
   "viewer.fabTitle": "Floating button",
   "viewer.fabCorner": "Corner",
   "viewer.cornerTl": "Top left",
