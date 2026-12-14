@@ -7,7 +7,7 @@ const { WebSocketServer } = require('ws');
 const { rateLimit } = require('express-rate-limit');
 const { parse, normalize, unavailable, withLayout } = require('./keys');
 const { hostAllowed, isLoopback, isPrivateAddress } = require('./net');
-const { Pairing, Devices, RateLimiter, cleanName } = require('./pairing');
+const { Pairing, Devices, RateLimiter, cleanName, safeEqual } = require('./pairing');
 const { ShardStore } = require('./shard-store');
 const { appLabel, appMatches, exeKey, isSelfApp } = require('./focus/apps');
 const i18n = require('./i18n');
@@ -35,6 +35,11 @@ const FOCUS_POLL_MS = 500; // how often the foreground app is checked while a re
 // several in a row, so this is far above normal use; it only stops floods that would keep the
 // file system busy.
 const HTTP_RATE = 1000;
+// Moving a tablet to the fixed address: how long its one-time token lasts, and how much of its
+// storage (settings, recent shards, shards' saved data) it may carry along
+const MOVE_TTL_MS = 60000;
+const MOVE_BODY_MAX = '2mb';
+const MOVE_KEYS_MAX = 1000;
 
 // WebSocket close codes the viewer understands
 const CLOSE = { unknownDevice: 4001, pairingRejected: 4003, authTimeout: 4008, rateLimited: 4029 };
@@ -42,9 +47,10 @@ const CLOSE = { unknownDevice: 4001, pairingRejected: 4003, authTimeout: 4008, r
 const SHARD_CSP = "default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; " +
   "img-src 'self' data:; font-src 'self' data:; connect-src 'none'; form-action 'none'; frame-ancestors 'self'";
 
-// The viewer only loads its own files, talks to its own WebSocket and can't be framed by other sites
-const viewerCsp = (host) => "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; " +
-  `img-src 'self' data:; media-src 'self'; connect-src 'self' ws://${host}; frame-src 'self'; ` +
+// The viewer only loads its own files, talks to its own WebSocket and can't be framed by other sites.
+// From another address it may also reach the fixed one, to check the tablet finds it before moving.
+const viewerCsp = (host, fixed) => "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; " +
+  `img-src 'self' data:; media-src 'self'; connect-src 'self' ws://${host}${fixed ? ' ' + fixed : ''}; frame-src 'self'; ` +
   "frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'";
 
 // Each key of the combo is pressed and released on its own (modifiers first, released last).
@@ -81,6 +87,16 @@ const LANG_TAG = /^[a-z]{2,3}(-[a-z0-9]{2,8})?$/i;
 const remoteIp = (req) => String(req.socket.remoteAddress || '').replace(/^::ffff:/, '');
 const validField = (v) => typeof v === 'string' && v.length > 0 && v.length <= MAX_FIELD;
 
+// What a moving tablet may carry: string keys and values from its own storage, never its device
+// token (it gets a new one)
+function cleanCarry(carry) {
+  if (!carry || typeof carry !== 'object' || Array.isArray(carry)) return {};
+  const entries = Object.entries(carry)
+    .filter(([k, v]) => k.length > 0 && k.length <= 200 && k !== 'device-token' && typeof v === 'string')
+    .slice(0, MOVE_KEYS_MAX);
+  return Object.fromEntries(entries);
+}
+
 // Resolves with the listening server, or rejects (EADDRINUSE, for example) if the port can't be used.
 // - store: a ShardStore. Without one, `shardDirs` (+ `rulesFile`) are loaded as bundled shards.
 // - appVersion: the app's version, told to the viewer (/api/strings and every ok/paired), so a tablet
@@ -103,6 +119,9 @@ const validField = (v) => typeof v === 'string' && v.length > 0 && v.length <= M
 //   (Windows drops our keys then), null when unknown (focus/elevation above; injectable for tests).
 // - httpRate: HTTP requests per minute per address (HTTP_RATE; lower in tests).
 // - focusPollMs: how often the foreground app is polled (FOCUS_POLL_MS; shorter in tests).
+// - fixedUrl(): the PC's fixed address (http://libreshard.local:<port>) or null while it has none.
+//   Told to the viewer on every ok/paired, so a tablet that came in by IP can move there.
+// - moveTtlMs: how long a move token lasts (MOVE_TTL_MS; shorter in tests).
 // - log: where events and errors go (log.js); by default nowhere. Never device names, IPs or keys typed.
 // The returned server also has releaseAll(), setPaused(on) and isPaused().
 function startServer({
@@ -110,6 +129,7 @@ function startServer({
   keyboard, focus, devices, pairing, limiter, allowPublic = false, onAlert, confirmPairing,
   allowAppsFromTablet = false, autoSwitchLocal = () => false, unavailableKeys = unavailable, language = 'auto',
   platform = shardPlatform(process.platform), isSelf = isSelfApp, isElevated, httpRate = HTTP_RATE, sessionGraceMs = SESSION_GRACE_MS, focusPollMs = FOCUS_POLL_MS, log = nullLog,
+  fixedUrl = () => null, moveTtlMs = MOVE_TTL_MS,
   confirmTimeoutMs = CONFIRM_TIMEOUT_MS, onShardOpened, layoutModifiers,
 }) {
   const warnOnce = once(log);
@@ -138,7 +158,7 @@ function startServer({
     res.set({
       'X-Content-Type-Options': 'nosniff',
       'Referrer-Policy': 'no-referrer',
-      'Content-Security-Policy': viewerCsp(req.headers.host),
+      'Content-Security-Policy': viewerCsp(req.headers.host, fixedUrl()),
     });
     next();
   });
@@ -164,13 +184,14 @@ function startServer({
     sessions.set(token, { deviceId, conns: 0, until: 0 });
     return token;
   }
-  function validSession(token) {
-    if (typeof token !== 'string' || !/^[0-9a-f]{32}$/.test(token)) return false;
+  function sessionOf(token) {
+    if (typeof token !== 'string' || !/^[0-9a-f]{32}$/.test(token)) return null;
     const s = sessions.get(token);
-    if (!s) return false;
-    if (!sessionAlive(s)) { sessions.delete(token); return false; }
-    return true;
+    if (!s) return null;
+    if (!sessionAlive(s)) { sessions.delete(token); return null; }
+    return s;
   }
+  const validSession = (token) => sessionOf(token) !== null;
 
   app.get('/api/shards', (req, res) => {
     if (!validSession(req.get('x-libreshard-session'))) return res.sendStatus(401);
@@ -210,6 +231,33 @@ function startServer({
     res.sendFile(real);
   });
 
+  // Moving a tablet that came in by IP to the fixed address (the IP may change, the name doesn't).
+  // The viewer posts its own storage, since the new address starts empty, and gets a one-time
+  // token bound to its device. It then opens <fixedUrl>/?move=<token>, and the 'move' message there
+  // gives the same device a new token and that storage back; the old token stops working.
+  // A JSON body needs a custom header too, so other sites can't post here.
+  // The session is checked before the body is read: only paired devices get that far.
+  const moves = new Map(); // deviceId → { token, until, carry }
+  app.post('/api/move', (req, res, next) => {
+    const s = sessionOf(req.get('x-libreshard-session'));
+    if (!s) return res.sendStatus(401);
+    const device = devices.all().find((d) => d.id === s.deviceId);
+    if (!device || device.local) return res.sendStatus(403);
+    if (!fixedUrl()) return res.sendStatus(409);
+    req.device = device;
+    next();
+  }, express.json({ limit: MOVE_BODY_MAX }), (req, res) => {
+    const url = fixedUrl();
+    if (!url) return res.sendStatus(409);
+    const id = req.device.id;
+    const entry = { token: crypto.randomBytes(16).toString('base64url'), until: Date.now() + moveTtlMs, carry: cleanCarry(req.body && req.body.carry) };
+    moves.set(id, entry);
+    // The carried storage may be large: drop it when the token expires, not at the next move
+    setTimeout(() => { if (moves.get(id) === entry) moves.delete(id); }, moveTtlMs).unref();
+    log.info('move-token', { device: shortId(id) });
+    res.json({ url: `${url}/?move=${entry.token}` });
+  }, (err, _req, res, _next) => res.sendStatus(err.status >= 400 && err.status < 500 ? err.status : 400));
+
   app.get('/shard-api.js', (_req, res) => {
     res.set('Content-Security-Policy', "default-src 'none'");
     res.sendFile(path.join(viewerDir, 'shard-api.js'));
@@ -243,6 +291,7 @@ function startServer({
   // A revoked device is disconnected at once; tablets refresh their menu when shards change
   const onRemoved = (id) => {
     for (const [token, s] of sessions) if (s.deviceId === id) sessions.delete(token);
+    moves.delete(id);
     for (const c of conns) if (c.device?.id === id) c.ws.close(CLOSE.unknownDevice, 'Device removed');
   };
   const onShards = () => { broadcast({ type: 'shards-changed' }); updateFocusPolling(); };
@@ -376,7 +425,7 @@ function startServer({
       c.session = sessionFor(device.id);
       sessions.get(c.session).conns++;
       clearTimeout(authTimer);
-      send({ type: extra.token ? 'paired' : 'ok', device: { id: device.id, name: device.name }, paused, version: appVersion, session: c.session, ...extra });
+      send({ type: extra.token ? 'paired' : 'ok', device: { id: device.id, name: device.name }, paused, version: appVersion, session: c.session, fixedUrl: fixedUrl(), ...extra });
     }
 
     async function pair(msg) {
@@ -429,6 +478,25 @@ function startServer({
       authOk(device, { token });
     }
 
+    // The tablet arrived at the fixed address with a move token (see /api/move). Like a device
+    // token, it's 128 random bits, so failures aren't rate limited.
+    function move(token) {
+      const now = Date.now();
+      let found = null;
+      for (const [id, m] of moves) {
+        if (m.until <= now) moves.delete(id);
+        else if (safeEqual(token, m.token)) found = { id, carry: m.carry };
+      }
+      if (found) moves.delete(found.id);
+      const renewed = found && devices.renewToken(found.id);
+      if (!renewed) {
+        log.info('move-unknown-token');
+        return ws.close(CLOSE.unknownDevice, 'Unknown move token');
+      }
+      log.info('device-moved', { device: shortId(renewed.device.id) });
+      authOk(renewed.device, { token: renewed.token, carry: found.carry });
+    }
+
     async function handle(msg) {
       if (!c.authed) {
         // A paired device: its token is 256 random bits, so failures aren't rate limited (and an
@@ -441,6 +509,7 @@ function startServer({
           return ws.close(CLOSE.unknownDevice, 'Unknown device');
         }
         if (msg.type === 'pair') return pair(msg);
+        if (msg.type === 'move' && typeof msg.token === 'string') return move(msg.token);
         return ws.close(CLOSE.unknownDevice, 'Authentication required');
       }
 

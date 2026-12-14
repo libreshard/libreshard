@@ -295,6 +295,9 @@ async function start() {
     return response === 0 && !signal?.aborted;
   }
 
+  let network = null; // the fixed network name (mdns.js), started below
+  const fixedUrl = () => (network?.name() ? `http://${network.name()}:${cfg.port}` : null);
+
   try {
     server = await startServer({
       port: cfg.port,
@@ -308,6 +311,7 @@ async function start() {
       confirmPairing: (info) => (cfg.confirmDevices ? askDevice(info) : true),
       allowAppsFromTablet: () => cfg.allowAppsFromTablet,
       autoSwitchLocal: () => cfg.panelAutoSwitch,
+      fixedUrl,
       language: () => cfg.language,
       appVersion: app.getVersion(),
       log,
@@ -327,8 +331,6 @@ async function start() {
     process.on('exit', stopWatching);
   }
   powerMonitor.on('shutdown', () => quitNow('shutdown')); // Linux (logind) and macOS
-
-  let network = null; // the fixed network name (mdns.js), started below
 
   // QR images only change when the pairing token does
   let qrCache = { token: null, list: [] };
@@ -375,7 +377,7 @@ async function start() {
       paused: server.isPaused(),
       alertAt,
       restartNeeded: cfg.port !== started.port || cfg.allowPublicNetworks !== started.allowPublicNetworks,
-      pairing: { code, expiresAt, qrs: await qrs(token), fixedUrl: network?.name() ? `http://${network.name()}:${cfg.port}` : null },
+      pairing: { code, expiresAt, qrs: await qrs(token), fixedUrl: fixedUrl() },
       devices: devices.all(),
       shards: await Promise.all(store.all().map(async (e) => ({
         id: e.id, name: e.manifest.name, author: e.manifest.author, version: e.manifest.version,

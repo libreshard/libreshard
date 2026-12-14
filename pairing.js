@@ -120,6 +120,18 @@ class Devices extends EventEmitter {
     return publicInfo(found);
   }
 
+  // A new token for an existing device (it moved to another address): the old one stops working.
+  // Returns { device, token } like add(), or null if the device is gone.
+  renewToken(id) {
+    const d = this.list.find((x) => x.id === id);
+    if (!d) return null;
+    const token = crypto.randomBytes(32).toString('base64url');
+    d.tokenHash = sha256(token).toString('hex');
+    d.lastSeen = new Date().toISOString();
+    this.save();
+    return { device: publicInfo(d), token };
+  }
+
   rename(id, name) {
     const d = this.list.find((x) => x.id === id);
     if (!d) return false;
