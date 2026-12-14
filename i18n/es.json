@@ -229,6 +229,8 @@
   "viewer.autoFullscreenHint": "Al elegir un shard en el menú. Se guarda solo en este dispositivo.",
   "viewer.vibrate": "Vibrar al pulsar",
   "viewer.vibrateHint": "Una vibración corta cuando un botón envía una tecla. Se guarda solo en este dispositivo.",
+  "viewer.autoSwitch": "Cambiar de shard según la app del PC",
+  "viewer.autoSwitchHint": "Abre el shard hecho para la app en primer plano del PC al cambiar de app. Se guarda solo en este dispositivo.",
   "viewer.fabTitle": "Botón flotante",
   "viewer.fabCorner": "Esquina",
   "viewer.cornerTl": "Arriba a la izquierda",

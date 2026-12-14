@@ -89,7 +89,10 @@ function connect(mode) {
       setPaused(m.paused);
       checkVersion(m.version);
       if (current) send({ type: 'open', shard: current });
-      if (wasAuthed) resync(); else stringsReady.then(loadShards).then(route);
+      const listed = wasAuthed ? resync() : stringsReady.then(loadShards).then(route);
+      // Each connection starts with auto-switch off on the PC. It's turned on once the list is
+      // here, since the PC may answer at once with a shard to open.
+      if (autoSwitchOn()) listed.then(sendAutoSwitch);
       wasAuthed = true;
     }
     if (m.type === 'pending') $('msg').textContent = t('viewer.pending');
@@ -98,6 +101,7 @@ function connect(mode) {
     if (m.type === 'settings') onSettings(m.shard, m.values);
     if (m.type === 'shard-files-changed' && m.shard === current) reloadShard();
     if (m.type === 'focus' && m.shard === current) showFocus(m);
+    if (m.type === 'switch' && typeof m.shard === 'string') requestSwitch(m.shard);
     if (m.type === 'error') lastError = m;
     if (m.type === 'denied') console.warn('Key not allowed by the shard:', m.keys);
     if (m.type === 'blocked' && m.reason === 'self') {
@@ -307,12 +311,38 @@ function wakeFab() {
 }
 const storeFlag = (key, on) => (on ? localStorage.setItem(key, 'on') : localStorage.removeItem(key));
 
+// Auto-switch: open the shard made for the app in front on the PC. Off by default. The PC decides
+// when that app changes and sends 'switch'; with no shard for it, the tablet stays where it is.
+const AUTO_SWITCH_KEY = 'auto-switch';
+const autoSwitchOn = () => !embedded && localStorage.getItem(AUTO_SWITCH_KEY) === 'on';
+const sendAutoSwitch = () => send({ type: 'auto-switch', on: autoSwitchOn() });
+// A switch waits while the user is busy here (keys held, the floating menu or this sheet open, a
+// search being typed) and happens as soon as they're done. A newer one replaces it.
+const SWITCH_RETRY_MS = 300;
+let pendingSwitch = null;
+let switchTimer = null;
+const busy = () => held.size > 0 || !$('panel').hidden || !$('devSheet').hidden || document.activeElement === $('search');
+function requestSwitch(id) {
+  pendingSwitch = id;
+  if (!trySwitch() && !switchTimer) switchTimer = setInterval(trySwitch, SWITCH_RETRY_MS);
+}
+function trySwitch() {
+  if (busy()) return false;
+  clearInterval(switchTimer);
+  switchTimer = null;
+  const id = pendingSwitch;
+  pendingSwitch = null;
+  if (autoSwitchOn() && id !== current && shards.some((s) => s.id === id)) location.hash = id;
+  return true;
+}
+
 function setDeviceSheet(open) {
   $('devSheet').hidden = $('devScrim').hidden = !open;
   $('devBtn').setAttribute('aria-expanded', String(open));
   if (open) {
     $('autoFs').checked = autoFullscreen();
     $('vibrate').checked = vibrateOnPress();
+    $('autoSwitch').checked = autoSwitchOn();
     const f = fabSettings();
     $('fabCorner').value = f.corner;
     $('fabCornerHint').hidden = f.corner === 'tl';
@@ -329,6 +359,7 @@ $('autoFs').onchange = (e) => {
 $('vibrate').onchange = (e) => {
   if (e.target.checked) localStorage.removeItem(VIBRATE_KEY); else localStorage.setItem(VIBRATE_KEY, 'off');
 };
+$('autoSwitch').onchange = (e) => { storeFlag(AUTO_SWITCH_KEY, e.target.checked); sendAutoSwitch(); };
 // The sheet only opens from the menu, so a shard opened next gets the new corner in its URL
 $('fabCorner').onchange = (e) => {
   if (e.target.value === 'tl') localStorage.removeItem(FAB_KEYS.corner); else localStorage.setItem(FAB_KEYS.corner, e.target.value);
@@ -567,7 +598,7 @@ function refreshShards() {
 // Back online: shards and settings may have changed while the tablet was away (PC restarted, tab
 // frozen in the background…). Refetch the list and give the open shard its current settings.
 function resync() {
-  loadShards().then(() => {
+  return loadShards().then(() => {
     const s = current && shards.find((x) => x.id === current);
     if (current && !s) location.hash = '';
     else if (s) { renderPanel(); onSettings(s.id, s.settings || {}); }
