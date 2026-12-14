@@ -587,7 +587,7 @@ Principles that **must not be broken** when changing the code:
 
 Known limitations:
 
-- Traffic is unencrypted HTTP/WS on the local network. Someone sniffing the network could capture a pairing code or a device token; the code expires quickly and the device can be revoked. HTTPS with a local certificate is left for later.
+- Traffic is unencrypted HTTP/WS on the local network. Someone sniffing the network could capture a pairing code or a device token; the code expires quickly and the device can be revoked. HTTPS with a local certificate was tested and left for research (see §9).
 - If the app is killed abruptly while a key is held, the key stays pressed. A normal quit releases everything (`releaseAll`), and a dropped connection releases that socket's combos.
 - Limiting a shard to certain apps **prevents mistakes, not attacks**. It protects against an accidental tap in the wrong app, but the shard's author writes the `apps` field and a malicious one can leave it out. What really protects is the key permissions validated by the agent and the user's review at install time. Also, the active app is checked right before acting; a few milliseconds pass between the check and the keypress.
 
@@ -752,7 +752,6 @@ The maintainer plans the work in local notes (`docs/plans/`, not published). The
 - **Automatic shard switching** (off by default, per device): when the foreground app changes, the tablet opens a shard whose `apps` match it. If the open shard already matches, nothing changes; otherwise the first match in menu order wins (favorites first). Shards without `apps` never open by themselves, and the tablet stays where it is when nothing matches. The PC only sends the shard's id, never the app's name.
 - **Haptic feedback** on taps, which is already on, becomes a per-device setting (shown only where `navigator.vibrate` exists).
 - **Fixed network name** shown under the QRs: `libreshard.local`, answered by LibreShard itself over mDNS (`mdns.js`; the system's `<pc-name>.local` doesn't reach Android). Some tablets can't resolve `.local`, so the QRs stay the main way in.
-- **Optional HTTPS with a local certificate**, which would allow installing the viewer as a PWA (`manifest.webmanifest` and icons already exist). A short test on Android and iPad decides first whether it ships in 0.6: it must work on both, never ask the tablet to trust an unrestricted certificate authority, and take a few guided steps at most. Otherwise it moves to research.
 
 **1.0: first stable version**
 
@@ -786,6 +785,7 @@ Integrations with other programs through their APIs, with live state on the butt
 - macOS from experimental to supported (permissions, signing and notarization).
 - Wayland: key injection (libei or the RemoteDesktop portal) and foreground app detection.
 - One tablet controlling several PCs.
+- **Optional HTTPS with a local certificate**, which would allow installing the viewer as a PWA (`manifest.webmanifest` and icons already exist) and use `navigator.wakeLock`. Tested for 0.6 and left out (2026-12-14, Android 13, Chrome 159): the tablet only trusts a certificate the user installs as a CA, and Chrome ignored that CA's name constraints. A CA limited to `.local` names and private IPs still validated certificates for `localhost` and `127.0.0.1`, which OpenSSL rejects, so in practice it is an unrestricted CA whose key would live on the PC. A self-signed server certificate (`CA:FALSE`) installed the same way is not trusted at all. Installing takes about 8 steps in Settings plus the screen lock. With a trusted certificate the viewer is a secure context and Chrome offers to install it. A lead to explore: a CA per PC whose private key is deleted right after it signs the server certificate (for `libreshard[-N].local` only), so nobody can sign with it; it still needs the user to trust that the key is gone, and a reinstall on every renewal. iPad is untested.
 - A free-form panel editor, like a slide editor: elements placed anywhere instead of on a grid, as a second mode of the 0.4 editor. After 1.0, and more useful once 1.1 brings live data and macros. Panel pages already say which layout they use, so it can be added without breaking existing panels.
 
 ## 10. Design decisions (so they aren't undone by accident)
