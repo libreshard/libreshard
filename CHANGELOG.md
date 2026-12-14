@@ -22,6 +22,8 @@ All notable changes to LibreShard are listed here. The format follows
   visible, but it stays in the same place and a tap there still opens it). The bundled shards keep
   the chosen corner clear by themselves; other shards may only keep the top-left one clear, and
   the setting says so.
+- **A start shard per tablet** (in **This device**): open a chosen shard instead of the menu when the
+  page loads, for a tablet that's always used for the same thing.
 - **Vibrate on each press** can now be turned off per device. It stays on by default, and the
   option only shows where the browser can vibrate.
 - **A smarter menu:** with 5 or more shards, a **Recent** row shows the last ones opened on that

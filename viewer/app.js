@@ -89,7 +89,7 @@ function connect(mode) {
       setPaused(m.paused);
       checkVersion(m.version);
       if (current) send({ type: 'open', shard: current });
-      const listed = wasAuthed ? resync() : stringsReady.then(loadShards).then(route);
+      const listed = wasAuthed ? resync() : stringsReady.then(loadShards).then(firstRoute);
       // Each connection starts with auto-switch off on the PC. It's turned on once the list is
       // here, since the PC may answer at once with a shard to open.
       if (autoSwitchOn()) listed.then(sendAutoSwitch);
@@ -316,6 +316,15 @@ const storeFlag = (key, on) => (on ? localStorage.setItem(key, 'on') : localStor
 const AUTO_SWITCH_KEY = 'auto-switch';
 const autoSwitchOn = () => !embedded && localStorage.getItem(AUTO_SWITCH_KEY) === 'on';
 const sendAutoSwitch = () => send({ type: 'auto-switch', on: autoSwitchOn() });
+// The shard to open when the page loads with none in its address ('' or missing: the menu). Only on
+// the first sign-in: a reconnection keeps whatever is on screen.
+const START_KEY = 'start-shard';
+function firstRoute() {
+  const id = embedded ? null : localStorage.getItem(START_KEY);
+  if (!location.hash && id && shards.some((s) => s.id === id)) location.hash = id; // hashchange routes
+  else route();
+}
+
 // A switch waits while the user is busy here (keys held, the floating menu or this sheet open, a
 // search being typed) and happens as soon as they're done. A newer one replaces it.
 const SWITCH_RETRY_MS = 300;
@@ -344,6 +353,14 @@ function setDeviceSheet(open) {
     $('autoFs').checked = autoFullscreen();
     $('vibrate').checked = vibrateOnPress();
     $('autoSwitch').checked = autoSwitchOn();
+    const start = localStorage.getItem(START_KEY);
+    $('startShard').replaceChildren(...[['', t('viewer.startMenu')], ...shards.map((s) => [s.id, label(s)])].map(([value, text]) => {
+      const o = document.createElement('option');
+      o.value = value;
+      o.textContent = text;
+      return o;
+    }));
+    $('startShard').value = shards.some((s) => s.id === start) ? start : '';
     const f = fabSettings();
     $('fabCorner').value = f.corner;
     $('fabCornerHint').hidden = f.corner === 'tl';
@@ -361,6 +378,9 @@ $('vibrate').onchange = (e) => {
   if (e.target.checked) localStorage.removeItem(VIBRATE_KEY); else localStorage.setItem(VIBRATE_KEY, 'off');
 };
 $('autoSwitch').onchange = (e) => { storeFlag(AUTO_SWITCH_KEY, e.target.checked); sendAutoSwitch(); };
+$('startShard').onchange = (e) => {
+  if (e.target.value) localStorage.setItem(START_KEY, e.target.value); else localStorage.removeItem(START_KEY);
+};
 // The sheet only opens from the menu, so a shard opened next gets the new corner in its URL
 $('fabCorner').onchange = (e) => {
   if (e.target.value === 'tl') localStorage.removeItem(FAB_KEYS.corner); else localStorage.setItem(FAB_KEYS.corner, e.target.value);
