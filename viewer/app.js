@@ -263,11 +263,61 @@ $('updateReload').onclick = () => location.reload();
 const AUTO_FS_KEY = 'auto-fullscreen';
 const autoFullscreen = () => !embedded && localStorage.getItem(AUTO_FS_KEY) !== 'off';
 
+// A short vibration on each press: on by default where the browser can vibrate (not Safari on iPad,
+// not Firefox on Android). Pairing and block notices always vibrate: they're warnings.
+const VIBRATE_KEY = 'vibrate';
+const canVibrate = !embedded && typeof navigator.vibrate === 'function';
+const vibrateOnPress = () => canVibrate && localStorage.getItem(VIBRATE_KEY) !== 'off';
+
+// The floating button: corner ('tl', 'tr', 'bl', 'br'), larger size, and fading when not in use.
+// Only what differs from the default is stored. The This PC panel can't open this sheet, so it
+// always gets the defaults.
+const FAB_CORNERS = ['tl', 'tr', 'bl', 'br'];
+const FAB_KEYS = { corner: 'fab-corner', large: 'fab-large', fade: 'fab-fade' };
+const FAB_FADE_MS = 3000;
+function fabSettings() {
+  if (embedded) return { corner: 'tl', large: false, fade: false };
+  const corner = localStorage.getItem(FAB_KEYS.corner);
+  return {
+    corner: FAB_CORNERS.includes(corner) ? corner : 'tl',
+    large: localStorage.getItem(FAB_KEYS.large) === 'on',
+    fade: localStorage.getItem(FAB_KEYS.fade) === 'on',
+  };
+}
+// What the shard must leave clear, passed in its URL: the corner and its size in px (the button's
+// 10 px margin, its size and some room around it). Read by shard-api.js as Shard.corner/cornerSize.
+const cornerQuery = () => {
+  const f = fabSettings();
+  return 'corner=' + f.corner + '&cornerSize=' + (f.large ? 76 : 64);
+};
+function applyFab() {
+  const f = fabSettings();
+  const stage = $('stage');
+  for (const c of FAB_CORNERS) stage.classList.toggle('fab-' + c, c === f.corner && c !== 'tl');
+  stage.classList.toggle('fab-large', f.large);
+  wakeFab();
+}
+// Shows the button fully, and with auto-hide on, fades it again after a while untouched. Taps
+// inside the shard never reach this page, so "untouched" means the button itself.
+let fadeTimer;
+function wakeFab() {
+  clearTimeout(fadeTimer);
+  $('fab').classList.remove('faded');
+  if (fabSettings().fade && $('panel').hidden) fadeTimer = setTimeout(() => $('fab').classList.add('faded'), FAB_FADE_MS);
+}
+const storeFlag = (key, on) => (on ? localStorage.setItem(key, 'on') : localStorage.removeItem(key));
+
 function setDeviceSheet(open) {
   $('devSheet').hidden = $('devScrim').hidden = !open;
   $('devBtn').setAttribute('aria-expanded', String(open));
   if (open) {
     $('autoFs').checked = autoFullscreen();
+    $('vibrate').checked = vibrateOnPress();
+    const f = fabSettings();
+    $('fabCorner').value = f.corner;
+    $('fabCornerHint').hidden = f.corner === 'tl';
+    $('fabLarge').checked = f.large;
+    $('fabFade').checked = f.fade;
     $('devVersion').textContent = pageVersion ? t('viewer.version', { version: pageVersion }) : '';
   }
 }
@@ -276,9 +326,21 @@ $('devScrim').onclick = () => setDeviceSheet(false);
 $('autoFs').onchange = (e) => {
   if (e.target.checked) localStorage.removeItem(AUTO_FS_KEY); else localStorage.setItem(AUTO_FS_KEY, 'off');
 };
-// The sheet always shows the version; the full screen setting only where the API exists
+$('vibrate').onchange = (e) => {
+  if (e.target.checked) localStorage.removeItem(VIBRATE_KEY); else localStorage.setItem(VIBRATE_KEY, 'off');
+};
+// The sheet only opens from the menu, so a shard opened next gets the new corner in its URL
+$('fabCorner').onchange = (e) => {
+  if (e.target.value === 'tl') localStorage.removeItem(FAB_KEYS.corner); else localStorage.setItem(FAB_KEYS.corner, e.target.value);
+  $('fabCornerHint').hidden = e.target.value === 'tl';
+  applyFab();
+};
+$('fabLarge').onchange = (e) => { storeFlag(FAB_KEYS.large, e.target.checked); applyFab(); };
+$('fabFade').onchange = (e) => { storeFlag(FAB_KEYS.fade, e.target.checked); applyFab(); };
+// The sheet always shows the version; each setting only where it can work
 $('devBtn').hidden = embedded;
 $('autoFsRow').hidden = !fsSupported;
+$('vibrateRow').hidden = !canVibrate;
 
 // Fills a button with the icon and text for the current state
 function fillFsButton(b) {
@@ -475,7 +537,7 @@ function onSettings(id, values) {
   if (id === current) $('frame').contentWindow.postMessage({ __libreshard: true, t: 'settings', values }, '*');
 }
 
-const shardUrl = (id) => '/s/' + session + '/' + id + '/index.html?' + shardQuery;
+const shardUrl = (id) => '/s/' + session + '/' + id + '/index.html?' + shardQuery + '&' + cornerQuery();
 
 // Development mode: a linked shard's files changed on the PC
 function reloadShard() {
@@ -507,6 +569,7 @@ function showShard(s) {
   $('focusbar').hidden = true;
   send({ type: 'open', shard: s.id });
   renderPanel();
+  wakeFab(); // fully visible on arrival, so the user sees where it is
 }
 
 window.addEventListener('hashchange', route);
@@ -589,10 +652,12 @@ function setPanel(open) {
   $('panel').hidden = !open;
   $('scrim').hidden = !open;
   $('fab').setAttribute('aria-expanded', String(open));
+  wakeFab();
 }
 function closePanel() { setPanel(false); }
 
 $('fab').onclick = () => setPanel($('panel').hidden);
+applyFab();
 $('scrim').onclick = closePanel;
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') { closePanel(); setDeviceSheet(false); }
@@ -624,7 +689,7 @@ window.addEventListener('message', (e) => {
   if (!['press', 'down', 'up'].includes(d.t) || typeof d.keys !== 'string') return;
   if (d.t === 'down') held.add(current + '|' + d.keys);
   if (d.t === 'up') held.delete(current + '|' + d.keys);
-  if (navigator.vibrate && d.t !== 'up') navigator.vibrate(15);
+  if (d.t !== 'up' && vibrateOnPress()) navigator.vibrate(15);
   send({ type: d.t, shard: current, keys: d.keys });
 });
 

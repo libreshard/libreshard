@@ -38,10 +38,10 @@ up in red as system shortcuts.
 - From JavaScript: `Shard.press()`, `Shard.hold()`, `Shard.release()`, `Shard.save()`/`Shard.load()`
   and `Shard.settings()`. `window.Shard` exists from `DOMContentLoaded` on.
 
-Design rules: the shard takes the whole screen, so use relative units; keep the top-left corner
-(about 64 px) free for the viewer's floating button; make buttons at least 48 px; and check it in
-portrait and landscape. Everything must live in the folder: shards can't load anything from the
-internet.
+Design rules: the shard takes the whole screen, so use relative units; keep the floating button's
+corner free (top-left unless the user moved it, about 64 px; `libreshard.css` follows
+`Shard.corner` by itself); make buttons at least 48 px; and check it in portrait and landscape.
+Everything must live in the folder: shards can't load anything from the internet.
 
 ## libreshard.css and libreshard.js (optional)
 

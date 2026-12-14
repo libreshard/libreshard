@@ -125,6 +125,9 @@ document.addEventListener('DOMContentLoaded', async () => {
   // The PC's system and the language
   if (Shard.platform === 'linux') { /* 'windows', 'linux', 'mac' */ }
   console.log(Shard.lang);
+
+  // The corner the floating button covers on this tablet, and how much room to leave there
+  console.log(Shard.corner, Shard.cornerSize); // 'tl', 'tr', 'bl' or 'br'; 64 (76 if it's large)
 });
 ```
 
@@ -221,7 +224,13 @@ English, then to the key. It must be a script, not a JSON file: shards can't `fe
 
 - The shard takes **the whole screen**. Use relative units (`%`, `vw`, `vh`, grid, flex) and check
   it in portrait and landscape, on a phone and a tablet.
-- **Keep the top-left corner free** (about 64 px): the viewer's floating button sits on top of it.
+- **Keep the floating button's corner free** (about 64 px): the viewer draws its button on top of
+  it. It's the top-left corner unless the user moved the button in the tablet's settings, and it
+  needs more room if they made it larger. `Shard.corner` (`'tl'`, `'tr'`, `'bl'` or `'br'`) and
+  `Shard.cornerSize` (in px) say which and how much; LibreShard versions before 0.6 don't set them,
+  and then it's always top-left. With the template's `libreshard.css` there's nothing to do: its
+  header (`.ls-head`), help sheet (`.ls-sheet`) and close button (`.ls-close`) follow the corner by
+  themselves (`data-ls-corner` on `<html>`, `--ls-corner`).
 - Buttons should be at least ~48 px for a finger.
 - Want LibreShard's look? The template's `libreshard.css` gives you the navy/cyan/gold styles
   (`.ls-app`, `.ls-head`, `.ls-btn`, icons as `<span class="ls-i i-copy"></span>`), and
