@@ -64,6 +64,7 @@
       "pairing.js",
       "manifest.js",
       "net.js",
+      "mdns.js",
       "shard-store.js",
       "installer.js",
       "shard-settings.js",

@@ -55,6 +55,7 @@ h2:first-child { margin-top: 0; }
 .qr.here:hover { border-color: var(--accent); }
 .qr.here img { background: none; }
 .qr.here span { color: var(--muted); }
+.panel > p.fixed-url { font-size: 18px; color: var(--accent); margin: 6px 0 4px; user-select: text; }
 .code { font-size: 32px; letter-spacing: .22em; color: var(--gold); margin: 6px 0 2px; font-variant-numeric: tabular-nums; }
 .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
 

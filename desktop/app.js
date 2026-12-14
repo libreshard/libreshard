@@ -134,6 +134,10 @@ function renderConnect() {
     h('h2', null, t('connect.codeTitle')),
     h('div', { class: 'code' }, state.pairing.code),
     h('p', { class: 'hint small', id: 'countdown' }),
+    // Only while this PC answers for the name (mdns.js)
+    state.pairing.fixedUrl ? h('h2', null, t('connect.fixedTitle')) : null,
+    state.pairing.fixedUrl ? h('p', { class: 'fixed-url' }, state.pairing.fixedUrl) : null,
+    state.pairing.fixedUrl ? h('p', { class: 'hint small' }, t('connect.fixedHint')) : null,
   );
   tick();
 }

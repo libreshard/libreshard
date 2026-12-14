@@ -17,6 +17,8 @@
   "connect.noNetwork": "Aucun réseau local trouvé.",
   "connect.codeTitle": "Code d'association",
   "connect.codeHint": "Pour le saisir à la main sur la tablette. Il expire dans {time} ou dès qu'il est utilisé, et se renouvelle tout seul.",
+  "connect.fixedTitle": "Adresse fixe",
+  "connect.fixedHint": "Ouvrez-la dans le navigateur de la tablette et saisissez le code ci-dessus. Elle ne change pas quand l'IP du PC change, alors autant l'ajouter aux favoris. Certaines tablettes anciennes ne l'ouvrent pas : utilisez alors un QR.",
   "connect.thisPc": "Ce PC",
   "connect.thisPcHint": "Utilisez les shards sur cet écran, sans tablette",
   "devices.intro": "Chaque tablette associée a sa propre clé d'accès. En dissocier une la déconnecte aussitôt ; elle devra scanner le QR à nouveau.",

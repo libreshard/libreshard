@@ -17,6 +17,8 @@
   "connect.noNetwork": "Nenhuma rede local foi encontrada.",
   "connect.codeTitle": "Código de pareamento",
   "connect.codeHint": "Para digitá-lo à mão no tablet. Expira em {time} ou quando for usado, e se renova sozinho.",
+  "connect.fixedTitle": "Endereço fixo",
+  "connect.fixedHint": "Abra no navegador do tablet e digite o código acima. Ele não muda quando o IP do PC muda, então vale a pena salvá-lo nos favoritos. Alguns tablets antigos não o abrem: nesse caso, use um QR.",
   "connect.thisPc": "Este PC",
   "connect.thisPcHint": "Use shards nesta tela, sem precisar de tablet",
   "devices.intro": "Cada tablet pareado tem sua própria chave de acesso. Desparear um o desconecta na hora; ele terá que escanear o QR de novo.",

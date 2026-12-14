@@ -2,8 +2,11 @@
 const os = require('os');
 const { BlockList, isIP } = require('net');
 
-// Hostnames always accepted, besides the PC's own addresses
-const FIXED_HOSTS = ['localhost', '127.0.0.1', '[::1]', 'libreshard.local'];
+// Hostnames always accepted, besides the PC's own addresses, and the fixed network names mdns.js
+// answers for (libreshard.local, or libreshard-2.local … when another PC has it). Names ending in
+// .local are only resolved on the local network, never by public DNS.
+const FIXED_HOSTS = ['localhost', '127.0.0.1', '[::1]'];
+const FIXED_NAME = /^libreshard(-[2-9])?\.local$/;
 
 // The PC's current IP addresses. Cached briefly: interfaces change (Wi-Fi, VPN) but not per request.
 let cache = { t: 0, v: new Set() };
@@ -28,7 +31,7 @@ function hostname(hostHeader) {
 // A Host header pointing anywhere else is what a DNS rebinding attack looks like
 function hostAllowed(hostHeader) {
   const h = hostname(hostHeader);
-  return !!h && (FIXED_HOSTS.includes(h) || localAddresses().has(h));
+  return !!h && (FIXED_HOSTS.includes(h) || FIXED_NAME.test(h) || localAddresses().has(h));
 }
 
 function ipv4ToInt(ip) {
