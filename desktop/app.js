@@ -239,6 +239,7 @@ function shardCard(s) {
           s.author ? t('shards.by', { author: s.author }) : null,
           t('shards.keyCount', { count: s.keys.length }),
           s.apps.length ? t('shards.onlyIn', { apps: s.apps.join(', ') }) : t('shards.anyApp'),
+          s.tags && s.tags.length ? s.tags.map((x) => t('gallery.tag.' + x)).join(', ') : null,
           s.license ? t('shards.license', { license: s.license }) : null,
           s.source && s.source.kind === 'url' ? t('shards.from', { host: s.source.host }) : null,
           s.source && s.source.kind === 'gallery' ? t('shards.fromGallery') : null,

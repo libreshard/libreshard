@@ -6,11 +6,10 @@
 const fs = require('fs');
 const crypto = require('crypto');
 const { normalize } = require('./keys');
-const { httpsUrl, compareVersions } = require('./manifest');
+const { httpsUrl, compareVersions, TAGS, cleanTags } = require('./manifest');
 
 const INDEX_URL = 'https://libreshard.com/gallery/index.json';
 const FORMAT = 1;
-const TAGS = ['games', 'streaming', 'creative', 'video', 'audio', 'office', 'development', 'desktop', 'accessibility', 'other'];
 const ID = /^[a-z0-9-]{1,64}$/;
 const SHA256 = /^[0-9a-f]{64}$/;
 const VERSION = /^\d+(\.\d+){0,2}([-+][0-9A-Za-z.-]+)?$/;
@@ -40,7 +39,7 @@ function cleanEntry(e) {
     minAppVersion: typeof e.minAppVersion === 'string' && VERSION.test(e.minAppVersion) ? e.minAppVersion : undefined,
     license: e.license,
     url: httpsUrl(e.url) || undefined,
-    tags: Array.isArray(e.tags) ? e.tags.filter((t) => TAGS.includes(t)).slice(0, 3) : [],
+    tags: Array.isArray(e.tags) ? cleanTags(e.tags) : [],
     keys: [...new Set(e.keys.map(normalize))],
     apps: Array.isArray(e.apps) ? e.apps.map((a) => text(a, 100)).filter(Boolean).slice(0, 20) : [],
     paid: e.paid === true,

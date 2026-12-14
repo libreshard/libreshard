@@ -412,14 +412,101 @@ function iconEl(s) {
   return d;
 }
 
+// Opening a shard from the menu: full screen first (it must happen inside the tap), then the shard
+function openFromMenu(s) {
+  if (autoFullscreen()) enterFullscreen(false);
+  location.hash = s.id;
+}
+
+/* Recent shards: the last ones opened on this tablet, kept only here */
+const RECENT_KEY = 'recent';
+const RECENT_MAX = 4;
+function recentIds() {
+  try {
+    const list = JSON.parse(localStorage.getItem(RECENT_KEY) || '[]');
+    return Array.isArray(list) ? list.filter((x) => typeof x === 'string') : [];
+  } catch { return []; }
+}
+function rememberRecent(id) {
+  const list = [id, ...recentIds().filter((x) => x !== id)].slice(0, RECENT_MAX);
+  try { localStorage.setItem(RECENT_KEY, JSON.stringify(list)); } catch {}
+}
+
+/* Search and categories. They only show once the list is long enough to need them; the recent row
+   only when it isn't just repeating a short list. Nothing here is stored. */
+const SEARCH_FROM = 9; // shards
+const RECENT_FROM = 5;
+const filter = { text: '', tag: '' };
+// Without accents or case, so "camara" finds "Cámara"
+const fold = (s) => String(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+const tagsOf = (s) => (Array.isArray(s.tags) && s.tags.length ? s.tags : ['other']);
+const tagName = (tag) => t('gallery.tag.' + tag);
+function matches(s) {
+  if (filter.tag && !tagsOf(s).includes(filter.tag)) return false;
+  if (!filter.text) return true;
+  const words = [label(s), s.author, s.description, ...(s.apps || []), ...tagsOf(s).map(tagName)];
+  return fold(words.filter(Boolean).join(' ')).includes(fold(filter.text.trim()));
+}
+
+$('search').oninput = (e) => { filter.text = e.target.value; renderMenu(); };
+
+function renderChips() {
+  // Categories in the order of the gallery's list, only those some shard here has
+  const present = new Set(shards.flatMap(tagsOf));
+  // The same list as TAGS in manifest.js (this page can't load it)
+  const order = ['games', 'streaming', 'creative', 'video', 'audio', 'office', 'development', 'desktop', 'accessibility', 'other'];
+  const tags = order.filter((x) => present.has(x));
+  if (filter.tag && !present.has(filter.tag)) filter.tag = '';
+  $('chips').hidden = tags.length < 2;
+  if (tags.length < 2) { filter.tag = ''; return; }
+  $('chips').replaceChildren(...[''].concat(tags).map((tag) => {
+    const b = document.createElement('button');
+    b.className = 'chip';
+    b.type = 'button';
+    b.textContent = tag ? tagName(tag) : t('viewer.allTags');
+    b.setAttribute('aria-pressed', String(filter.tag === tag));
+    b.onclick = () => { filter.tag = tag; renderMenu(); };
+    return b;
+  }));
+}
+
+function renderRecent(show) {
+  const ids = show ? recentIds().filter((id) => shards.some((s) => s.id === id)) : [];
+  $('recentBox').hidden = !ids.length;
+  $('recent').replaceChildren(...ids.map((id) => {
+    const s = shards.find((x) => x.id === id);
+    const b = document.createElement('button');
+    b.className = 'mini';
+    b.type = 'button';
+    const name = document.createElement('span');
+    name.className = 'name';
+    name.textContent = label(s);
+    b.append(iconEl(s), name);
+    b.onclick = () => openFromMenu(s);
+    return b;
+  }));
+}
+
 function renderMenu() {
   const list = $('list');
   list.replaceChildren();
-  $('empty').hidden = shards.length > 0;
-  if (!shards.length) {
-    $('empty').textContent = t('viewer.noShards');
+  const searchable = shards.length >= SEARCH_FROM;
+  $('filters').hidden = !searchable;
+  if (searchable) {
+    $('search').placeholder = t('viewer.search');
+    $('search').setAttribute('aria-label', t('viewer.search'));
+    renderChips();
+  } else {
+    filter.text = filter.tag = '';
+    $('search').value = '';
   }
-  for (const s of shards) {
+  const filtering = !!(filter.text.trim() || filter.tag);
+  renderRecent(shards.length >= RECENT_FROM && !filtering);
+  const shown = shards.filter(matches);
+  $('empty').hidden = shown.length > 0;
+  if (!shards.length) $('empty').textContent = t('viewer.noShards');
+  else if (!shown.length) $('empty').textContent = t('viewer.noMatches');
+  for (const s of shown) {
     const b = document.createElement('button');
     b.className = 'card';
     b.append(iconEl(s));
@@ -453,10 +540,7 @@ function renderMenu() {
       desc.textContent = String(s.description).slice(0, 120);
       b.append(desc);
     }
-    b.onclick = () => {
-      if (autoFullscreen()) enterFullscreen(false);
-      location.hash = s.id;
-    };
+    b.onclick = () => openFromMenu(s);
     list.append(b);
   }
 }
@@ -553,12 +637,14 @@ function showMenu() {
   send({ type: 'open', shard: null });
   $('stage').hidden = true;
   $('menu').hidden = false;
+  renderMenu(); // the recent row may have changed
 }
 
 function showShard(s) {
   if (current === s.id && !$('stage').hidden) return;
   releaseHeld();
   current = s.id;
+  rememberRecent(s.id);
   closePanel();
   setDeviceSheet(false);
   $('menu').hidden = true;

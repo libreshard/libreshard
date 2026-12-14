@@ -12,7 +12,7 @@ const keys = (...k) => ({ permissions: { keys: k } });
 
 // A fresh bundled dir + user dir + state file for each test
 function setup() {
-  const bundled = makeShardDir({ media: { manifest: { id: 'media', name: 'Media', ...keys('playpause') } } });
+  const bundled = makeShardDir({ media: { manifest: { id: 'media', name: 'Media', tags: ['audio'], ...keys('playpause') } } });
   const user = makeShardDir({ mine: { manifest: { id: 'mine', name: 'Mine', version: '1.0.0', ...keys('f13', 'f14') } } });
   const data = fs.mkdtempSync(path.join(os.tmpdir(), 'libreshard-state-'));
   const make = (opts = {}) => new ShardStore({
@@ -49,6 +49,7 @@ test('bundled shards are approved; user shards wait for approval', () => {
     assert.deepEqual([...s.get('mine').allowed], []);
     assert.deepEqual(s.get('mine').pendingKeys, ['f13', 'f14']);
     assert.deepEqual(s.publicList().map((e) => [e.id, e.pending]), [['media', false], ['mine', true]]);
+    assert.deepEqual(s.publicList().map((e) => e.tags), [['audio'], []], 'the tablet gets the categories, an empty list without them');
 
     s.approve('mine');
     assert.deepEqual([...s.get('mine').allowed], ['f13', 'f14']);

@@ -834,7 +834,8 @@ test('/api/strings gives the viewer its strings in the right language', () => wi
   const es = await (await fetch(base + '/api/strings?lang=es-MX')).json();
   assert.equal(es.locale, 'es');
   assert.equal(es.strings['viewer.title'], 'Tus shards');
-  assert.ok(Object.keys(es.strings).every((k) => k.startsWith('viewer.')), 'only viewer strings');
+  assert.ok(Object.keys(es.strings).every((k) => k.startsWith('viewer.') || k.startsWith('gallery.tag.')), 'only viewer strings and category names');
+  assert.equal(es.strings['gallery.tag.games'], 'Juegos', 'the menu names categories like the gallery');
   const fr = await (await fetch(base + '/api/strings?lang=fr-FR')).json();
   assert.equal(fr.locale, 'fr');
   assert.equal(fr.strings['viewer.title'], 'Vos shards');

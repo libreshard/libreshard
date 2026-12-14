@@ -15,9 +15,15 @@ All notable changes to LibreShard are listed here. The format follows
   the setting says so.
 - **Vibrate on each press** can now be turned off per device. It stays on by default, and the
   option only shows where the browser can vibrate.
+- **A smarter menu:** with 5 or more shards, a **Recent** row shows the last ones opened on that
+  tablet. With 9 or more, a search box (it ignores accents, and looks in names, descriptions,
+  authors, apps and categories) and category chips appear.
 
 ### Shards
 
+- **Categories:** a shard can name up to 3 in its manifest (`tags`, the same list the gallery
+  uses), and the shard editor has checkboxes for them. The tablet's menu filters by them and the
+  shard's card on the PC shows them. The bundled shards have theirs.
 - `Shard.corner` (`'tl'`, `'tr'`, `'bl'` or `'br'`) and `Shard.cornerSize` (in px) say which corner
   the floating button covers on this tablet. The shared `libreshard.css` follows them by itself
   (header, help sheet and close button), so shards built on the template only need its new copy.

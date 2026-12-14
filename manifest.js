@@ -4,6 +4,13 @@ const { validateSchema } = require('./shard-settings');
 
 const ID = /^[a-z0-9-]{1,64}$/;
 const MAX_KEYS = 300;
+// Categories, shared with the gallery's index: the tablet's menu filters by them. A closed list, so
+// every language can name each one; a shard may pick up to MAX_TAGS.
+const TAGS = ['games', 'streaming', 'creative', 'video', 'audio', 'office', 'development', 'desktop', 'accessibility', 'other'];
+const MAX_TAGS = 3;
+// The known tags in `list`, without repeats, at most MAX_TAGS. Unknown ones are dropped, not refused:
+// a shard made for a later version that knows more tags still installs here.
+const cleanTags = (list) => [...new Set(list.filter((t) => TAGS.includes(t)))].slice(0, MAX_TAGS);
 // An SPDX license identifier or expression ("MIT", "GPL-3.0-or-later", "MIT OR Apache-2.0",
 // "LicenseRef-Proprietary"). Its shape is checked, not the list of SPDX licenses.
 const LICENSE = /^(?=.*[A-Za-z0-9])[A-Za-z0-9.+\-() ]{1,64}$/;
@@ -73,6 +80,14 @@ function validateManifest(m, { appVersion } = {}) {
     else out.apps = apps.map((a) => a.trim().slice(0, 100)).filter(Boolean).slice(0, 20);
   }
 
+  if (m.tags !== undefined) {
+    if (!Array.isArray(m.tags) || m.tags.some((t) => typeof t !== 'string')) errors.push('"tags" must be a list of texts');
+    else {
+      const tags = cleanTags(m.tags.map((t) => t.trim().toLowerCase()));
+      if (tags.length) out.tags = tags;
+    }
+  }
+
   const keys = m.permissions?.keys ?? [];
   if (!Array.isArray(keys) || keys.some((k) => typeof k !== 'string')) {
     errors.push('"permissions.keys" must be a list of texts');
@@ -130,4 +145,4 @@ function classifyKeys(keys) {
   return { dangerous, normal, canType, warning: dangerous.length > 0 && canType };
 }
 
-module.exports = { validateManifest, classifyKeys, compareVersions, httpsUrl };
+module.exports = { validateManifest, classifyKeys, compareVersions, httpsUrl, TAGS, MAX_TAGS, cleanTags };

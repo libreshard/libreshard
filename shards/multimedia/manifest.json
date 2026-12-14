@@ -7,5 +7,6 @@
   "description": "Play, pause and skip tracks, and change the volume of whatever is playing",
   "license": "Apache-2.0",
   "url": "https://github.com/libreshard/libreshard/tree/main/shards/multimedia",
+  "tags": ["audio", "video"],
   "permissions": { "keys": ["prev", "playpause", "next", "voldown", "volup", "mute"] }
 }

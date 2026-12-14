@@ -11,7 +11,7 @@ const KEYED = ['press', 'hold', 'repeat'];
 
 let init = null; // what the main process sent: strings, platform, icons, limits
 const S = {
-  id: null, meta: { name: '', icon: '' }, panel: null, images: {},
+  id: null, meta: { name: '', icon: '', tags: [] }, panel: null, images: {},
   page: 0, sel: null, size: 'landscape', tab: 'button',
   undo: [], redo: [], saved: '', coalesce: null,
   small: [], check: null, loadWarnings: [],
@@ -138,10 +138,29 @@ function render({ props = true, pages = true } = {}) {
   $('redo').disabled = !S.redo.length;
   $('save').textContent = S.copyOf ? t('editor.saveCopy') : t('action.save');
   if (pages) renderPages();
+  renderTags();
   if (props) renderProps();
   sendPreview();
   scheduleCheck();
   renderWarnings();
+}
+
+// The shard's categories (manifest "tags"), which the tablet's menu filters by: up to init.maxTags
+// from init.tags. Once that many are on, the rest can't be ticked.
+function renderTags() {
+  const tags = S.meta.tags || [];
+  const full = tags.length >= init.maxTags;
+  fill($('tags'), init.tags.map((tag) => {
+    const on = tags.includes(tag);
+    return h('label', { class: 'ed-check' },
+      h('input', {
+        type: 'checkbox', checked: on, disabled: !on && full,
+        onchange: (e) => change(() => {
+          S.meta.tags = e.target.checked ? [...tags, tag] : tags.filter((x) => x !== tag);
+        }, { props: false, pages: false }),
+      }),
+      ' ', t('gallery.tag.' + tag));
+  }));
 }
 
 function sendPreview() {
@@ -896,7 +915,7 @@ async function start() {
   for (const el of document.querySelectorAll('[data-i18n]')) el.textContent = t(el.dataset.i18n);
   for (const el of document.querySelectorAll('[data-i18n-aria]')) el.setAttribute('aria-label', t(el.dataset.i18nAria));
   S.id = init.id;
-  S.meta = init.meta;
+  S.meta = { ...init.meta, tags: init.meta.tags || [] };
   S.panel = init.panel;
   S.images = init.images || {};
   S.loadWarnings = init.warnings || [];
