@@ -93,6 +93,8 @@ const validField = (v) => typeof v === 'string' && v.length > 0 && v.length <= M
 // - confirmTimeoutMs: how long a pairing waits for that answer (CONFIRM_TIMEOUT_MS; shorter in tests).
 // - allowAppsFromTablet: boolean or function; when true, a block offers "allow here too" and the
 //   tablet may add the detected program to that shard's apps.
+// - autoSwitchLocal(): whether the This PC panel (the local device) auto-switches. Set on the PC, so
+//   the panel never sends 'auto-switch'; call server.autoSwitchChanged() when it changes.
 // - unavailableKeys(combo): keys this system can't press safely (keys.unavailable; injectable for tests).
 // - language: 'auto' | 'es' | 'en', or a function returning it: the viewer's language (auto follows the tablet).
 // - platform: the PC's system as shards see it (Shard.platform); defaults to this process's.
@@ -106,7 +108,7 @@ const validField = (v) => typeof v === 'string' && v.length > 0 && v.length <= M
 function startServer({
   port, host = '0.0.0.0', store, shardDirs, rulesFile, appVersion,
   keyboard, focus, devices, pairing, limiter, allowPublic = false, onAlert, confirmPairing,
-  allowAppsFromTablet = false, unavailableKeys = unavailable, language = 'auto',
+  allowAppsFromTablet = false, autoSwitchLocal = () => false, unavailableKeys = unavailable, language = 'auto',
   platform = shardPlatform(process.platform), isSelf = isSelfApp, isElevated, httpRate = HTTP_RATE, sessionGraceMs = SESSION_GRACE_MS, focusPollMs = FOCUS_POLL_MS, log = nullLog,
   confirmTimeoutMs = CONFIRM_TIMEOUT_MS, onShardOpened, layoutModifiers,
 }) {
@@ -271,7 +273,8 @@ function startServer({
     const shard = c.authed && c.open ? store.get(c.open) : null;
     return shard && shard.apps.length ? shard : null;
   };
-  const autoSwitching = (c) => c.authed && c.autoSwitch;
+  // A tablet turns it on itself; the This PC panel follows the PC's setting
+  const autoSwitching = (c) => c.authed && (c.device.local ? autoSwitchLocal() === true : !!c.autoSwitch);
   const autoSwitchLogged = new Map(); // device id → last state logged, so reconnecting logs nothing
   function updateFocusPolling() {
     const needed = [...conns].some((c) => restricted(c) || autoSwitching(c));
@@ -454,6 +457,7 @@ function startServer({
       // Auto-switch on or off for this tablet, sent after each sign-in. Turning it on decides at once
       // for the app that is in front now.
       if (msg.type === 'auto-switch') {
+        if (c.device.local) return;
         c.autoSwitch = msg.on === true;
         c.autoFront = null;
         if (autoSwitchLogged.get(c.device.id) !== c.autoSwitch) {
@@ -579,6 +583,13 @@ function startServer({
     broadcast({ type: 'paused', value: paused });
   };
   server.isPaused = () => paused;
+
+  // The PC's setting for the This PC panel changed: turned on, it decides at once for the app in front
+  server.autoSwitchChanged = () => {
+    for (const c of conns) if (c.device?.local) c.autoFront = null;
+    updateFocusPolling();
+    if ([...conns].some(autoSwitching)) pollFocus();
+  };
   server.store = store;
 
   // ws re-emits the HTTP server's errors on the WebSocketServer; without a listener they would crash

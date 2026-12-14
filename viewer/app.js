@@ -332,7 +332,8 @@ function trySwitch() {
   switchTimer = null;
   const id = pendingSwitch;
   pendingSwitch = null;
-  if (autoSwitchOn() && id !== current && shards.some((s) => s.id === id)) location.hash = id;
+  // The This PC panel only gets 'switch' while the PC's own setting is on
+  if ((embedded || autoSwitchOn()) && id !== current && shards.some((s) => s.id === id)) location.hash = id;
   return true;
 }
 

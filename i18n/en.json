@@ -191,6 +191,8 @@
   "settings.allowAppsFromTabletHint": "When a shard doesn't act because another app is in front, the tablet offers \"Allow here too\" and adds that app.",
   "settings.panelAlwaysOnTop": "Keep this PC's panel on top",
   "settings.panelAlwaysOnTopHint": "The panel window stays above every other window.",
+  "settings.panelAutoSwitch": "This PC panel: switch shards with the app",
+  "settings.panelAutoSwitchHint": "When you move to another app, the panel opens the shard made for it. Tablets have their own option in This device, in the menu's gear.",
   "viewer.title": "Your shards",
   "viewer.subtitle": "Pick one to open it full screen.",
   "viewer.openMenu": "Open the shard menu",
