@@ -100,13 +100,14 @@ const validField = (v) => typeof v === 'string' && v.length > 0 && v.length <= M
 // - isElevated(app): true when the detected app surely runs at a higher integrity level than LibreShard
 //   (Windows drops our keys then), null when unknown (focus/elevation above; injectable for tests).
 // - httpRate: HTTP requests per minute per address (HTTP_RATE; lower in tests).
+// - focusPollMs: how often the foreground app is polled (FOCUS_POLL_MS; shorter in tests).
 // - log: where events and errors go (log.js); by default nowhere. Never device names, IPs or keys typed.
 // The returned server also has releaseAll(), setPaused(on) and isPaused().
 function startServer({
   port, host = '0.0.0.0', store, shardDirs, rulesFile, appVersion,
   keyboard, focus, devices, pairing, limiter, allowPublic = false, onAlert, confirmPairing,
   allowAppsFromTablet = false, unavailableKeys = unavailable, language = 'auto',
-  platform = shardPlatform(process.platform), isSelf = isSelfApp, isElevated, httpRate = HTTP_RATE, sessionGraceMs = SESSION_GRACE_MS, log = nullLog,
+  platform = shardPlatform(process.platform), isSelf = isSelfApp, isElevated, httpRate = HTTP_RATE, sessionGraceMs = SESSION_GRACE_MS, focusPollMs = FOCUS_POLL_MS, log = nullLog,
   confirmTimeoutMs = CONFIRM_TIMEOUT_MS, onShardOpened, layoutModifiers,
 }) {
   const warnOnce = once(log);
@@ -260,7 +261,7 @@ function startServer({
   };
 
   // Live indicator: each tablet says which shard it has open ('open'). While any of them has a
-  // shard limited to certain apps, the foreground app is checked every FOCUS_POLL_MS and each tablet
+  // shard limited to certain apps, the foreground app is checked every focusPollMs and each tablet
   // is told when its shard becomes active or paused ('focus'), only when that changes.
   // Auto-switch: a tablet that turned it on ('auto-switch') is told which shard to open ('switch')
   // when the app in front changes, if a shard is limited to that app.
@@ -274,7 +275,7 @@ function startServer({
   const autoSwitchLogged = new Map(); // device id → last state logged, so reconnecting logs nothing
   function updateFocusPolling() {
     const needed = [...conns].some((c) => restricted(c) || autoSwitching(c));
-    if (needed && !focusTimer) focusTimer = setInterval(pollFocus, FOCUS_POLL_MS);
+    if (needed && !focusTimer) focusTimer = setInterval(pollFocus, focusPollMs);
     if (!needed && focusTimer) { clearInterval(focusTimer); focusTimer = null; }
   }
   async function pollFocus() {

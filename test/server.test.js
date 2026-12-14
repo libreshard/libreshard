@@ -877,13 +877,13 @@ test('settings changes and development file changes reach the tablets', async ()
 
 test('the live indicator reports a restricted shard as paused or active, only on changes', () => {
   const focus = fakeFocus({ ok: false, reason: 'wrong-app', active: 'Spotify' });
-  return withServer({ focus }, async (s) => {
+  return withServer({ focus, focusPollMs: 50 }, async (s) => {
     const c = await authed(s);
     c.send({ type: 'open', shard: 'restricted' });
     assert.deepEqual(await c.next(), { type: 'focus', shard: 'restricted', ok: false, active: 'Spotify', apps: ['photoshop'] });
     focus.result = { ok: true };
-    assert.deepEqual(await c.next(2000), { type: 'focus', shard: 'restricted', ok: true, active: '', apps: ['photoshop'] });
-    await new Promise((r) => setTimeout(r, 1200));
+    assert.deepEqual(await c.next(1000), { type: 'focus', shard: 'restricted', ok: true, active: '', apps: ['photoshop'] });
+    await new Promise((r) => setTimeout(r, 300));
     assert.equal(c.inbox.length, 0, 'nothing new while nothing changes');
 
     // Back to the menu, or a shard without apps: no more checks
@@ -891,10 +891,10 @@ test('the live indicator reports a restricted shard as paused or active, only on
     await new Promise((r) => setTimeout(r, 100));
     const calls = focus.calls.length;
     focus.result = { ok: false, reason: 'wrong-app', active: 'Other' };
-    await new Promise((r) => setTimeout(r, 1200));
+    await new Promise((r) => setTimeout(r, 300));
     assert.equal(focus.calls.length, calls, 'polling stopped');
     c.send({ type: 'open', shard: 'demo' });
-    await new Promise((r) => setTimeout(r, 700));
+    await new Promise((r) => setTimeout(r, 200));
     assert.equal(focus.calls.length, calls, 'shards without apps are never checked');
   });
 });
@@ -917,17 +917,23 @@ const NOTEPAD = { exe: 'notepad.exe', name: 'Notepad', title: 'Untitled - Notepa
 // favorites 'shards-changed')
 const other = (m) => m.type === 'focus' || m.type === 'shards-changed';
 const switches = (c) => c.inbox.splice(0).filter((m) => !other(m));
-const quiet = async (c, ms = 1200) => { await new Promise((r) => setTimeout(r, ms)); assert.deepEqual(switches(c), []); };
+const quiet = async (c, ms = 300) => { await new Promise((r) => setTimeout(r, ms)); assert.deepEqual(switches(c), []); };
+// The tablet says what it opened; the next poll must not run before the server knows
+async function open(c, shard) {
+  c.send({ type: 'open', shard });
+  await new Promise((r) => setTimeout(r, 100));
+}
 async function nextSwitch(c) {
-  for (;;) { const m = await c.next(2000); if (!other(m)) return m; }
+  for (;;) { const m = await c.next(1000); if (!other(m)) return m; }
 }
 
+// Polls every 50 ms instead of 500, so these tests stay short
 async function withSwitchServer(fn) {
   const stateFile = path.join(os.tmpdir(), `libreshard-switch-${process.pid}-${Date.now()}.json`);
   const store = new ShardStore({ dirs: [{ dir: switchDir, bundled: true }], stateFile });
   const focus = fakeFocus({ ok: true }, PHOTOSHOP);
   try {
-    await withServer({ store, focus }, (s) => fn(s, store, focus));
+    await withServer({ store, focus, focusPollMs: 50 }, (s) => fn(s, store, focus));
   } finally { fs.rmSync(stateFile, { force: true }); }
 }
 
@@ -942,37 +948,37 @@ test('auto-switch opens the first matching shard in menu order, only when the ap
   const c = await authed(s);
   c.send({ type: 'auto-switch', on: true });
   assert.deepEqual(await nextSwitch(c), { type: 'switch', shard: 'alpha' }, 'decides at once for the app in front');
-  c.send({ type: 'open', shard: 'alpha' });
+  await open(c, 'alpha');
 
   // A shard picked by hand stays while the same app is in front
-  c.send({ type: 'open', shard: 'plain' });
+  await open(c, 'plain');
   await quiet(c);
 
   // Another app with a shard of its own; then one without any (the tablet stays where it is)
   focus.app = SPOTIFY;
   assert.deepEqual(await nextSwitch(c), { type: 'switch', shard: 'music' });
-  c.send({ type: 'open', shard: 'music' });
+  await open(c, 'music');
   focus.app = NOTEPAD;
   await quiet(c);
 
   // The open shard is kept when it is one of the matches
-  c.send({ type: 'open', shard: 'beta' });
+  await open(c, 'beta');
   focus.app = PHOTOSHOP;
   await quiet(c);
 
   // LibreShard itself or an unknown app in between changes nothing
-  c.send({ type: 'open', shard: 'plain' });
+  await open(c, 'plain');
   focus.app = SELF;
-  await quiet(c, 800);
+  await quiet(c, 200);
   focus.app = null;
-  await quiet(c, 800);
+  await quiet(c, 200);
   focus.app = PHOTOSHOP;
-  await quiet(c, 800);
+  await quiet(c, 200);
 
   // Favorites come first in the menu, so they win
   store.setFavorite('beta', true);
   focus.app = NOTEPAD;
-  await quiet(c, 800);
+  await quiet(c, 200);
   focus.app = PHOTOSHOP;
   assert.deepEqual(await nextSwitch(c), { type: 'switch', shard: 'beta' });
 }));
