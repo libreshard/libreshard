@@ -14,6 +14,11 @@ test('only local names and the PC\'s own addresses are allowed hosts', () => {
   assert.ok(hostAllowed('localhost:7878'));
   assert.ok(hostAllowed('127.0.0.1:7878'));
   assert.ok(hostAllowed('libreshard.local:7878'));
+  assert.ok(hostAllowed('libreshard-2.local:7878'), 'the name after a conflict with another PC');
+  assert.ok(hostAllowed('LibreShard-9.local'));
+  assert.ok(!hostAllowed('libreshard-10.local:7878'));
+  assert.ok(!hostAllowed('libreshard.local.evil.example'));
+  assert.ok(!hostAllowed('evil-libreshard.local'));
   assert.ok(!hostAllowed('evil.example'));
   assert.ok(!hostAllowed('evil.example:7878'));
   assert.ok(!hostAllowed('127.0.0.1.evil.example'));

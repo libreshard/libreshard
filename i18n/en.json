@@ -17,6 +17,8 @@
   "connect.noNetwork": "No local network was found.",
   "connect.codeTitle": "Pairing code",
   "connect.codeHint": "To type it on the tablet by hand. It expires in {time} or once used, and renews itself.",
+  "connect.fixedTitle": "Fixed address",
+  "connect.fixedHint": "Open it in the tablet's browser and type the code above. It stays the same when the PC's IP changes, so it's worth bookmarking. Some older tablets can't open it: use a QR then.",
   "connect.thisPc": "This PC",
   "connect.thisPcHint": "Use shards on this screen, no tablet needed",
   "devices.intro": "Each paired tablet has its own key. Unpairing one disconnects it at once; it will have to scan the QR again.",

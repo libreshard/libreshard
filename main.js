@@ -6,6 +6,7 @@ const path = require('path');
 const { pathToFileURL } = require('url');
 const QRCode = require('qrcode');
 const { startServer } = require('./server');
+const { createResponder } = require('./mdns');
 const { Pairing, Devices, RateLimiter } = require('./pairing');
 const { ShardStore } = require('./shard-store');
 const moved = require('./moved');
@@ -123,7 +124,7 @@ function lanInterfaces() {
     .flatMap(([name, addrs]) =>
       addrs
         .filter((i) => i.family === 'IPv4' && !i.internal)
-        .map((i) => ({ name, address: i.address, vpn: VPN.test(name) })))
+        .map((i) => ({ name, address: i.address, netmask: i.netmask, vpn: VPN.test(name) })))
     .sort((a, b) => a.vpn - b.vpn);
 }
 
@@ -324,6 +325,8 @@ async function start() {
   }
   powerMonitor.on('shutdown', () => quitNow('shutdown')); // Linux (logind) and macOS
 
+  let network = null; // the fixed network name (mdns.js), started below
+
   // QR images only change when the pairing token does
   let qrCache = { token: null, list: [] };
   async function qrs(token) {
@@ -369,7 +372,7 @@ async function start() {
       paused: server.isPaused(),
       alertAt,
       restartNeeded: cfg.port !== started.port || cfg.allowPublicNetworks !== started.allowPublicNetworks,
-      pairing: { code, expiresAt, qrs: await qrs(token) },
+      pairing: { code, expiresAt, qrs: await qrs(token), fixedUrl: network?.name() ? `http://${network.name()}:${cfg.port}` : null },
       devices: devices.all(),
       shards: await Promise.all(store.all().map(async (e) => ({
         id: e.id, name: e.manifest.name, author: e.manifest.author, version: e.manifest.version,
@@ -413,6 +416,16 @@ async function start() {
   store.on('settings', push);
   devices.on('change', push);
   pairing.on('change', push);
+
+  // A fixed address for the tablets, http://libreshard.local:<port>, on the same networks as the QRs.
+  // VPNs are left out: they don't carry multicast.
+  network = createResponder({
+    interfaces: () => lanInterfaces().filter((i) => !i.vpn),
+    allowPublic: cfg.allowPublicNetworks,
+    log,
+    onChange: push,
+  });
+  network.start();
 
   /* ---------- About: diagnostics and bug reports ---------- */
 
