@@ -212,7 +212,7 @@ timeline
         0.4 : Shards without code : Visual editor and Stream Deck import
         0.5 : Shard ecosystem : Community gallery and more languages
     section Next
-        0.6 : Tablet experience : Smarter menu, auto-switching and HTTPS
+        0.6 : Tablet experience : Smarter menu, auto-switching and a movable menu button
     section Planned
         1.0 : First stable version : Signed builds and automatic updates
     section Tentative
