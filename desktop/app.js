@@ -118,26 +118,31 @@ function renderChrome() {
 
 function renderConnect() {
   const p = $('tab-connect');
-  const qrs = state.pairing.qrs.map((q) => h('div', { class: 'qr' },
+  const card = (q, label) => h('div', { class: 'qr' },
     h('img', { src: q.dataUrl, alt: '' }),
-    h('b', null, q.name + (q.vpn ? ' (VPN)' : '')),
-    h('span', null, q.url)));
+    h('b', null, label),
+    h('span', null, q.url));
+  const ipQrs = state.pairing.qrs.map((q) => card(q, q.name + (q.vpn ? ' (VPN)' : '')));
+  // The fixed name only while this PC answers for it (mdns.js)
+  const fixed = state.pairing.fixedQr;
+  // The shards on this PC's own screen (a touch monitor), in a window that never takes the focus
+  const here = h('button', { class: 'qr here', onclick: () => call(api.openPanel) },
+    h('img', { src: 'monitor.svg', alt: '' }),
+    h('b', null, t('connect.thisPc')),
+    h('span', null, t('connect.thisPcHint')));
   fill(p,
-    h('p', null, t('connect.intro')),
-    qrs.length ? null : h('p', { class: 'empty' }, t('connect.noNetwork')),
-    // The shards on this PC's own screen (a touch monitor), in a window that never takes the focus
-    h('div', { class: 'qrs' }, qrs,
-      h('button', { class: 'qr here', onclick: () => call(api.openPanel) },
-        h('img', { src: 'monitor.svg', alt: '' }),
-        h('b', null, t('connect.thisPc')),
-        h('span', null, t('connect.thisPcHint')))),
+    h('p', null, fixed ? t('connect.introFixed') : t('connect.intro')),
+    ipQrs.length ? null : h('p', { class: 'empty' }, t('connect.noNetwork')),
+    // The fixed name first: it stays the same when the PC's IP changes. The IPs are for tablets
+    // that can't open it (Android 11 and older, among others) or that come over a VPN.
+    fixed ? h('div', { class: 'qrs' }, card(fixed, t('connect.fixedTitle')), here) : null,
+    fixed && ipQrs.length ? h('h2', null, t('connect.ipTitle')) : null,
+    fixed && ipQrs.length ? h('p', { class: 'hint small' }, t('connect.ipHint')) : null,
+    ipQrs.length || !fixed ? h('div', { class: 'qrs' }, ipQrs, fixed ? null : here) : null,
     h('h2', null, t('connect.codeTitle')),
     h('div', { class: 'code' }, state.pairing.code),
     h('p', { class: 'hint small', id: 'countdown' }),
-    // Only while this PC answers for the name (mdns.js)
-    state.pairing.fixedUrl ? h('h2', null, t('connect.fixedTitle')) : null,
-    state.pairing.fixedUrl ? h('p', { class: 'fixed-url' }, state.pairing.fixedUrl) : null,
-    state.pairing.fixedUrl ? h('p', { class: 'hint small' }, t('connect.fixedHint')) : null,
+    fixed ? h('p', { class: 'hint small' }, t('connect.codeWhere', { url: fixed.url })) : null,
   );
   tick();
 }

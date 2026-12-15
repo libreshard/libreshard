@@ -332,17 +332,22 @@ async function start() {
   }
   powerMonitor.on('shutdown', () => quitNow('shutdown')); // Linux (logind) and macOS
 
-  // QR images only change when the pairing token does
-  let qrCache = { token: null, list: [] };
+  // QR images only change when the pairing token or the fixed name does. The fixed name's QR
+  // (http://libreshard.local:<port>) comes first in the Connect tab; the IP ones are for tablets
+  // that can't open it.
+  let qrCache = { key: null, list: [], fixed: null };
   async function qrs(token) {
-    if (qrCache.token !== token) {
+    const fixed = fixedUrl();
+    const key = `${token} ${fixed}`;
+    if (qrCache.key !== key) {
+      const image = (url) => QRCode.toDataURL(`${url}/?pair=${token}`, { margin: 1, width: 180 });
       const list = await Promise.all(lanInterfaces().map(async (i) => {
         const url = `http://${i.address}:${cfg.port}`;
-        return { name: i.name, vpn: i.vpn, url, dataUrl: await QRCode.toDataURL(`${url}/?pair=${token}`, { margin: 1, width: 180 }) };
+        return { name: i.name, vpn: i.vpn, url, dataUrl: await image(url) };
       }));
-      qrCache = { token, list };
+      qrCache = { key, list, fixed: fixed ? { url: fixed, dataUrl: await image(fixed) } : null };
     }
-    return qrCache.list;
+    return qrCache;
   }
 
   // Program icons for the apps editor, read once per executable path
@@ -366,6 +371,7 @@ async function start() {
 
   async function buildState() {
     const { code, token, expiresAt } = pairing.current();
+    const codes = await qrs(token);
     return {
       now: Date.now(),
       version: app.getVersion(),
@@ -377,7 +383,7 @@ async function start() {
       paused: server.isPaused(),
       alertAt,
       restartNeeded: cfg.port !== started.port || cfg.allowPublicNetworks !== started.allowPublicNetworks,
-      pairing: { code, expiresAt, qrs: await qrs(token), fixedUrl: fixedUrl() },
+      pairing: { code, expiresAt, qrs: codes.list, fixedQr: codes.fixed },
       devices: devices.all(),
       shards: await Promise.all(store.all().map(async (e) => ({
         id: e.id, name: e.manifest.name, author: e.manifest.author, version: e.manifest.version,
