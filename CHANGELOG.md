@@ -6,6 +6,8 @@ All notable changes to LibreShard are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-12-14
+
 ### Fixed
 
 - **`libreshard.local` on Windows:** with the firewall rule the installer offers, the fixed address
@@ -340,7 +342,8 @@ First public release.
 - Linux `.deb` (with an AppArmor profile for Ubuntu 24.04 and newer) and AppImage.
 - Electron Fuses: no `ELECTRON_RUN_AS_NODE`, no inspector flags, and `app.asar` integrity checks.
 
-[Unreleased]: https://github.com/libreshard/libreshard/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/libreshard/libreshard/compare/v0.6.1...HEAD
+[0.6.1]: https://github.com/libreshard/libreshard/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/libreshard/libreshard/compare/v0.5.3...v0.6.0
 [0.5.3]: https://github.com/libreshard/libreshard/compare/v0.5.2...v0.5.3
 [0.5.2]: https://github.com/libreshard/libreshard/compare/v0.5.1...v0.5.2
