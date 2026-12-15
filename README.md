@@ -205,7 +205,7 @@ npm run dist     # build the installer for this system into dist/
 ## Roadmap
 
 ```mermaid
-%%{init: {"theme": "base", "themeVariables": {"fontSize": "26px", "cScale0": "#0d1b2a", "cScaleLabel0": "#22d3ee", "cScaleInv0": "#22d3ee", "cScale1": "#fbbf24", "cScaleLabel1": "#0d1b2a", "cScaleInv1": "#f59e0b", "cScale2": "#22d3ee", "cScaleLabel2": "#0d1b2a", "cScaleInv2": "#06b6d4", "cScale3": "#1f3a55", "cScaleLabel3": "#9cc3e0", "cScaleInv3": "#7ea3c2", "cScaleLabel11": "#7ea3c2"}, "themeCSS": ".eventWrapper { filter: none; }"}}%%
+%%{init: {"theme": "base", "themeVariables": {"fontSize": "26px", "cScale0": "#0d1b2a", "cScaleLabel0": "#22d3ee", "cScaleInv0": "#22d3ee", "cScale1": "#fbbf24", "cScaleLabel1": "#0d1b2a", "cScaleInv1": "#f59e0b", "cScale2": "#1f3a55", "cScaleLabel2": "#9cc3e0", "cScaleInv2": "#7ea3c2", "cScaleLabel11": "#7ea3c2"}, "themeCSS": ".eventWrapper { filter: none; }"}}%%
 timeline
     section Released
         0.1 : First public release
@@ -213,9 +213,8 @@ timeline
         0.3 : Robustness and trust : Diagnostics, clearer warnings and fixes
         0.4 : Shards without code : Visual editor and Stream Deck import
         0.5 : Shard ecosystem : Community gallery and more languages
+        0.6 : Tablet experience : Smarter menu, auto-switching and a fixed address
     section Next
-        0.6 : Tablet experience : Smarter menu, auto-switching and a movable menu button
-    section Planned
         1.0 : First stable version : Signed builds and automatic updates
     section Tentative
         1.1 : More capable shards : Actions, macros, live data and mouse

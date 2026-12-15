@@ -6,6 +6,29 @@ All notable changes to LibreShard are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-14
+
+### Tablet viewer
+
+- **Switch shards with the app on the PC** (in **This device**, off by default): when you move to
+  another app on the PC, the tablet opens the shard made for it (one whose apps include it). If the
+  open shard is already one of them it stays; otherwise the first one in the menu opens, so
+  favorites win. Nothing changes when no shard is made for the app, and the switch waits while you
+  hold a key or have the floating menu open. A shard you pick by hand stays until you change apps
+  again. The **This PC** panel has the same option in **Settings** on the PC.
+- **A smarter menu:** with 5 or more shards, a **Recent** row shows the last ones opened on that
+  tablet. With 9 or more, a search box (it ignores accents, and looks in names, descriptions,
+  authors, apps and categories) and category chips appear.
+- **Floating button settings** in **This device** (the gear in the menu): put the button in any
+  corner, make it larger, or let it fade when it isn't in use (after 3 seconds it's barely
+  visible, but it stays in the same place and a tap there still opens it). The bundled shards keep
+  the chosen corner clear by themselves; other shards may only keep the top-left one clear, and
+  the setting says so.
+- **A start shard per tablet** (in **This device**): open a chosen shard instead of the menu when the
+  page loads, for a tablet that's always used for the same thing.
+- **Vibrate on each press** can now be turned off per device. It stays on by default, and the
+  option only shows where the browser can vibrate.
+
 ### App
 
 - **A fixed address for the tablets:** the Connect tab's first QR opens
@@ -22,27 +45,6 @@ All notable changes to LibreShard are listed here. The format follows
   links to the new one. Opened by that name, the tablet still loads shards from the PC's current
   IP: on Android, looking a `.local` name up again after a pause took about a second and a half
   per shard.
-
-### Tablet viewer
-
-- **Floating button settings** in **This device** (the gear in the menu): put the button in any
-  corner, make it larger, or let it fade when it isn't in use (after 3 seconds it's barely
-  visible, but it stays in the same place and a tap there still opens it). The bundled shards keep
-  the chosen corner clear by themselves; other shards may only keep the top-left one clear, and
-  the setting says so.
-- **A start shard per tablet** (in **This device**): open a chosen shard instead of the menu when the
-  page loads, for a tablet that's always used for the same thing.
-- **Vibrate on each press** can now be turned off per device. It stays on by default, and the
-  option only shows where the browser can vibrate.
-- **A smarter menu:** with 5 or more shards, a **Recent** row shows the last ones opened on that
-  tablet. With 9 or more, a search box (it ignores accents, and looks in names, descriptions,
-  authors, apps and categories) and category chips appear.
-- **Switch shards with the app on the PC** (in **This device**, off by default): when you move to
-  another app on the PC, the tablet opens the shard made for it (one whose apps include it). If the
-  open shard is already one of them it stays; otherwise the first one in the menu opens, so
-  favorites win. Nothing changes when no shard is made for the app, and the switch waits while you
-  hold a key or have the floating menu open. A shard you pick by hand stays until you change apps
-  again. The **This PC** panel has the same option in **Settings** on the PC.
 
 ### Shards
 
@@ -330,7 +332,8 @@ First public release.
 - Linux `.deb` (with an AppArmor profile for Ubuntu 24.04 and newer) and AppImage.
 - Electron Fuses: no `ELECTRON_RUN_AS_NODE`, no inspector flags, and `app.asar` integrity checks.
 
-[Unreleased]: https://github.com/libreshard/libreshard/compare/v0.5.3...HEAD
+[Unreleased]: https://github.com/libreshard/libreshard/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/libreshard/libreshard/compare/v0.5.3...v0.6.0
 [0.5.3]: https://github.com/libreshard/libreshard/compare/v0.5.2...v0.5.3
 [0.5.2]: https://github.com/libreshard/libreshard/compare/v0.5.1...v0.5.2
 [0.5.1]: https://github.com/libreshard/libreshard/compare/v0.5.0...v0.5.1
