@@ -210,7 +210,7 @@ npm run dist     # compila el instalador de este sistema en dist/
 ## Hoja de ruta
 
 ```mermaid
-%%{init: {"theme": "base", "themeVariables": {"fontSize": "26px", "cScale0": "#0d1b2a", "cScaleLabel0": "#22d3ee", "cScaleInv0": "#22d3ee", "cScale1": "#fbbf24", "cScaleLabel1": "#0d1b2a", "cScaleInv1": "#f59e0b", "cScale2": "#22d3ee", "cScaleLabel2": "#0d1b2a", "cScaleInv2": "#06b6d4", "cScale3": "#1f3a55", "cScaleLabel3": "#9cc3e0", "cScaleInv3": "#7ea3c2", "cScaleLabel11": "#7ea3c2"}, "themeCSS": ".eventWrapper { filter: none; }"}}%%
+%%{init: {"theme": "base", "themeVariables": {"fontSize": "26px", "cScale0": "#0d1b2a", "cScaleLabel0": "#22d3ee", "cScaleInv0": "#22d3ee", "cScale1": "#fbbf24", "cScaleLabel1": "#0d1b2a", "cScaleInv1": "#f59e0b", "cScale2": "#1f3a55", "cScaleLabel2": "#9cc3e0", "cScaleInv2": "#7ea3c2", "cScaleLabel11": "#7ea3c2"}, "themeCSS": ".eventWrapper { filter: none; }"}}%%
 timeline
     section Publicada
         0.1 : Primera versión pública
@@ -218,9 +218,8 @@ timeline
         0.3 : Robustez y confianza : Diagnóstico, avisos más claros y arreglos
         0.4 : Shards sin programar : Editor visual e importación de Stream Deck
         0.5 : Ecosistema de shards : Galería comunitaria y más idiomas
+        0.6 : Experiencia en la tablet : Menú mejorado, cambio automático y dirección fija
     section Siguiente
-        0.6 : Experiencia en la tablet : Menú mejorado, cambio automático y botón de menú configurable
-    section Prevista
         1.0 : Primera versión estable : Firma y actualizaciones automáticas
     section Tentativa
         1.1 : Shards más potentes : Acciones, macros, datos en vivo y ratón

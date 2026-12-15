@@ -751,15 +751,11 @@ The maintainer plans the work in local notes (`docs/plans/`, not published). The
 
 - A community gallery (the reviewed `libreshard/shards` repository, listed in the app and on libreshard.com), installing from a web address and from `libreshard://` links, notices when an installed shard has a new version, `license` and `url` in the manifest, paid shards listed with a link to their shop (no DRM), shard files served only to paired devices, a guide to selling a shard, and ways to support the project. In 0.5.2, French and Brazilian Portuguese (translated by AI), and OBS Studio (now Stream Control) and Image editing moved from the app to the gallery.
 
-**0.6: tablet experience** (next)
+**0.6: tablet experience** (released 2026-12-14)
 
-- **Menu** (`viewer/`): a "Recent" row with the last shards opened on that tablet, search (by name, description, author, apps and category) and category chips once the list grows. Categories come from a new optional `tags` field in the manifest, using the gallery's closed list; unknown values are dropped without rejecting the shard, and the panel editor lets the user pick them.
-- **Configurable floating button**: any of the four corners, normal or large, and an auto-hide that fades it out without moving or shrinking where it can be tapped. Shards learn which corner is taken (`Shard.corner`), so the shared CSS can leave that corner clear instead of always the top-left one.
-- **Automatic shard switching** (off by default, per device): when the foreground app changes, the tablet opens a shard whose `apps` match it. If the open shard already matches, nothing changes; otherwise the first match in menu order wins (favorites first). Shards without `apps` never open by themselves, and the tablet stays where it is when nothing matches. The PC only sends the shard's id, never the app's name.
-- **Haptic feedback** on taps, which is already on, becomes a per-device setting (shown only where `navigator.vibrate` exists).
-- **Fixed network name** with its own QR, first in the Connect tab: `libreshard.local`, answered by LibreShard itself over mDNS (`mdns.js`; the system's `<pc-name>.local` doesn't reach Android). Some tablets can't resolve `.local` (Android 11 and older, among others), so the QRs by IP stay below it. Opened by name, the viewer still loads shards from the PC's IP (Android takes ~0.7 s per `.local` lookup once its cache expires). A tablet that paired by IP can move to it from the menu, keeping its settings (`/api/move`).
+- A smarter menu (recent shards, search, and categories from a new `tags` field in the manifest), a floating button in any corner, larger or fading (`Shard.corner` tells shards which one), switching shards with the app in front (per tablet, and for the This PC panel from the PC's settings), a start shard and vibration per tablet, and a fixed address: `libreshard.local`, answered over mDNS by LibreShard itself, with its own QR first in the Connect tab, a way to move tablets paired by IP to it, and shards still loaded from the PC's IP. HTTPS with a local certificate was tested and moved to research; an orientation lock was dropped, since Android ignores it on tablets.
 
-**1.0: first stable version**
+**1.0: first stable version** (next)
 
 - No big new features: a full security review against §6, testing on every supported platform and on real tablets, complete docs, and fixes for what 0.3–0.6 bring up.
 - From 1.0 on, the shard format, the `shard-api.js` API and the protocol don't break without moving to 2.0.
