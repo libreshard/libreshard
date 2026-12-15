@@ -42,7 +42,7 @@ const MOVE_BODY_MAX = '2mb';
 const MOVE_KEYS_MAX = 1000;
 
 // WebSocket close codes the viewer understands
-const CLOSE = { unknownDevice: 4001, pairingRejected: 4003, authTimeout: 4008, rateLimited: 4029 };
+const CLOSE = { unknownDevice: 4001, pairingRejected: 4003, authTimeout: 4008, otherPc: 4009, rateLimited: 4029 };
 
 // Shards may be framed by the viewer at their own address or at the fixed names on the same port
 // (the viewer opened by name loads them from the PC's IP: see localOrigin)
@@ -145,7 +145,7 @@ function startServer({
   keyboard, focus, devices, pairing, limiter, allowPublic = false, onAlert, confirmPairing,
   allowAppsFromTablet = false, autoSwitchLocal = () => false, unavailableKeys = unavailable, language = 'auto',
   platform = shardPlatform(process.platform), isSelf = isSelfApp, isElevated, httpRate = HTTP_RATE, sessionGraceMs = SESSION_GRACE_MS, focusPollMs = FOCUS_POLL_MS, log = nullLog,
-  fixedUrl = () => null, moveTtlMs = MOVE_TTL_MS,
+  fixedUrl = () => null, moveTtlMs = MOVE_TTL_MS, pcId = null,
   confirmTimeoutMs = CONFIRM_TIMEOUT_MS, onShardOpened, layoutModifiers,
 }) {
   const warnOnce = once(log);
@@ -441,7 +441,7 @@ function startServer({
       c.session = sessionFor(device.id);
       sessions.get(c.session).conns++;
       clearTimeout(authTimer);
-      send({ type: extra.token ? 'paired' : 'ok', device: { id: device.id, name: device.name }, paused, version: appVersion, session: c.session, fixedUrl: fixedUrl(), shardOrigin: c.shardOrigin, ...extra });
+      send({ type: extra.token ? 'paired' : 'ok', device: { id: device.id, name: device.name }, paused, version: appVersion, session: c.session, fixedUrl: fixedUrl(), shardOrigin: c.shardOrigin, pc: pcId, ...extra });
     }
 
     async function pair(msg) {
@@ -521,6 +521,14 @@ function startServer({
           const device = devices.verify(msg.token, c.ip);
           // The local panel's device only exists for this PC: from anywhere else it is unknown
           if (device && (!device.local || isLoopback(c.ip))) return authOk(device);
+          // The tablet says which PC it paired with (`pc` from its last ok/paired). Another one means
+          // another LibreShard answers at this address now (it took the fixed name while that PC was
+          // off): the tablet keeps its token instead of forgetting it. Only this mismatch is told,
+          // never this PC's id.
+          if (pcId && typeof msg.pc === 'string' && msg.pc && msg.pc !== pcId) {
+            log.info('auth-other-pc');
+            return ws.close(CLOSE.otherPc, 'Paired with another PC');
+          }
           log.info('auth-unknown-device');
           return ws.close(CLOSE.unknownDevice, 'Unknown device');
         }

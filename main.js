@@ -89,6 +89,9 @@ const SETTINGS = {
   // Shards that left the app for the gallery and are still offered in the one-time notice (moved.js);
   // null until the first start of a version that took some out
   moved: { default: null, internal: true, valid: moved.validMoved },
+  // This install's random id, which tablets keep to tell it from another LibreShard answering at the
+  // same address (server.js, CLOSE.otherPc). Internal, so a backup doesn't carry it to another PC
+  pcId: { default: null, internal: true, valid: (v) => v === null || /^[0-9a-f]{32}$/.test(v) },
   // Where the local panel window was last left; saved by the app, never set from the page
   panelBounds: {
     default: null, internal: true,
@@ -265,6 +268,10 @@ async function start() {
     watch: true,
     log,
   });
+  if (cfg.pcId === null) {
+    cfg.pcId = crypto.randomBytes(16).toString('hex');
+    saveConfig(cfg);
+  }
   // Shards that used to come with the app: decided once, on the first start of this version
   if (cfg.moved === null) {
     cfg.moved = { pending: moved.firstPending({ existingUser, state: store.state }) };
@@ -312,6 +319,7 @@ async function start() {
       allowAppsFromTablet: () => cfg.allowAppsFromTablet,
       autoSwitchLocal: () => cfg.panelAutoSwitch,
       fixedUrl,
+      pcId: cfg.pcId,
       language: () => cfg.language,
       appVersion: app.getVersion(),
       log,
