@@ -44,13 +44,18 @@ const MOVE_KEYS_MAX = 1000;
 // WebSocket close codes the viewer understands
 const CLOSE = { unknownDevice: 4001, pairingRejected: 4003, authTimeout: 4008, rateLimited: 4029 };
 
-const SHARD_CSP = "default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; " +
-  "img-src 'self' data:; font-src 'self' data:; connect-src 'none'; form-action 'none'; frame-ancestors 'self'";
+// Shards may be framed by the viewer at their own address or at the fixed names on the same port
+// (the viewer opened by name loads them from the PC's IP: see localOrigin)
+const FIXED_NAMES = ['libreshard.local', ...[2, 3, 4, 5, 6, 7, 8, 9].map((n) => `libreshard-${n}.local`)];
+const shardCsp = (port) => "default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; " +
+  "img-src 'self' data:; font-src 'self' data:; connect-src 'none'; form-action 'none'; " +
+  `frame-ancestors 'self' ${FIXED_NAMES.map((n) => `http://${n}:${port}`).join(' ')}`;
 
 // The viewer only loads its own files, talks to its own WebSocket and can't be framed by other sites.
-// From another address it may also reach the fixed one, to check the tablet finds it before moving.
-const viewerCsp = (host, fixed) => "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; " +
-  `img-src 'self' data:; media-src 'self'; connect-src 'self' ws://${host}${fixed ? ' ' + fixed : ''}; frame-src 'self'; ` +
+// From another address it may also reach the fixed one, to check the tablet finds it before moving,
+// and frame shards from the PC's IP (see localOrigin).
+const viewerCsp = (host, fixed, shards) => "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; " +
+  `img-src 'self' data:; media-src 'self'; connect-src 'self' ws://${host}${fixed ? ' ' + fixed : ''}; frame-src 'self'${shards ? ' ' + shards : ''}; ` +
   "frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'";
 
 // Each key of the combo is pressed and released on its own (modifiers first, released last).
@@ -85,6 +90,17 @@ const shardPlatform = (p) => ({ win32: 'windows', linux: 'linux', darwin: 'mac' 
 const LANG_TAG = /^[a-z]{2,3}(-[a-z0-9]{2,8})?$/i;
 
 const remoteIp = (req) => String(req.socket.remoteAddress || '').replace(/^::ffff:/, '');
+
+// Where a tablet loads shards from: the PC's own IPv4 address that its connection reached. A page
+// opened by the fixed name would otherwise look the name up again for each shard, and once the
+// browser's cache expires (a minute) Android takes ~0.7 s per lookup, twice per shard (its iframe
+// does its own). null for loopback (the This PC panel), IPv6 and public addresses: shards then load
+// from the page's own address. Always current: a new IP comes with the next connection.
+function localOrigin(socket) {
+  const ip = String(socket.localAddress || '').replace(/^::ffff:/, '');
+  if (!/^\d{1,3}(\.\d{1,3}){3}$/.test(ip) || isLoopback(ip) || !isPrivateAddress(ip)) return null;
+  return `http://${ip}:${socket.localPort}`;
+}
 const validField = (v) => typeof v === 'string' && v.length > 0 && v.length <= MAX_FIELD;
 
 // What a moving tablet may carry: string keys and values from its own storage, never its device
@@ -158,7 +174,7 @@ function startServer({
     res.set({
       'X-Content-Type-Options': 'nosniff',
       'Referrer-Policy': 'no-referrer',
-      'Content-Security-Policy': viewerCsp(req.headers.host, fixedUrl()),
+      'Content-Security-Policy': viewerCsp(req.headers.host, fixedUrl(), localOrigin(req.socket)),
     });
     next();
   });
@@ -223,7 +239,7 @@ function startServer({
     // used, so a shard folder that is itself a link (a development junction) keeps working.
     const real = fs.realpathSync(file);
     if (!real.startsWith(shard.realRoot + path.sep) || !fs.statSync(real).isFile()) return res.sendStatus(404);
-    res.set('Content-Security-Policy', SHARD_CSP);
+    res.set('Content-Security-Policy', shardCsp(req.socket.localPort));
     if (rel === 'index.html') {
       const html = fs.readFileSync(real, 'utf8') + '\n<script src="/shard-api.js"></script>';
       return res.type('html').send(html);
@@ -375,7 +391,7 @@ function startServer({
 
   wss.on('connection', (ws, req) => {
     // held: combo → the keys pressed for it, released exactly so even if the layout changes meanwhile
-    const c = { ws, ip: remoteIp(req), authed: false, device: null, held: new Map(), pending: 0, tokens: RATE, last: Date.now() };
+    const c = { ws, ip: remoteIp(req), shardOrigin: localOrigin(req.socket), authed: false, device: null, held: new Map(), pending: 0, tokens: RATE, last: Date.now() };
     conns.add(c);
     const authTimer = setTimeout(() => { if (!c.authed) ws.close(CLOSE.authTimeout, 'Authentication timeout'); }, AUTH_TIMEOUT_MS);
     const send = (obj) => ws.readyState === ws.OPEN && ws.send(JSON.stringify(obj));
@@ -425,7 +441,7 @@ function startServer({
       c.session = sessionFor(device.id);
       sessions.get(c.session).conns++;
       clearTimeout(authTimer);
-      send({ type: extra.token ? 'paired' : 'ok', device: { id: device.id, name: device.name }, paused, version: appVersion, session: c.session, fixedUrl: fixedUrl(), ...extra });
+      send({ type: extra.token ? 'paired' : 'ok', device: { id: device.id, name: device.name }, paused, version: appVersion, session: c.session, fixedUrl: fixedUrl(), shardOrigin: c.shardOrigin, ...extra });
     }
 
     async function pair(msg) {
@@ -678,4 +694,4 @@ function startServer({
   });
 }
 
-module.exports = { startServer, CLOSE };
+module.exports = { localOrigin, startServer, CLOSE };

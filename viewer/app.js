@@ -86,8 +86,11 @@ function connect(mode) {
     if (m.type === 'ok' || m.type === 'paired') {
       authed = true;
       // The shard list and files need this session token; a new one (the PC restarted) reloads the open shard
-      const renewed = session !== null && session !== m.session;
+      // So does a new address for shards (the PC's IP changed)
+      const origin = shardOriginFrom(m.shardOrigin);
+      const renewed = (session !== null && session !== m.session) || (wasAuthed && origin !== shardOrigin);
       session = m.session;
+      shardOrigin = origin;
       if (renewed && current) reloadShard();
       pendingPair = null;
       $('msg').textContent = '';
@@ -689,7 +692,23 @@ function onSettings(id, values) {
   if (id === current) $('frame').contentWindow.postMessage({ __libreshard: true, t: 'settings', values }, '*');
 }
 
-const shardUrl = (id) => '/s/' + session + '/' + id + '/index.html?' + shardQuery + '&' + cornerQuery();
+// Shards load from the PC's IP that this connection reached, when the page was opened by another
+// address (the fixed name): each new connection to a .local name may cost Android ~0.7 s to look it
+// up, and a shard's iframe would look it up again. Only a private IPv4 address and a numeric port are
+// accepted, rebuilt from their numbers; '' loads shards from the page's own address.
+let shardOrigin = '';
+function shardOriginFrom(value) {
+  let u;
+  try { u = new URL(String(value)); } catch { return ''; }
+  const parts = u.hostname.split('.').map((p) => (/^[0-9]{1,3}$/.test(p) ? Number(p) : NaN));
+  const port = parseInt(u.port || '80', 10);
+  if (u.protocol !== 'http:' || parts.length !== 4 || !parts.every((n) => n >= 0 && n <= 255) || !(port > 0 && port < 65536)) return '';
+  const [a, b] = parts;
+  const isPrivate = a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 169 && b === 254) || (a === 100 && b >= 64 && b <= 127);
+  const origin = `http://${parts.join('.')}:${port}`;
+  return isPrivate && origin !== location.origin ? origin : '';
+}
+const shardUrl = (id) => shardOrigin + '/s/' + session + '/' + id + '/index.html?' + shardQuery + '&' + cornerQuery();
 
 // Development mode: a linked shard's files changed on the PC
 function reloadShard() {
