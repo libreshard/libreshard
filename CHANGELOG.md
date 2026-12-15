@@ -6,6 +6,14 @@ All notable changes to LibreShard are listed here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- **`libreshard.local` on Windows:** with the firewall rule the installer offers, the fixed address
+  stopped answering about a minute after LibreShard started, because that rule only let the
+  server's connections in, not the tablets' name lookups. The installer now offers a second rule
+  for those (UDP port 5353, private networks only), and an update that finds the old rule alone
+  offers to add it. Rules created by Windows' own prompt already allowed both.
+
 ## [0.6.0] - 2026-12-14
 
 ### Tablet viewer

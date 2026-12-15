@@ -75,9 +75,10 @@ Download the latest version from [libreshard.com](https://libreshard.com/downloa
 Run `LibreShard-Setup-<version>.exe`. It installs for your user only and needs no administrator
 rights.
 
-- **Firewall:** the installer offers a Windows Firewall rule so tablets can connect from your
-  **private** network only. Accepting it shows one administrator prompt. If you decline, Windows asks
-  the first time you open LibreShard: allow **private networks** only.
+- **Firewall:** the installer offers Windows Firewall rules so tablets can connect from your
+  **private** network only, and find the PC at `libreshard.local`. Accepting them shows one
+  administrator prompt. If you decline, Windows asks the first time you open LibreShard: allow
+  **private networks** only.
 - **SmartScreen:** releases aren't code-signed yet (see [Code signing](#code-signing)), so Windows
   may say "Windows protected your PC". Click **More info → Run anyway**. You can check the download
   against `SHA256SUMS.txt` in the release.
