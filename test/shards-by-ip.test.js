@@ -36,9 +36,10 @@ test('a tablet on the network gets that address for shards, and the viewer may f
     ws.close();
 
     const page = await fetch(base + '/');
-    assert.match(page.headers.get('content-security-policy'), new RegExp(`frame-src 'self' http://${lanIp.replace(/\./g, '\\.')}:${s.port};`));
+    const csp = page.headers.get('content-security-policy');
+    assert.ok(csp.includes(`frame-src 'self' ${base};`), csp);
     // The shard's files answer there with the same session
-    assert.equal((await fetch(`${base}/s/${msg.session}/demo/index.html`)).status, 200);
+    assert.equal((await fetch(`${base}/s/${encodeURIComponent(msg.session)}/demo/index.html`)).status, 200);
     // From this machine itself (the This PC panel) there's nothing to change
     assert.doesNotMatch((await rawGet(s.port, '/')).headers['content-security-policy'], /frame-src 'self' http/);
   } finally {
