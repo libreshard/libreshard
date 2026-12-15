@@ -110,9 +110,11 @@ Open the `.dmg` and drag LibreShard to Applications. It isn't signed: right-clic
 
 ## Quick start
 
-1. Open LibreShard on the PC. The **Connect** tab shows a QR code for each network the PC is on.
-2. Scan one with the tablet's camera (the one that opens is the right one), or open the address on
-   the tablet and type the 6-digit code.
+1. Open LibreShard on the PC. The **Connect** tab shows a QR code for the PC's fixed address,
+   `libreshard.local`, and below it one for each network the PC is on.
+2. Scan the fixed address one with the tablet's camera. If it doesn't open (older tablets can't
+   open `.local` addresses), scan one of the others: the one that opens is the right one. Or open
+   the address on the tablet and type the 6-digit code.
 3. Pick a shard from the menu: it opens full screen (turn that off with the gear in the menu, per
    tablet). The floating button in the top-left corner switches shards and leaves or enters full
    screen.

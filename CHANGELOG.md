@@ -8,12 +8,13 @@ All notable changes to LibreShard are listed here. The format follows
 
 ### App
 
-- **A fixed address for the tablets:** besides the QRs, the Connect tab shows
-  `http://libreshard.local:7878`. Open it in the tablet's browser and type the code: it keeps
-  working when the PC's IP changes, so it's worth bookmarking. LibreShard answers that name itself
-  (Windows' own `<pc-name>.local` doesn't reach Android tablets). If another PC on the network
-  already uses it, the name becomes `libreshard-2.local`. Some older tablets can't open `.local`
-  addresses; the QRs still work there.
+- **A fixed address for the tablets:** the Connect tab's first QR opens
+  `http://libreshard.local:7878`, which keeps working when the PC's IP changes, so it's worth
+  bookmarking. To pair by hand, open that address in the tablet's browser and type the code.
+  LibreShard answers that name itself (Windows' own `<pc-name>.local` doesn't reach Android
+  tablets). If another PC on the network already uses it, the name becomes `libreshard-2.local`.
+  The QRs by IP stay below it, for tablets that can't open `.local` addresses (Android 11 and
+  older, among others) or that connect over a VPN.
 - **Move a tablet to the fixed address:** a tablet that paired with a QR (by the PC's IP) gets a
   notice in its menu, and a button in **This device**, to switch to `libreshard.local`. It first
   checks that the tablet can reach that name, then moves it as the same device, with its settings,
