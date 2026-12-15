@@ -18,7 +18,9 @@ All notable changes to LibreShard are listed here. The format follows
   notice in its menu, and a button in **This device**, to switch to `libreshard.local`. It first
   checks that the tablet can reach that name, then moves it as the same device, with its settings,
   recent shards and the shards' saved data. The old address stops working on that tablet and
-  links to the new one.
+  links to the new one. Opened by that name, the tablet still loads shards from the PC's current
+  IP: on Android, looking a `.local` name up again after a pause took about a second and a half
+  per shard.
 
 ### Tablet viewer
 
