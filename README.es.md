@@ -76,9 +76,10 @@ Descarga la última versión desde [libreshard.com](https://libreshard.com/es/do
 Ejecuta `LibreShard-Setup-<versión>.exe`. Se instala solo para tu usuario y no pide permisos de
 administrador.
 
-- **Firewall:** el instalador ofrece crear una regla del Firewall de Windows para que las tablets se
-  conecten solo desde tu red **privada**. Aceptarla muestra un único aviso de administrador. Si dices
-  que no, Windows te preguntará al abrir LibreShard por primera vez: permite solo **redes privadas**.
+- **Firewall:** el instalador ofrece crear reglas del Firewall de Windows para que las tablets se
+  conecten solo desde tu red **privada** y encuentren la PC en `libreshard.local`. Aceptarlas muestra
+  un único aviso de administrador. Si dices que no, Windows te preguntará al abrir LibreShard por
+  primera vez: permite solo **redes privadas**.
 - **SmartScreen:** las versiones todavía no están firmadas (ver [Firma de código](#firma-de-código)),
   así que Windows puede decir "Windows protegió su PC". Pulsa **Más información → Ejecutar de todas
   formas**. Puedes comprobar la descarga con el archivo `SHA256SUMS.txt` de cada versión.

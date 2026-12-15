@@ -35,7 +35,7 @@ JavaScript, written by anyone, that run inside the viewer.
 | Another device on your network asks for your shards | The shard list and the shards' files are only served to paired devices, with a session token they get when they sign in (and that ends when you unpair them). |
 | A tablet moves from the PC's IP address to the fixed one | Only a signed-in tablet can ask for it. It gets a single-use link that expires in 60 seconds and only works for that same device; using it replaces the device's token, so the old address stops working on that tablet and no new device is added. |
 | Another device on your network looks for LibreShard | To give the PC a fixed address (`libreshard.local`), LibreShard answers name lookups (mDNS, UDP port 5353) with the PC's address on that network, and nothing else. It only answers devices on the same network, with a private address unless you allow public networks. |
-| Connections from outside your home network | By default only private addresses (LAN, link-local, Tailscale's range) can connect. On Windows, the installer offers a firewall rule for private networks only. |
+| Connections from outside your home network | By default only private addresses (LAN, link-local, Tailscale's range) can connect. On Windows, the installer offers firewall rules for private networks only: one for the server (TCP) and one for name lookups (UDP port 5353). |
 | Oversized or flooding messages | Messages are limited in size and rate; floods close the connection. Releasing a key is never dropped, so no key stays stuck. |
 | A malicious shard zip | Archives are extracted with checks for path traversal, links, size and file count. |
 
