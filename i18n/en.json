@@ -222,6 +222,7 @@
   "viewer.allowed": "Done: this shard now works in {app} too. Tap the button again.",
   "viewer.allowFailed": "The app couldn't be added. Tap the button again with that app in front.",
   "viewer.revoked": "This device is no longer paired. Scan the QR on the PC or type the pairing code.",
+  "viewer.otherPc": "Another LibreShard answered at this address, one this tablet isn't paired with. The tablet reconnects by itself when its own PC is back; to use this one instead, scan its QR or type its code.",
   "viewer.qrUsed": "This QR was already used or expired. Scan the one the PC shows now, or type the code.",
   "viewer.codeWrong": "Wrong or expired code.",
   "viewer.rejected": "The PC rejected this device.",

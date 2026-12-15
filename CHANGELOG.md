@@ -6,6 +6,15 @@ All notable changes to LibreShard are listed here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- **A tablet no longer forgets its pairing when another LibreShard answers at its address.** If
+  another PC took `libreshard.local` while yours was off, a tablet that reached it lost its
+  pairing and had to pair again. Now it says another LibreShard answered, keeps its pairing and
+  reconnects by itself when its own PC is back (or pairs with the new one if you scan its QR or
+  type its code). Both the tablet's page and the PC it reaches need LibreShard 0.6.2; a tablet
+  learns its PC's identity the next time it connects to it.
+
 ## [0.6.1] - 2026-12-14
 
 ### Fixed

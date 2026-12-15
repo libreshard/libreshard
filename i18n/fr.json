@@ -222,6 +222,7 @@
   "viewer.allowed": "C'est fait : ce shard fonctionne maintenant aussi dans {app}. Touchez à nouveau le bouton.",
   "viewer.allowFailed": "Impossible d'ajouter l'application. Touchez à nouveau le bouton avec cette application au premier plan.",
   "viewer.revoked": "Cet appareil n'est plus associé. Scannez le QR du PC ou tapez le code d'association.",
+  "viewer.otherPc": "Un autre LibreShard a répondu à cette adresse, avec lequel cette tablette n'est pas associée. La tablette se reconnecte toute seule quand son PC revient ; pour utiliser celui-ci à la place, scannez son QR ou tapez son code.",
   "viewer.qrUsed": "Ce QR a déjà été utilisé ou a expiré. Scannez celui que le PC affiche maintenant, ou tapez le code.",
   "viewer.codeWrong": "Code incorrect ou expiré.",
   "viewer.rejected": "Le PC a refusé cet appareil.",

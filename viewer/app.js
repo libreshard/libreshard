@@ -38,6 +38,10 @@ const send = (obj) => (ws && ws.readyState === 1 ? (ws.send(JSON.stringify(obj))
 // Each paired tablet keeps its own device token. The QR brings a one-time pairing token in
 // ?pair=…; without it, the user types the 6-digit code shown on the PC.
 const TOKEN_KEY = 'device-token';
+// The id of the PC this tablet paired with, from ok/paired. Sent with the token, so another
+// LibreShard answering at this address says so (4009) instead of making the tablet forget its token
+const PC_KEY = 'pc-id';
+const OTHER_PC_RETRY_MS = 15000;
 let pendingPair = null; // QR token kept in case the saved device token turns out to be revoked
 let retryTimer;
 
@@ -72,7 +76,7 @@ function connect(mode) {
   let lastError = null;
   ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws');
   ws.onopen = () => {
-    if (mode.token) send({ type: 'auth', token: mode.token });
+    if (mode.token) send({ type: 'auth', token: mode.token, pc: localStorage.getItem(PC_KEY) || undefined });
     else if (mode.moveToken) send({ type: 'move', token: mode.moveToken });
     else send({ type: 'pair', token: mode.pairToken, code: mode.code, name: deviceName() });
   };
@@ -85,6 +89,7 @@ function connect(mode) {
     }
     if (m.type === 'ok' || m.type === 'paired') {
       authed = true;
+      if (typeof m.pc === 'string' && /^[0-9a-f]{32}$/.test(m.pc)) localStorage.setItem(PC_KEY, m.pc);
       // The shard list and files need this session token; a new one (the PC restarted) reloads the open shard
       // So does a new address for shards (the PC's IP changed)
       const origin = shardOriginFrom(m.shardOrigin);
@@ -158,6 +163,15 @@ function connect(mode) {
       return showLock(mode.pairToken
         ? t('viewer.qrUsed')
         : t('viewer.codeWrong'));
+    }
+    if (e.code === 4009 && mode.token) {
+      // Another LibreShard answers at this address (it took the fixed name while this tablet's PC
+      // was off, or that PC's data was reset). The token stays: it works again once its PC answers
+      // here, which is retried quietly. A QR scanned for this other PC pairs with it instead.
+      if (pendingPair) return connect({ pairToken: pendingPair });
+      if (!$('lock').classList.contains('on') || $('msg').textContent !== t('viewer.otherPc')) showLock(t('viewer.otherPc'));
+      retryTimer = setTimeout(() => connect({ token: mode.token }), OTHER_PC_RETRY_MS);
+      return;
     }
     if (e.code === 4003) {
       pendingPair = null;
@@ -900,7 +914,7 @@ function updateMove() {
 
 // Settings first, then the shards' saved data while it fits. Never the device token.
 function carryStorage() {
-  const keys = Object.keys(localStorage).filter((k) => ![TOKEN_KEY, MOVE_HINT_KEY, MOVED_KEY].includes(k))
+  const keys = Object.keys(localStorage).filter((k) => ![TOKEN_KEY, PC_KEY, MOVE_HINT_KEY, MOVED_KEY].includes(k))
     .sort((a, b) => a.startsWith('shard-data:') - b.startsWith('shard-data:'));
   const carry = {};
   let size = 0;
@@ -928,7 +942,7 @@ function showMovedOrRevoked() {
 function applyCarry(carry) {
   if (!carry || typeof carry !== 'object') return;
   for (const [k, v] of Object.entries(carry)) {
-    if (typeof v !== 'string' || [TOKEN_KEY, MOVE_HINT_KEY, MOVED_KEY].includes(k)) continue;
+    if (typeof v !== 'string' || [TOKEN_KEY, PC_KEY, MOVE_HINT_KEY, MOVED_KEY].includes(k)) continue;
     try { localStorage.setItem(k, v); } catch {}
   }
 }
