@@ -766,8 +766,10 @@ Planned for 1.1 until 2026-12-16; moved before 1.0 because with keys alone Libre
 - **Macros:** an action that is a sequence of keys, waits and text, with limits on steps and duration, stopped by the pause.
 - **"Open" action** (apps, files or web pages): the targets are set only on the PC; a shard names a target, never a path. A separate permission shown at install time (§6.4).
 - **Mouse and scroll** (a touchpad shard, and scroll areas in any shard): its own permission shown at install time, blocked over LibreShard for every device, stopped by the pause.
-- **All of it in the shard editor:** macro and "Open" buttons, sliders bound to an action with a value, and labels and buttons that show live data (a toggle that follows the real state), so it isn't only for people who write code.
-- **Stream Deck import** brings Text, Open, Website, multi actions and multi-key hotkeys as macros and "Open" actions, confirming each target on the PC (today those buttons arrive with no action).
+- **Soundboard ("Sound" action):** plays on the PC a sound the user added on the PC, through the audio output they pick (with a virtual audio cable, into the microphone too). A shard names a sound, never a path, as with "Open". A separate permission shown at install time; the pause stops what's playing.
+- **Gestures on a button:** long press and double tap, each with its own action, in `shard-api.js` and in the editor. Only a button with a double tap waits a moment before its single tap.
+- **All of it in the shard editor:** macro, "Open" and sound buttons, sliders bound to an action with a value, labels and buttons that show live data (a toggle that follows the real state), and widgets that need no permission: clock, timer, stopwatch and counter. So it isn't only for people who write code.
+- **Stream Deck import** brings Text, Open, Website, multi actions, multi-key hotkeys and Key Logic as macros, "Open" actions and gestures, confirming each target on the PC (today those buttons arrive with no action).
 
 **0.8: connectors**
 
@@ -777,22 +779,30 @@ Planned for 1.2 until 2026-12-16. Integrations with other programs through their
 - **Third-party connectors, sandboxed:** they run on the PC in a hidden Chromium process without Node or file access, can only reach the hosts they declare, and are installed and configured only on the PC. Credentials never leave their connector. Running code with full access (like other products' plugins) is ruled out.
 - **Capabilities lent to connectors:** TCP, UDP and OSC sockets only to the hosts they declare, and reading a file or folder the user picks on the PC (game logs such as Elite Dangerous's `Status.json`). Each one is shown at install time. Native SDKs, shared memory and USB stay out.
 - More built-in integrations: per-app volume, switching the audio device, muting the system microphone, locking the PC, GPU.
+- **MIDI output** (built in): notes and control changes to a virtual MIDI port, as actions (a slider sends a control change), with its own permission shown at install time. It reaches DAWs, lighting, Resolume and Voicemeeter through its MIDI mapping.
 - A generic "HTTP request" connector for webhooks (Home Assistant, n8n, Node-RED…), with the URLs set only on the PC.
 - **Discord** (research): whether its local RPC works with a Discord application the user creates, for mute and deafen with their state on the buttons. If not, Discord stays on keys.
 - Connector actions and state in the shard editor (the active scene, recording).
 - New principles in §6 before any of this ships.
 
+**0.9: one tablet, several PCs**
+
+For people who stream with two PCs (one to play, one to stream), a common setup. It was a research item until 2026-12-16 and gets designed before committing to tasks: pairing with several PCs, which PC each shard comes from, how they show in the menu, and what happens to the pause, the per-app limit and automatic switching, since each PC only knows its own app in front.
+
 **1.0: first stable version**
 
-- No big new features: a full security review against §6 (connectors above all), testing on every supported platform and on real tablets, complete docs, and fixes for what 0.3–0.8 bring up.
+- No big new features: a full security review against §6 (connectors above all), testing on every supported platform and on real tablets, complete docs, and fixes for what 0.3–0.9 bring up.
 - From 1.0 on, the shard format (actions, live data and connector permissions included), the `shard-api.js` API, the connector format and the protocol don't break without moving to 2.0.
 - **Signed Windows builds** (SignPath) and then **automatic updates** (`electron-updater` with GitHub Releases), replacing the 0.3 new version notice. Signing depends on SignPath approving the project.
+
+**1.1: importing from other apps** (tentative)
+
+Evaluated after 1.0. Import profiles from Touch Portal and Macro Deck into the shard editor, as with Stream Deck: what can't come over stays as a button with no action, with a summary. It comes after 0.7 and 0.8 so imported buttons can be macros, "Open" actions, sounds and OBS actions, not only keys. Both formats still have to be checked with real exports.
 
 **Research, no version yet**
 
 - macOS from experimental to supported (permissions, signing and notarization).
 - Wayland: key injection (libei or the RemoteDesktop portal) and foreground app detection.
-- One tablet controlling several PCs.
 - **Optional HTTPS with a local certificate**, which would allow installing the viewer as a PWA (`manifest.webmanifest` and icons already exist) and use `navigator.wakeLock`. Tested for 0.6 and left out (2026-12-14, Android 13, Chrome 159): the tablet only trusts a certificate the user installs as a CA, and Chrome ignored that CA's name constraints. A CA limited to `.local` names and private IPs still validated certificates for `localhost` and `127.0.0.1`, which OpenSSL rejects, so in practice it is an unrestricted CA whose key would live on the PC. A self-signed server certificate (`CA:FALSE`) installed the same way is not trusted at all. Installing takes about 8 steps in Settings plus the screen lock. With a trusted certificate the viewer is a secure context and Chrome offers to install it. A lead to explore: a CA per PC whose private key is deleted right after it signs the server certificate (for `libreshard[-N].local` only), so nobody can sign with it; it still needs the user to trust that the key is gone, and a reinstall on every renewal. iPad is untested.
 - A free-form panel editor, like a slide editor: elements placed anywhere instead of on a grid, as a second mode of the 0.4 editor. After 1.0, and more useful thanks to 0.7's live data and macros. Panel pages already say which layout they use, so it can be added without breaking existing panels.
 
