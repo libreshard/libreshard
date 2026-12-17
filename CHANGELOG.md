@@ -6,7 +6,7 @@ All notable changes to LibreShard are listed here. The format follows
 
 ## [Unreleased]
 
-### Added
+### Tablet viewer
 
 - **Swipe between pages** in shards made with the editor: on the tablet (and on the This PC panel
   with a touch screen), swipe left for the next page and right for the previous one. It stops at
