@@ -139,8 +139,9 @@ vuelve a vincularlas.
 
 **Sin programar.** **Nuevo shard**, en la pestaña Shards, abre el editor de shards: una cuadrícula
 de botones con páginas, donde cada botón pulsa, mantiene o repite una tecla, alterna entre dos teclas
-o abre otra página, con su propio texto, icono, imagen y color, y un tema para todo el panel. Al
-guardar se instala y la tablet lo muestra al momento. **Importar perfil de Stream Deck…** convierte
+o abre otra página, con su propio texto, icono, imagen y color, y un tema para todo el panel. En la
+tablet se cambia de página deslizando hacia un lado. Al guardar se instala y la tablet lo muestra al
+momento. **Importar perfil de Stream Deck…** convierte
 un perfil exportado desde la app de Stream Deck en un shard así. Para lo que una cuadrícula no hace,
 un asistente de IA puede escribir el shard por ti: mira
 **[docs/ai-assistant.md](docs/ai-assistant.md)** (en inglés).

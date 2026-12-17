@@ -112,6 +112,62 @@
 
   let panelStyle = {};
 
+  // A finished touch as a page step: 1 next, -1 previous, 0 none. dx and dy in px (where the finger
+  // lifted minus where it touched), ms how long it took, width the panel's. Mostly sideways, and
+  // either far enough or quick (a flick).
+  function swipeStep(dx, dy, ms, width) {
+    const ax = Math.abs(dx);
+    if (ax < 1.5 * Math.abs(dy)) return 0;
+    const far = ax >= Math.max(60, width * 0.15);
+    const flick = ax >= 40 && ms <= 300;
+    return far || flick ? (dx < 0 ? 1 : -1) : 0;
+  }
+
+  // Swiping between pages, with a finger or a pen; never with a mouse, nor in the editor's preview
+  // (it has no window.Shard and its own dragging). The listeners go on the document once, and act
+  // on the panel drawn last (`swiper`, set by render).
+  // Buttons that act on click (press, toggle, page) lose that click when the finger moved enough
+  // to swipe: blocked on window in the capture phase, before shard-api.js sees it. Hold and repeat
+  // buttons already pressed on touch, so a swipe that starts on one changes nothing. A second
+  // finger cancels the swipe, so holding one button and tapping another still works.
+  let swiper = null; // { step(n) } while the panel has more than one page
+  const swipeDocs = new WeakSet();
+  let swallowUntil = 0;
+  // The page change removes the button the swipe started on, and a click may still reach it
+  // there, outside the document, where the window listener can't stop it: the panel's own toggle
+  // and page buttons ask this too.
+  const afterSwipe = (e) => e.timeStamp <= swallowUntil;
+  function listenForSwipes(doc) {
+    if (swipeDocs.has(doc)) return;
+    swipeDocs.add(doc);
+    const win = doc.defaultView;
+    let touch = null; // { id, x, y, t }
+    doc.addEventListener('pointerdown', (e) => {
+      swallowUntil = 0;
+      if (!e.isPrimary) { touch = null; return; }
+      touch = null;
+      if (!swiper || !win.Shard || e.pointerType === 'mouse') return;
+      if (e.target.closest && e.target.closest('[data-hold], [data-repeat], .lsp-tabs')) return;
+      touch = { id: e.pointerId, x: e.clientX, y: e.clientY, t: e.timeStamp };
+    });
+    doc.addEventListener('pointerup', (e) => {
+      if (!touch || e.pointerId !== touch.id) return;
+      const step = swipeStep(e.clientX - touch.x, e.clientY - touch.y, e.timeStamp - touch.t, win.innerWidth);
+      touch = null;
+      if (!step || !swiper) return;
+      // The click this touch may still fire is not a tap; a new touch clears this
+      swallowUntil = e.timeStamp + 500;
+      swiper.step(step);
+    });
+    doc.addEventListener('pointercancel', (e) => { if (touch && e.pointerId === touch.id) touch = null; });
+    win.addEventListener('click', (e) => {
+      if (e.timeStamp > swallowUntil) return;
+      swallowUntil = 0;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+    }, true);
+  }
+
   // Draws `panel` inside `root` (an empty element). opts: { name, page, images: { "images/…": url } }.
   // Returns { showPage(id) }.
   function render(panel, root, opts = {}) {
@@ -180,7 +236,8 @@
       }
       if (b.type === 'toggle') {
         el.setAttribute('aria-pressed', String(!!saved.toggles[b.id]));
-        el.addEventListener('click', () => {
+        el.addEventListener('click', (e) => {
+          if (afterSwipe(e)) return;
           const on = !!saved.toggles[b.id];
           if (window.Shard) Shard.press(b.keys[on ? 1 : 0]);
           if (on) delete saved.toggles[b.id]; else saved.toggles[b.id] = 1;
@@ -188,7 +245,8 @@
           el.replaceWith(button(b));
         });
       } else if (b.type === 'page') {
-        el.addEventListener('click', () => {
+        el.addEventListener('click', (e) => {
+          if (afterSwipe(e)) return;
           if (b.page === 'back') { if (history.length) go(history.pop(), false); }
           else if (b.page === 'next') go((current + 1) % pages.length, true);
           else if (b.page === 'prev') go((current - 1 + pages.length) % pages.length, true);
@@ -204,17 +262,31 @@
     }
 
     function go(i, push) {
-      if (i < 0 || i >= pages.length || i === current) return;
+      if (i < 0 || i >= pages.length || i === current) return false;
       if (push) { history.push(current); if (history.length > 50) history.shift(); }
       current = i;
       saved.page = pages[i].id;
       remember();
       draw();
+      return true;
     }
 
     const start = pages.findIndex((p) => p.id === opts.page);
     current = start >= 0 ? start : 0;
     draw();
+
+    // A swipe goes one page on, without wrapping around at either end; the new page slides in
+    // from the side the finger moved away from
+    root.classList.toggle('lsp-swipe', pages.length > 1);
+    swiper = pages.length > 1 ? {
+      step(n) {
+        if (!go(current + n, true)) return;
+        grid.classList.remove('lsp-in-next', 'lsp-in-prev');
+        void grid.offsetWidth; // restarts the animation
+        grid.classList.add(n > 0 ? 'lsp-in-next' : 'lsp-in-prev');
+      },
+    } : null;
+    listenForSwipes(doc);
 
     // The page and toggles this tablet had, once the viewer answers (the redraw is cheap)
     if (window.Shard && opts.restore !== false) {
@@ -232,7 +304,7 @@
     return { showPage: (id) => { const i = pages.findIndex((p) => p.id === id); if (i >= 0) { current = i; draw(); } } };
   }
 
-  window.LibrePanel = { render };
+  window.LibrePanel = { render, swipeStep };
 
   if (window.LS_PANEL) {
     const start = () => render(window.LS_PANEL, document.getElementById('panel'), { name: window.LS_PANEL_NAME });

@@ -18,6 +18,15 @@ body.lsp-body { background: var(--lsp-bg, radial-gradient(110% 80% at 100% 0%, #
 
 .lsp-grid { display: grid; gap: var(--ls-gap); height: 100%; }
 
+/* Swiping between pages (panel.js): a sideways move between buttons stays with the page instead of
+   becoming a browser pan, which would cancel the touch. The new page slides in from that side. */
+.lsp-swipe .ls-body { touch-action: pan-y pinch-zoom; }
+.lsp-in-next { animation: lsp-in-next .18s ease-out; }
+.lsp-in-prev { animation: lsp-in-prev .18s ease-out; }
+@keyframes lsp-in-next { from { transform: translateX(6%); opacity: .3; } }
+@keyframes lsp-in-prev { from { transform: translateX(-6%); opacity: .3; } }
+@media (prefers-reduced-motion: reduce) { .lsp-in-next, .lsp-in-prev { animation: none; } }
+
 /* A panel button: the size comes from the grid, so the 48 px minimum of .ls-btn doesn't apply here
    (the editor warns about buttons that end up smaller) */
 .lsp-btn {
