@@ -2,27 +2,17 @@
   "id": "discord-basico",
   "name": "Discord",
   "author": "LibreShard",
-  "version": "2.0.0",
+  "version": "3.0.0",
   "icon": "🎧",
   "description": "Push to talk, mute, deafen, camera and disconnect, with Discord's global keybinds in any app",
   "license": "Apache-2.0",
   "url": "https://github.com/libreshard/libreshard/tree/main/shards/discord-basico",
   "tags": ["games", "streaming"],
-  "settings": [
-    {
-      "id": "keys", "type": "select", "default": "auto",
-      "label": { "en": "Key set", "es": "Juego de teclas", "fr": "Jeu de touches", "pt": "Conjunto de teclas" },
-      "options": [
-        { "value": "auto", "label": { "en": "Automatic (by system)", "es": "Automático (según el sistema)", "fr": "Automatique (selon le système)", "pt": "Automático (pelo sistema)" } },
-        { "value": "windows", "label": { "en": "Windows (Ctrl+Shift+F13…F17)", "es": "Windows (Ctrl+Shift+F13…F17)", "fr": "Windows (Ctrl+Maj+F13…F17)", "pt": "Windows (Ctrl+Shift+F13…F17)" } },
-        { "value": "linux", "label": { "en": "Linux (Ctrl+Shift+F1…F6)", "es": "Linux (Ctrl+Shift+F1…F6)", "fr": "Linux (Ctrl+Maj+F1…F6)", "pt": "Linux (Ctrl+Shift+F1…F6)" } }
-      ]
-    }
-  ],
-  "permissions": {
-    "keys": [
-      "ctrl+shift+f13", "ctrl+shift+f14", "ctrl+shift+f15", "ctrl+shift+f16", "ctrl+shift+f17",
-      "ctrl+shift+f1", "ctrl+shift+f2", "ctrl+shift+f3", "ctrl+shift+f4", "ctrl+shift+f6"
-    ]
-  }
+  "actions": [
+    {"id": "talk", "label": {"en": "Push to talk", "es": "Pulsar para hablar", "fr": "Appuyer pour parler", "pt": "Apertar para falar"}, "default": {"windows": "ctrl+shift+f15", "linux": "ctrl+shift+f3"}},
+    {"id": "mute", "label": {"en": "Mute", "es": "Silenciar", "fr": "Rendre muet", "pt": "Silenciar"}, "default": {"windows": "ctrl+shift+f13", "linux": "ctrl+shift+f1"}},
+    {"id": "deafen", "label": {"en": "Deafen", "es": "Ensordecer", "fr": "Mettre en sourdine", "pt": "Ensurdecer"}, "default": {"windows": "ctrl+shift+f14", "linux": "ctrl+shift+f2"}},
+    {"id": "camera", "label": {"en": "Camera", "es": "Cámara", "fr": "Caméra", "pt": "Câmera"}, "default": {"windows": "ctrl+shift+f16", "linux": "ctrl+shift+f4"}},
+    {"id": "disconnect", "label": {"en": "Disconnect", "es": "Desconectar", "fr": "Déconnecter", "pt": "Desconectar"}, "default": {"windows": "ctrl+shift+f17", "linux": "ctrl+shift+f6"}}
+  ]
 }

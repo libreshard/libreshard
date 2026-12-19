@@ -6,7 +6,7 @@ window.SHARD_STRINGS = {
     breakpoint: 'Breakpoint', over: 'Step over', into: 'Step into', out: 'Step out',
     helpTitle: 'VS Code', helpApps: 'The buttons only act while VS Code is in front. You can change that in LibreShard on the PC → Shards → Apps.',
     helpInto: '“Step into” is F11: when nothing is being debugged, F11 switches VS Code to full screen instead.',
-    helpKeys: 'These are VS Code’s default shortcuts. If you changed them in VS Code, the buttons follow the defaults.',
+    helpKeys: 'These are VS Code’s default shortcuts. If you changed one in VS Code, change it too in LibreShard on the PC → Shards → VS Code → Actions.', noKey: 'No key',
     close: 'Close',
   },
   es: {
@@ -15,7 +15,7 @@ window.SHARD_STRINGS = {
     breakpoint: 'Punto de interrupción', over: 'Paso por encima', into: 'Paso a paso', out: 'Salir de la función',
     helpTitle: 'VS Code', helpApps: 'Los botones solo actúan con VS Code delante. Puedes cambiarlo en LibreShard en la PC → Shards → Apps.',
     helpInto: '“Paso a paso” es F11: si no se está depurando nada, F11 pone VS Code a pantalla completa.',
-    helpKeys: 'Son los atajos por defecto de VS Code. Si los cambiaste en VS Code, los botones siguen usando los de fábrica.',
+    helpKeys: 'Son los atajos por defecto de VS Code. Si cambiaste alguno en VS Code, cámbialo también en LibreShard en la PC → Shards → VS Code → Acciones.', noKey: 'Sin tecla',
     close: 'Cerrar',
   },
   fr: {
@@ -37,7 +37,8 @@ window.SHARD_STRINGS = {
     helpTitle: "VS Code",
     helpApps: "Les boutons n'agissent que lorsque VS Code est au premier plan. Vous pouvez changer cela dans LibreShard sur le PC → Shards → Applications.",
     helpInto: "« Pas à pas détaillé » est F11 : quand rien n'est en cours de débogage, F11 passe plutôt VS Code en plein écran.",
-    helpKeys: "Ce sont les raccourcis par défaut de VS Code. Si vous les avez changés dans VS Code, les boutons suivent ceux par défaut.",
+    helpKeys: "Ce sont les raccourcis par défaut de VS Code. Si vous en avez changé un dans VS Code, changez-le aussi dans LibreShard sur le PC → Shards → VS Code → Actions.",
+    noKey: "Aucune touche",
     close: "Fermer",
   },
   pt: {
@@ -59,7 +60,8 @@ window.SHARD_STRINGS = {
     helpTitle: "VS Code",
     helpApps: "Os botões só agem com o VS Code na frente. Você pode mudar isso no LibreShard no PC → Shards → Apps.",
     helpInto: "“Intervir” é F11: quando nada está sendo depurado, F11 coloca o VS Code em tela cheia.",
-    helpKeys: "Estes são os atalhos padrão do VS Code. Se você os mudou no VS Code, os botões seguem os padrão.",
+    helpKeys: "Estes são os atalhos padrão do VS Code. Se você mudou algum no VS Code, mude também no LibreShard no PC → Shards → VS Code → Ações.",
+    noKey: "Sem tecla",
     close: "Fechar",
   },
 };
