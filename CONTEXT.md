@@ -758,19 +758,25 @@ The maintainer plans the work in local notes (`docs/plans/`, not published). The
 
 **0.7: more capable shards** (next)
 
-Planned for 1.1 until 2026-12-16; moved before 1.0 because with keys alone LibreShard is a hotkey pad, and macros, "Open" and live state are what people use most in similar products.
+Planned for 1.1 until 2026-12-16; moved before 1.0 because with keys alone LibreShard is a hotkey pad, and macros, "Open" and live state are what people use most in similar products. It ships in two steps: 0.7.0 with everything that acts when a button is pressed, and 0.7.1 with what reads or adjusts the PC.
 
-- **Actions instead of keys**: the manifest declares named actions with a default key (per system if needed), and the user rebinds them on the PC. It would replace the per-system key sets that shards build by hand today and fix shortcuts taken by other programs.
-- **Actions with a value**: an action can take a typed parameter (a number in a range, or one value from a list) that the server validates, so a slider can set a volume.
-- **Live data for shards** (volume, active window…): the server sends events and `shard-api.js` exposes them with `Shard.on('state', cb)`. A shard only receives what it declares in its manifest (for example `permissions.telemetry`), shown at install time.
-- **Built-in sources** for that live data: CPU/RAM, master volume (read, and set with an action with a value) and what's playing (with artwork).
-- **Macros:** an action that is a sequence of keys, waits and text, with limits on steps and duration, stopped by the pause.
-- **"Open" action** (apps, files or web pages): the targets are set only on the PC; a shard names a target, never a path. A separate permission shown at install time (§6.4).
-- **Mouse and scroll** (a touchpad shard, and scroll areas in any shard): its own permission shown at install time, blocked over LibreShard for every device, stopped by the pause.
-- **Soundboard ("Sound" action):** plays on the PC a sound the user added on the PC, through the audio output they pick (with a virtual audio cable, into the microphone too). A shard names a sound, never a path, as with "Open". A separate permission shown at install time; the pause stops what's playing.
-- **Gestures on a button:** long press and double tap, each with its own action, in `shard-api.js` and in the editor. Only a button with a double tap waits a moment before its single tap.
-- **All of it in the shard editor:** macro, "Open" and sound buttons, sliders bound to an action with a value, labels and buttons that show live data (a toggle that follows the real state), and widgets that need no permission: clock, timer, stopwatch and counter. So it isn't only for people who write code.
+0.7.0:
+
+- **Actions instead of keys:** a shard declares named actions, each with a default key (per system, and on Linux per desktop such as GNOME or XFCE, when needed). On the PC, the user assigns each action to keys, a macro, "Open" or a sound. Each shard gets an Actions window with conflict warnings: two actions on the same keys, system shortcuts and, on Windows, shortcuts another program already took. It replaces the per-system and per-program key sets that shards build by hand today, and fixes shortcuts taken by other programs. The tablet only names the action, never a key, path or target. `data-key` keeps working.
+- **Macros:** a sequence of keys, waits and text, with limits on steps and duration, stopped by the pause and when the allowed app leaves the foreground.
+- **"Open"** (an installed app, a file, a folder or a web page): the target is picked only on the PC, from the list of installed apps or a file dialog, and opened without arguments. The install review says which actions open something the user chooses.
+- **Soundboard ("Sound"):** plays on the PC a sound the user added there (copied into the app, up to 100 MB in all), through the audio output they pick (with a virtual audio cable, into the microphone too). The pause stops what's playing. Backups can include the sounds.
+- **Gestures on a button:** long press and double tap, each with its own action. Only a button with a double tap waits a moment before its single tap.
+- **All of it in the shard editor:** every button becomes an action the user can reassign, so a shared shard can be adapted on another PC and "Open" or a sound never puts a path in it. Macro, "Open" and sound buttons, gestures, and widgets that need no permission: clock, timer, stopwatch and counter.
 - **Stream Deck import** brings Text, Open, Website, multi actions, multi-key hotkeys and Key Logic as macros, "Open" actions and gestures, confirming each target on the PC (today those buttons arrive with no action).
+- The bundled Discord, Desktop, Video calls and Development shards, and the gallery's Stream Control, Image editing and Star Citizen MFD, move to actions.
+
+0.7.1:
+
+- **Live data for shards:** the master volume, what's playing (with artwork), CPU and RAM use, and the name of the app in front (never window titles). A shard only receives what it declares in `permissions.state`, shown at install time, through `Shard.onState(cb)`. Reading the volume and what's playing is tested first on Windows and Linux; if what's playing can't be read well without new dependencies, it moves to 0.8.
+- **Actions with a value:** an action can take a number in a range or one value from a list, checked by the server, so a slider can set the master volume. MIDI and OBS targets come in 0.8.
+- **In the editor:** sliders, and labels and buttons that show live data (a toggle that follows the real state).
+- **Mouse and scroll:** a bundled Touchpad shard and scroll areas in any shard, with their own permission shown at install time, blocked over LibreShard for every device and stopped by the pause.
 
 **0.8: connectors**
 
