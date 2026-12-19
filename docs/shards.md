@@ -183,7 +183,9 @@ the user decides on the PC which key it presses.
   { "id": "shot", "label": "Screenshot",
     "default": { "windows": "win+shift+s", "gnome": "print", "xfce": "shift+print", "mac": null } },
   { "id": "teams-mic", "group": "Microsoft Teams", "label": "Microphone", "default": "ctrl+shift+m" },
-  { "id": "boost", "label": "Afterburner" }
+  { "id": "boost", "label": "Afterburner" },
+  { "id": "sign", "label": "Signature",
+    "default": { "macro": [ { "keys": "ctrl+end" }, { "wait": 100 }, { "text": "Regards, Ana" } ] } }
 ]
 ```
 
@@ -196,7 +198,7 @@ the user decides on the PC which key it presses.
 ```js
 Shard.action('mute');                 // press and release
 Shard.actionDown('talk'); Shard.actionUp('talk');
-const keys = await Shard.actions();   // { mute: { keys: 'ctrl+shift+f13' }, boost: null, … }
+const keys = await Shard.actions();   // { mute: { keys: 'ctrl+shift+f13' }, sign: { macro: true }, boost: null, … }
 Shard.onActions((keys) => { /* show the keys on the buttons, dim the ones with none */ });
 ```
 
@@ -204,13 +206,18 @@ Shard.onActions((keys) => { /* show the keys on the buttons, dim the ones with n
   Games can use their own action names (`spaceship_power/v_power_toggle`). Up to 300 actions.
 - `label` and `group`: a text or one per language. The PC groups the Actions window and the install
   review by `group`; use one group per program when a shard covers several.
-- `default` (optional): a combo, or one per system (`windows`, `linux`, `mac`) and per Linux desktop
+- `default` (optional): a combo or a macro, or one per system (`windows`, `linux`, `mac`) and per Linux desktop
   (`gnome`, `kde`, `xfce`, `cinnamon`, `mate`, `lxqt`, `budgie`; it wins over `linux`). `null` means
   "no key there". Without a default for the PC's system, the action starts with no key and the
   tablet says so when it's tapped.
-- **Default keys need approval** like `permissions.keys`: the install review lists every action with
-  the key it would press, and a new version that changes a default asks again. A key the user picks
-  in the Actions window needs no approval.
+- **A macro** is a list of steps run one after another: `{ "keys": "ctrl+a" }`, `{ "wait": 100 }`
+  (10–5000 ms) and `{ "text": "…" }` (one line). Up to 50 steps, 10 s of waiting and 500 characters
+  of text. A tap runs it once (`data-action-hold` too: there's nothing to hold), one at a time; it
+  stops if the user pauses LibreShard or another app comes to the front. The tablet only learns that
+  an action is a macro, never its steps.
+- **Defaults need approval** like `permissions.keys`: the install review lists every action with the
+  key it would press or the steps of its macro, and a new version that changes a default asks again.
+  What the user picks in the Actions window (keys, or a macro of their own) needs no approval.
 - The user can change, remove or restore each key in **Actions** on the shard's card, which warns
   about two actions on the same key, system shortcuts and, on Windows, keys another program took.
   Changes reach the open shard at once (`Shard.onActions`).

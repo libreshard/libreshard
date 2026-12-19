@@ -20,13 +20,14 @@ function makeShardDir(shards) {
   return dir;
 }
 
-// Records every pressKey/releaseKey call as { t: 'press' | 'release', k }
+// Records every pressKey/releaseKey call as { t: 'press' | 'release', k }, and typed text as { t: 'type', text }
 function fakeKeyboard() {
   const events = [];
   return {
     events,
     pressKey: async (k) => { events.push({ t: 'press', k }); },
     releaseKey: async (k) => { events.push({ t: 'release', k }); },
+    type: async (text) => { events.push({ t: 'type', text }); },
   };
 }
 

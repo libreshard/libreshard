@@ -143,9 +143,9 @@ test('restoring keys from a backup keeps those of actions the shard has, and rep
 
 /* ---------- Server ---------- */
 
-async function withServer(fn) {
+async function withServer(fn, storeOpts = () => ({})) {
   const t = setup();
-  const store = t.make();
+  const store = t.make(storeOpts(t));
   const s = await start({ store });
   try {
     await fn({ ...s, store, t });
@@ -259,3 +259,130 @@ test('a shard limited to apps is blocked for actions too, with the action\'s key
     }
   })();
 });
+
+/* ---------- Macros ---------- */
+
+const typed = (text) => ({ t: 'type', text });
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// Gives "boost" a macro and waits for the tablet's notice
+async function withMacro(s, c, macro) {
+  s.store.setBinding('disc', 'boost', { macro });
+  return c.next();
+}
+
+test('a macro presses its keys, waits and types its text, in order; the tablet only learns it is a macro', () => withServer(async (s) => {
+  const c = await authed(s);
+  const notice = await withMacro(s, c, [{ keys: 'ctrl+a' }, { wait: 120 }, { text: 'Hola ñ' }, { keys: 'enter' }]);
+  assert.deepEqual(notice.actions.boost, { macro: true });
+  const t0 = Date.now();
+  c.send({ type: 'press', shard: 'disc', action: 'boost' });
+  await waitFor(() => s.keyboard.events.length === 7);
+  assert.ok(Date.now() - t0 >= 120, 'the wait is kept');
+  assert.deepEqual(s.keyboard.events, [
+    press(Key.LeftControl), press(Key.A), release(Key.A), release(Key.LeftControl),
+    typed('Hola ñ'), press(Key.Enter), release(Key.Enter),
+  ]);
+}));
+
+test('one macro at a time per connection: another gets "busy", while plain keys and ups still go through', () => withServer(async (s) => {
+  const c = await authed(s);
+  await withMacro(s, c, [{ keys: 'f9' }, { wait: 400 }, { keys: 'f10' }]);
+  c.send({ type: 'press', shard: 'disc', action: 'boost' });
+  await waitFor(() => s.keyboard.events.length === 2);
+  c.send({ type: 'down', shard: 'disc', action: 'boost' });
+  assert.deepEqual(await c.next(), { type: 'error', code: 'busy' });
+  // The queue isn't held for the macro's length: a held key comes up during its wait
+  c.send({ type: 'down', shard: 'disc', action: 'talk' });
+  c.send({ type: 'up', shard: 'disc', action: 'talk' });
+  await waitFor(() => s.keyboard.events.length === 4);
+  assert.deepEqual(s.keyboard.events.slice(2), [press(Key.F14), release(Key.F14)]);
+  await waitFor(() => s.keyboard.events.length === 6);
+  assert.deepEqual(s.keyboard.events.slice(4), [press(Key.F10), release(Key.F10)]);
+  // Once it ends, the next one runs
+  c.send({ type: 'press', shard: 'disc', action: 'boost' });
+  await waitFor(() => s.keyboard.events.length === 8);
+}));
+
+test('a macro on "down" runs once, and its "up" does nothing', () => withServer(async (s) => {
+  const c = await authed(s);
+  await withMacro(s, c, [{ text: 'x' }]);
+  c.send({ type: 'down', shard: 'disc', action: 'boost' });
+  c.send({ type: 'up', shard: 'disc', action: 'boost' });
+  await waitFor(() => s.keyboard.events.length === 1);
+  await sleep(80);
+  assert.deepEqual(s.keyboard.events, [typed('x')]);
+}));
+
+test('pausing the PC stops a macro during a wait: nothing after it is pressed', () => withServer(async (s) => {
+  const c = await authed(s);
+  await withMacro(s, c, [{ keys: 'f9' }, { wait: 2000 }, { keys: 'f10' }]);
+  c.send({ type: 'press', shard: 'disc', action: 'boost' });
+  await waitFor(() => s.keyboard.events.length === 2);
+  const t0 = Date.now();
+  await s.server.setPaused(true);
+  await s.server.setPaused(false);
+  await sleep(150);
+  assert.equal(s.keyboard.events.length, 2);
+  // It stopped at once, so another one can start right away
+  c.send({ type: 'press', shard: 'disc', action: 'boost' });
+  await waitFor(() => s.keyboard.events.length === 4);
+  assert.ok(Date.now() - t0 < 1000, 'the wait was cut short');
+}));
+
+const withRules = (t) => ({ rulesFile: path.join(t.data, 'app-rules.json') });
+
+test('a macro stops when the app in front stops matching the shard, and says why', () => withServer(async (s) => {
+  const c = await authed(s);
+  s.store.setRule('disc', { mode: 'only', apps: [{ match: 'game' }] });
+  await withMacro(s, c, [{ keys: 'f9' }, { wait: 150 }, { keys: 'f10' }]);
+  c.send({ type: 'press', shard: 'disc', action: 'boost' });
+  await waitFor(() => s.keyboard.events.length === 2);
+  s.focus.result = { ok: false, reason: 'wrong-app', active: 'Browser' };
+  let msg;
+  do msg = await c.next(); while (msg.type !== 'blocked');
+  assert.deepEqual([msg.reason, msg.active], ['wrong-app', 'Browser']);
+  await sleep(50);
+  assert.equal(s.keyboard.events.length, 2, 'the step after the wait never ran');
+}, withRules));
+
+test('a macro is checked before it starts: LibreShard in front blocks it, a missing key refuses it', async () => {
+  const t = setup();
+  const store = t.make();
+  const s = await start({ store, isSelf: (app) => !!app && app.exe === 'libreshard.exe', unavailableKeys: (combo) => (combo === 'f13' ? ['f13'] : []) });
+  try {
+    const c = await authed(s);
+    const ss = { ...s, store };
+    await withMacro(ss, c, [{ keys: 'f9' }]);
+    s.focus.app = { exe: 'libreshard.exe', name: 'LibreShard' };
+    c.send({ type: 'press', shard: 'disc', action: 'boost' });
+    assert.equal((await c.next()).reason, 'self');
+    s.focus.app = null;
+    await withMacro(ss, c, [{ keys: 'f9' }, { keys: 'f13' }]);
+    c.send({ type: 'press', shard: 'disc', action: 'boost' });
+    assert.deepEqual(await c.next(), { type: 'error', code: 'key-unavailable', keys: 'f13' });
+    assert.equal(s.keyboard.events.length, 0);
+  } finally {
+    closeClients();
+    s.pairing.stop();
+    await new Promise((r) => s.server.close(r));
+    store.close();
+    t.cleanup();
+  }
+});
+
+test('a macro stops when its tablet leaves, and quitting waits for its current step', () => withServer(async (s) => {
+  const c = await authed(s);
+  await withMacro(s, c, [{ keys: 'f9' }, { wait: 300 }, { keys: 'f10' }]);
+  c.send({ type: 'press', shard: 'disc', action: 'boost' });
+  await waitFor(() => s.keyboard.events.length === 2);
+  c.ws.close();
+  await sleep(450);
+  assert.equal(s.keyboard.events.length, 2);
+
+  const c2 = await authed(s);
+  c2.send({ type: 'press', shard: 'disc', action: 'boost' });
+  await waitFor(() => s.keyboard.events.length === 4);
+  await s.server.releaseAll();
+  assert.equal(s.keyboard.events.length, 4, 'nothing after quitting began');
+}));

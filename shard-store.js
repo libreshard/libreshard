@@ -13,7 +13,7 @@ const { EventEmitter } = require('events');
 const { validateManifest } = require('./manifest');
 const { normalizeApp, appLabel, exeKey } = require('./focus/apps');
 const { resolveValues, checkValues, cleanValue } = require('./shard-settings');
-const { currentSystem, resolveActions, resolveDefault, publicActions, cleanBinding, loadBindings, saveBindings } = require('./actions');
+const { currentSystem, resolveActions, resolveDefault, publicActions, cleanBinding, loadBindings, saveBindings, bindingKey } = require('./actions');
 const { nullLog } = require('./log');
 
 // Where a user shard came from, as saved in shards-state.json: { kind: 'editor' } (saved by the panel
@@ -145,12 +145,12 @@ class ShardStore extends EventEmitter {
     e.pendingActions = e.actions.filter((a) => a.pending).map((a) => a.id);
   }
 
-  // What approving a manifest approves for its actions: each default key on this system
+  // What approving a manifest approves for its actions: each default on this system (bindingKey)
   approvedDefaults(manifest) {
     const out = {};
     for (const a of manifest.actions || []) {
       const def = resolveDefault(a, this.system);
-      if (def) out[a.id] = def;
+      if (def) out[a.id] = bindingKey(def);
     }
     return out;
   }

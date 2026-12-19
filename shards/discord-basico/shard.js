@@ -20,7 +20,7 @@ function renderBinds(keys) {
     name.className = 'bind-name';
     name.textContent = Shard.t(DISCORD_NAME[act]);
     const combo = document.createElement('kbd');
-    combo.textContent = keys[act] ? LS.keyLabel(keys[act].keys) : Shard.t('noKey');
+    combo.textContent = LS.actionLabel(keys[act], Shard.t('noKey'));
     const send = document.createElement('button');
     send.className = 'ls-btn ls-btn--accent bind-send';
     send.dataset.action = act;

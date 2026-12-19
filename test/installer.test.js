@@ -1,5 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const { validateActions } = require('../actions');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -125,19 +126,27 @@ test('the review lists each action with its key on this system, and an update sa
     { id: 'mute', label: 'Mute', default: { windows: 'ctrl+shift+f13', linux: 'ctrl+shift+f1', xfce: 'ctrl+alt+m' } },
     { id: 'run', label: 'Run', default: 'win+r' },
     { id: 'boost', label: 'Boost' },
+    { id: 'hello', label: 'Hello', default: { macro: [{ text: 'echo hi' }, { keys: 'enter' }] } },
   ];
   const file = writeZip([{ name: 'manifest.json', data: manifest({ version: '2.0.0', actions }) }, { name: 'index.html', data: 'x' }]);
-  const existing = { bundled: false, linked: false, manifest: { version: '1.0.0', keys: [], actions: [
+  // The installed entry's manifest was validated when it loaded
+  const existing = { bundled: false, linked: false, manifest: { version: '1.0.0', keys: [], actions: validateActions([
     { id: 'mute', label: 'Mute', default: { windows: 'ctrl+shift+f13', linux: 'ctrl+shift+f1' } },
     { id: 'gone', label: 'Gone', default: 'f13' },
-  ] } };
+    { id: 'hello', label: 'Hello', default: { macro: [{ text: 'echo hi' }, { keys: 'enter' }] } },
+  ]).actions } };
   const xfce = await prepare(file, { existing, system: { os: 'linux', desktop: 'xfce' } });
   const windows = await prepare(file, { existing, system: { os: 'windows', desktop: null } });
   try {
-    assert.deepEqual(xfce.actions.map((a) => [a.id, a.default]), [['mute', 'ctrl+alt+m'], ['run', 'win+r'], ['boost', null]]);
+    assert.deepEqual(xfce.actions.map((a) => [a.id, a.default]), [
+      ['mute', { keys: 'ctrl+alt+m' }], ['run', { keys: 'win+r' }], ['boost', null],
+      ['hello', { macro: [{ text: 'echo hi' }, { keys: 'enter' }] }],
+    ]);
     assert.deepEqual(xfce.update.changedActions, ['mute', 'run', 'boost'], 'on XFCE the key of mute changed');
     assert.deepEqual(windows.update.changedActions, ['run', 'boost']);
     assert.deepEqual(windows.update.removedActions, ['gone']);
     assert.deepEqual(windows.risk.dangerous, ['win+r'], 'the risk counts the actions\' keys');
+    assert.ok(windows.risk.normal.includes('enter'), 'a macro\'s keys count too');
+    assert.equal(windows.risk.warning, true, 'a system combo plus a macro that types text and presses Enter');
   } finally { xfce.cleanup(); windows.cleanup(); }
 });

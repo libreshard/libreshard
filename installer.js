@@ -6,7 +6,7 @@ const os = require('os');
 const path = require('path');
 const yauzl = require('yauzl');
 const { validateManifest, classifyKeys } = require('./manifest');
-const { currentSystem, resolveDefault } = require('./actions');
+const { currentSystem, resolveDefault, bindingKey, bindingKeys, bindingTypes } = require('./actions');
 
 const LIMITS = { maxBytes: 50 * 1024 * 1024, maxFiles: 2000 };
 
@@ -107,12 +107,12 @@ function measure(dir) {
   return { files, bytes };
 }
 
-// Each action with its default key on this system: [{ id, label, group, default }]
+// Each action with its default on this system ({ keys }, { macro } or null): [{ id, label, group, default }]
 const actionsOn = (manifest, system) => (manifest.actions || []).map((a) => ({ id: a.id, label: a.label, group: a.group, default: resolveDefault(a, system) }));
 
 // Every key a shard can press: its declared keys and its actions' defaults on this system
 function shardKeys(manifest, system) {
-  return [...new Set([...manifest.keys, ...actionsOn(manifest, system).map((a) => a.default).filter(Boolean)])];
+  return [...new Set([...manifest.keys, ...actionsOn(manifest, system).flatMap((a) => bindingKeys(a.default))])];
 }
 
 // Everything the review screen needs. `existing` is the installed entry with the same id, if any,
@@ -141,16 +141,17 @@ function describe(sourceDir, { appVersion, existing: findExisting, limits = LIMI
   let update = null;
   if (existing) {
     // An action is new to review when it didn't exist, or its default key here changed
-    const before = new Map(actionsOn(existing.manifest, system).map((a) => [a.id, a.default]));
+    const before = new Map(actionsOn(existing.manifest, system).map((a) => [a.id, bindingKey(a.default)]));
     update = {
       fromVersion: existing.manifest.version || null,
       addedKeys: manifest.keys.filter((k) => !existing.manifest.keys.includes(k)),
       removedKeys: existing.manifest.keys.filter((k) => !manifest.keys.includes(k)),
-      changedActions: actions.filter((a) => !before.has(a.id) || before.get(a.id) !== a.default).map((a) => a.id),
+      changedActions: actions.filter((a) => !before.has(a.id) || before.get(a.id) !== bindingKey(a.default)).map((a) => a.id),
       removedActions: [...before.keys()].filter((id) => !actions.some((a) => a.id === id)),
     };
   }
-  return { ok: true, root, manifest, actions, risk: classifyKeys(shardKeys(manifest, system)), size, update };
+  const types = actions.some((a) => bindingTypes(a.default));
+  return { ok: true, root, manifest, actions, risk: classifyKeys(shardKeys(manifest, system), { types }), size, update };
 }
 
 // From a path picked or dropped by the user: a folder, or a .zip / .libreshard file.

@@ -29,6 +29,8 @@ const CONFIRM_TIMEOUT_MS = 60000; // how long a pairing waits for the user's ans
 const RATE = 50; // key messages per second per connection ('up' is never dropped)
 const MAX_PENDING = 100; // queued messages per connection before it's considered a flood
 const MAX_HELD = 10; // combos held at once per connection
+const STEP_GAP_MS = 30; // between a macro's steps, so each one lands before the next
+const WAIT_SLICE_MS = 50; // a macro's waits are cut into slices, so pausing stops it at once
 const MAX_FIELD = 64; // length of "shard" and "keys"
 const ALLOW_WINDOW_MS = 60000; // how long after a block the tablet may answer "allow here too"
 const FOCUS_POLL_MS = 500; // how often the foreground app is checked while a restricted shard is open or a tablet auto-switches
@@ -75,6 +77,10 @@ function makeTyper(keyboard) {
         if (i) await sleep(KEY_GAP_MS);
         await keyboard.releaseKey(k);
       }
+    },
+    // A macro's text step, typed as characters (nut-js; on Windows each one goes in as Unicode)
+    async text(t) {
+      await keyboard.type(t);
     },
   };
 }
@@ -285,6 +291,7 @@ function startServer({
   const conns = new Set();
   let stopping = false;
   let paused = false;
+  let pauseCount = 0; // pauses so far: a running macro stops if this changes
 
   const broadcast = (obj) => {
     const data = JSON.stringify(obj);
@@ -430,6 +437,7 @@ function startServer({
 
     // Held combos ('down' without its 'up') are released if the connection drops
     ws.on('close', () => {
+      c.closed = true;
       clearTimeout(authTimer);
       const session = c.session && sessions.get(c.session);
       if (session && --session.conns <= 0) { session.conns = 0; session.until = Date.now() + sessionGraceMs; }
@@ -440,6 +448,89 @@ function startServer({
         updateFocusPolling();
       });
     });
+
+    // Whether the app in front lets this shard act now: null, or the 'blocked' message to send.
+    // `keys` is only echoed back to the tablet ('' for a macro).
+    async function frontBlock(shard, keys) {
+      const front = await focus.active();
+      // Never type into LibreShard itself, from any device: its keys would land in the app (reload,
+      // developer tools…), and a tablet with tab and enter approved could answer one of its dialogs
+      // ("Allow" a new device, confirm an uninstall). A failed detection doesn't block here; the app
+      // check below still fails closed.
+      if (isSelf(front)) {
+        log.info('blocked', { shard: shard.id, device: shortId(c.device.id), reason: 'self' });
+        return { type: 'blocked', shard: shard.id, keys, apps: [], active: '', reason: 'self' };
+      }
+      // An app running as administrator (with LibreShard not) silently ignores injected keys:
+      // say so instead of pressing for nothing. Only a sure reading blocks; unknown presses as usual.
+      if (isElevated(front) === true) {
+        log.info('blocked', { shard: shard.id, device: shortId(c.device.id), reason: 'elevated' });
+        return { type: 'blocked', shard: shard.id, keys, apps: [], active: front.name || front.exe || '', reason: 'elevated' };
+      }
+      // If the shard is limited to certain apps, it only acts while one of them is in the foreground.
+      // Releasing keys ('up') is never checked, so no key is left stuck.
+      if (shard.apps.length) {
+        const r = await focus.check(shard.apps);
+        if (!r.ok) {
+          const allowable = canAllow() && !!r.app?.exe;
+          c.lastBlocked = allowable ? { shard: shard.id, app: r.app, at: Date.now() } : null;
+          log.info('blocked', { shard: shard.id, device: shortId(c.device.id), reason: r.reason });
+          return {
+            type: 'blocked', shard: shard.id, keys,
+            apps: shard.apps.map(appLabel), active: r.active, reason: r.reason,
+            ...(allowable ? { canAllow: true, app: r.app.name } : {}),
+          };
+        }
+      }
+      return null;
+    }
+
+    // A macro runs beside the connection's queue, so the messages behind it (an 'up', above all)
+    // aren't held for its whole length; one at a time per connection, another gets 'busy'.
+    async function startMacro(shard, steps) {
+      if (c.macro) return send({ type: 'error', code: 'busy' });
+      const missing = [...new Set(steps.flatMap((st) => (st.keys ? unavailableKeys(st.keys) : [])))];
+      if (missing.length) {
+        log.warn('key-unavailable', { shard: shard.id, keys: missing.join('+') });
+        return send({ type: 'error', code: 'key-unavailable', keys: missing.join('+') });
+      }
+      const block = await frontBlock(shard, '');
+      if (block) return send(block);
+      c.macro = runMacro(shard.id, steps)
+        .catch((e) => log.error('macro-failed', { shard: shard.id, error: e }))
+        .finally(() => { c.macro = null; });
+    }
+
+    // Before each step: stopped if the PC was paused, the app is quitting, the tablet left or the
+    // shard is gone, and the app in front checked again (it may have changed during a wait). Each
+    // keys step comes up before the next one, so a macro cut short leaves nothing pressed.
+    async function runMacro(shardId, steps) {
+      // Any pause since it began stops it, even one shorter than a wait's slice
+      const pauses = pauseCount;
+      const stopped = () => paused || pauseCount !== pauses || stopping || c.closed;
+      for (const [i, st] of steps.entries()) {
+        if (i) await sleep(STEP_GAP_MS);
+        if (stopped()) return;
+        if (st.wait !== undefined) {
+          for (let left = st.wait; left > 0 && !stopped(); left -= WAIT_SLICE_MS) await sleep(Math.min(left, WAIT_SLICE_MS));
+          continue;
+        }
+        const shard = store.get(shardId);
+        if (!shard) return;
+        const block = await frontBlock(shard, '');
+        if (block) return send(block);
+        if (stopped()) return;
+        if (st.keys) {
+          const keys = keysOf(st.keys);
+          try {
+            await typer.down(keys);
+            await sleep(TAP_MS);
+          } finally {
+            await typer.up(keys);
+          }
+        } else await typer.text(st.text);
+      }
+    }
 
     function authOk(device, extra = {}) {
       c.authed = true;
@@ -607,6 +698,8 @@ function startServer({
           return send({ type: 'denied', shard: msg.shard, action: msg.action });
         }
         if (!action.binding) return send({ type: 'unbound', shard: msg.shard, action: msg.action });
+        // A macro runs once, on 'press' or 'down' (its 'up' has nothing to release)
+        if (action.binding.macro) return startMacro(shard, action.binding.macro);
         combo = action.binding.keys;
       } else {
         combo = normalize(msg.keys);
@@ -630,37 +723,8 @@ function startServer({
       }
 
       if (msg.type !== 'up') {
-        const front = await focus.active();
-        // Never type into LibreShard itself, from any device: its keys would land in the app (reload,
-        // developer tools…), and a tablet with tab and enter approved could answer one of its dialogs
-        // ("Allow" a new device, confirm an uninstall). A failed detection doesn't block here; the app
-        // check below still fails closed.
-        if (isSelf(front)) {
-          log.info('blocked', { shard: shard.id, device: shortId(c.device.id), reason: 'self' });
-          return send({ type: 'blocked', shard: msg.shard, keys: combo, apps: [], active: '', reason: 'self' });
-        }
-        // An app running as administrator (with LibreShard not) silently ignores injected keys:
-        // say so instead of pressing for nothing. Only a sure reading blocks; unknown presses as usual.
-        if (isElevated(front) === true) {
-          log.info('blocked', { shard: shard.id, device: shortId(c.device.id), reason: 'elevated' });
-          return send({ type: 'blocked', shard: msg.shard, keys: combo, apps: [], active: front.name || front.exe || '', reason: 'elevated' });
-        }
-      }
-
-      // If the shard is limited to certain apps, it only acts while one of them is in the foreground.
-      // Releasing keys ('up') is never blocked, so no key is left stuck.
-      if (msg.type !== 'up' && shard.apps.length) {
-        const r = await focus.check(shard.apps);
-        if (!r.ok) {
-          const allowable = canAllow() && !!r.app?.exe;
-          c.lastBlocked = allowable ? { shard: shard.id, app: r.app, at: Date.now() } : null;
-          log.info('blocked', { shard: shard.id, device: shortId(c.device.id), reason: r.reason });
-          return send({
-            type: 'blocked', shard: msg.shard, keys: combo,
-            apps: shard.apps.map(appLabel), active: r.active, reason: r.reason,
-            ...(allowable ? { canAllow: true, app: r.app.name } : {}),
-          });
-        }
+        const block = await frontBlock(shard, combo);
+        if (block) return send(block);
       }
 
       try {
@@ -697,12 +761,15 @@ function startServer({
   // Releases every held combo on every connection and stops typing. Called before the app quits.
   server.releaseAll = async () => {
     stopping = true;
+    // A running macro stops before its next step; wait for the step it's in to let its keys go
+    await Promise.all([...conns].map((c) => c.macro));
     await releaseHeld();
   };
 
   // Pausing releases whatever is held and tells every tablet
   server.setPaused = async (on) => {
     paused = !!on;
+    if (paused) pauseCount++;
     log.info('paused', { on: paused });
     if (paused) await releaseHeld();
     broadcast({ type: 'paused', value: paused });
