@@ -9,6 +9,7 @@ const { parse, normalize, unavailable, withLayout } = require('./keys');
 const { hostAllowed, isLoopback, isPrivateAddress } = require('./net');
 const { Pairing, Devices, RateLimiter, cleanName, safeEqual } = require('./pairing');
 const { ShardStore } = require('./shard-store');
+const { ID: ACTION_ID } = require('./actions');
 const { appLabel, appMatches, exeKey, isSelfApp } = require('./focus/apps');
 const i18n = require('./i18n');
 const { nullLog, once, shortId } = require('./log');
@@ -312,15 +313,18 @@ function startServer({
   };
   const onShards = () => { broadcast({ type: 'shards-changed' }); updateFocusPolling(); };
   const onSettings = (id, values) => broadcast({ type: 'settings', shard: id, values });
+  const onActions = (id, actions) => broadcast({ type: 'actions', shard: id, actions });
   const onFiles = (id) => broadcast({ type: 'shard-files-changed', shard: id });
   devices.on('removed', onRemoved);
   store.on('change', onShards);
   store.on('settings', onSettings);
+  store.on('actions', onActions);
   store.on('files', onFiles);
   const detach = () => {
     devices.off('removed', onRemoved);
     store.off('change', onShards);
     store.off('settings', onSettings);
+    store.off('actions', onActions);
     store.off('files', onFiles);
     clearInterval(focusTimer);
     focusTimer = null;
@@ -381,7 +385,7 @@ function startServer({
     for (const c of conns) {
       if (!autoSwitching(c) || c.autoFront === key) continue;
       c.autoFront = key;
-      candidates = candidates || store.all().filter((e) => e.enabled && !e.pendingKeys.length
+      candidates = candidates || store.all().filter((e) => e.enabled && !e.pendingKeys.length && !e.pendingActions.length
         && e.apps.some((entry) => appMatches(front, entry))).map((e) => e.id);
       if (!candidates.length || candidates.includes(c.open)) continue;
       if (c.ws.readyState === c.ws.OPEN) c.ws.send(JSON.stringify({ type: 'switch', shard: candidates[0] }));
@@ -390,7 +394,9 @@ function startServer({
   server.on('close', detach);
 
   wss.on('connection', (ws, req) => {
-    // held: combo → the keys pressed for it, released exactly so even if the layout changes meanwhile
+    // held: combo → the keys pressed for it, released exactly so even if the layout changes meanwhile.
+    // A held action is kept as "<shard>\n<action>", so its 'up' releases what its 'down' pressed even
+    // if the user picked another key in between.
     const c = { ws, ip: remoteIp(req), shardOrigin: localOrigin(req.socket), authed: false, device: null, held: new Map(), pending: 0, tokens: RATE, last: Date.now() };
     conns.add(c);
     const authTimer = setTimeout(() => { if (!c.authed) ws.close(CLOSE.authTimeout, 'Authentication timeout'); }, AUTH_TIMEOUT_MS);
@@ -574,18 +580,44 @@ function startServer({
       }
 
       if (stopping || !['press', 'down', 'up'].includes(msg.type)) return;
-      if (!validField(msg.shard) || !validField(msg.keys)) return;
+      // A key message names keys, or one of the shard's actions (the PC decides its keys)
+      const byAction = msg.action !== undefined;
+      if (!validField(msg.shard) || (byAction ? typeof msg.action !== 'string' || !ACTION_ID.test(msg.action) : !validField(msg.keys))) return;
+      const heldKey = byAction ? msg.shard + '\n' + msg.action : null;
+      // An action held down is released with the keys it pressed, whatever happened since (paused,
+      // shard disabled, key changed): 'up' is never blocked
+      if (byAction && msg.type === 'up' && c.held.has(heldKey)) {
+        const keys = c.held.get(heldKey);
+        c.held.delete(heldKey);
+        try { await typer.up(keys); } catch (e) { log.error('typing-failed', { shard: msg.shard, type: msg.type, error: e }); }
+        return;
+      }
       // While paused nothing is pressed, but releasing is still allowed so no key stays down
       if (paused && msg.type !== 'up') return;
       const shard = store.get(msg.shard);
       if (!shard) return;
-      const combo = normalize(msg.keys);
-      // Validation lives here, in the agent: a shard can only use what it declared and the user approved.
-      if (!shard.allowed.has(combo)) {
-        log.warn('denied', { shard: shard.id, device: shortId(c.device.id) });
-        return send({ type: 'denied', shard: msg.shard, keys: combo });
+      let combo;
+      if (byAction) {
+        // An action released without being held here has nothing to release
+        if (msg.type === 'up') return;
+        const action = shard.actionMap.get(msg.action);
+        // Validation lives here, in the agent: only an action whose key the user approved or chose
+        if (!action || action.pending) {
+          log.warn('denied', { shard: shard.id, device: shortId(c.device.id) });
+          return send({ type: 'denied', shard: msg.shard, action: msg.action });
+        }
+        if (!action.binding) return send({ type: 'unbound', shard: msg.shard, action: msg.action });
+        combo = action.binding.keys;
+      } else {
+        combo = normalize(msg.keys);
+        // Validation lives here, in the agent: a shard can only use what it declared and the user approved.
+        if (!shard.allowed.has(combo)) {
+          log.warn('denied', { shard: shard.id, device: shortId(c.device.id) });
+          return send({ type: 'denied', shard: msg.shard, keys: combo });
+        }
       }
-      if (msg.type === 'down' && !c.held.has(combo) && c.held.size >= MAX_HELD) {
+      const holdAs = heldKey || combo;
+      if (msg.type === 'down' && !c.held.has(holdAs) && c.held.size >= MAX_HELD) {
         log.warn('too-many-held', { device: shortId(c.device.id) });
         return send({ type: 'error', code: 'too-many-held' });
       }
@@ -642,7 +674,7 @@ function startServer({
           }
         } else if (msg.type === 'down') {
           const keys = keysOf(combo);
-          c.held.set(combo, keys);
+          c.held.set(holdAs, keys);
           await typer.down(keys);
         } else {
           const keys = c.held.get(combo) || keysOf(combo);

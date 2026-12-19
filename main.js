@@ -24,6 +24,8 @@ const elevation = require('./focus/elevation');
 const { appLabel, isSelfApp } = require('./focus/apps');
 const i18n = require('./i18n');
 const { labelFor } = require('./shard-settings');
+const { conflicts: actionConflicts } = require('./actions');
+const { createHotkeys } = require('./hotkeys');
 const { createLog, nullLog, shortId } = require('./log');
 const { buildDiagnostics, systemLabel } = require('./diagnostics');
 const { watchSessionEnd } = require('./linux-session');
@@ -263,6 +265,7 @@ async function start() {
     installDir: userShards,
     stateFile: dataFile('shards-state.json'),
     rulesFile,
+    bindingsFile: dataFile('action-bindings.json'),
     originalsDir: dataFile('panel-originals'),
     appVersion: app.getVersion(),
     watch: true,
@@ -377,6 +380,12 @@ async function start() {
     return { id: c.id, version: c.version, name: store.entries.get(c.id)?.manifest.name || null };
   }
 
+  // Every key a shard can press now: its declared keys and each action's key (the user's or the default)
+  const shardKeys = (e) => [...new Set([...e.manifest.keys, ...e.actions.map((a) => a.binding?.keys).filter(Boolean)])];
+  // Actions with their labels in the window's language
+  const localActions = (list) => list.map((a) => ({ ...a, label: labelFor(a.label, locale), group: a.group ? labelFor(a.group, locale) : null }));
+  const hotkeys = createHotkeys({ log });
+
   async function buildState() {
     const { code, token, expiresAt } = pairing.current();
     const codes = await qrs(token);
@@ -406,7 +415,12 @@ async function start() {
           label: labelFor(item.label, locale),
           options: item.options && item.options.map((o) => ({ value: o.value, label: labelFor(o.label, locale) })),
         })),
-        pendingKeys: e.pendingKeys, risk: classifyKeys(e.manifest.keys),
+        pendingKeys: e.pendingKeys, pendingActions: e.pendingActions, risk: classifyKeys(shardKeys(e)),
+        actions: e.actions.map((a) => ({
+          id: a.id, label: labelFor(a.label, locale), group: a.group ? labelFor(a.group, locale) : null,
+          default: a.default, binding: a.binding, custom: a.custom, pending: a.pending,
+        })),
+        conflicts: actionConflicts(e.actions),
       }))),
       detection: focus.providerName(),
       thirdPartyLicenses: hasLicenses,
@@ -433,6 +447,7 @@ async function start() {
   }
   store.on('change', push);
   store.on('settings', push);
+  store.on('actions', push);
   devices.on('change', push);
   pairing.on('change', push);
 
@@ -466,7 +481,7 @@ async function start() {
       networks: { total: nets.length, vpn: nets.filter((n) => n.vpn).length },
       shards: store.all().map((e) => ({
         id: e.id, version: e.manifest.version, bundled: e.bundled, linked: e.linked, enabled: e.enabled,
-        pendingKeys: e.pendingKeys.length, apps: e.apps.length,
+        pendingKeys: e.pendingKeys.length + e.pendingActions.length, apps: e.apps.length,
       })),
       rejected: store.rejected.map((r) => path.basename(r.root)),
       log: log.tail(200),
@@ -524,7 +539,7 @@ async function start() {
     if (!r.ok) return { ok: false, errors: r.errors };
     const id = crypto.randomUUID();
     candidates.set(id, { ...r, link, fromBackup, after, origin });
-    return { ok: true, review: { id, link, manifest: r.manifest, risk: r.risk, size: r.size, update: r.update, source: origin } };
+    return { ok: true, review: { id, link, manifest: r.manifest, actions: localActions(r.actions), risk: r.risk, size: r.size, update: r.update, source: origin } };
   }
 
   openShardFile = async (file) => {
@@ -888,7 +903,7 @@ async function start() {
     if (r.canceled || !r.filePath) return { ok: true, saved: false };
     let rules = {};
     try { rules = JSON.parse(fs.readFileSync(rulesFile, 'utf8')) || {}; } catch { /* no valid rules: none saved */ }
-    const zip = backup.createBackup({ appVersion: app.getVersion(), config: settingsForBackup(), rules, state: store.state, shards: store.all(), originalFile: (id) => store.originalFile(id) });
+    const zip = backup.createBackup({ appVersion: app.getVersion(), config: settingsForBackup(), rules, bindings: store.allBindings(), state: store.state, shards: store.all(), originalFile: (id) => store.originalFile(id) });
     fs.writeFileSync(r.filePath, zip);
     log.info('backup-exported', { shards: store.all().filter((e) => !e.bundled && !e.linked).length, bytes: zip.length });
     return { ok: true, saved: true };
@@ -913,6 +928,12 @@ async function start() {
         install: d.installed.filter((sid) => !here(sid)),
         kept: d.installed.filter((sid) => here(sid)),
         states: Object.keys(d.shards).length,
+        // Every key picked for an action, listed before import: once applied they need no approval
+        actionKeys: Object.entries(d.actionBindings).flatMap(([sid, map]) => Object.entries(map).map(([action, b]) => {
+          const label = here(sid)?.actionMap.get(action)?.label;
+          return { shard: here(sid)?.manifest.name || sid, action: label ? labelFor(label, locale) : action, keys: b.keys || null };
+        })),
+        riskyActionKeys: classifyKeys(Object.values(d.actionBindings).flatMap((map) => Object.values(map).map((b) => b.keys).filter(Boolean))).dangerous,
       },
     };
   });
@@ -933,6 +954,9 @@ async function start() {
     for (const [sid, st] of Object.entries(d.shards)) {
       if (store.all().some((e) => e.id === sid)) store.restoreState(sid, st);
     }
+    for (const [sid, map] of Object.entries(d.actionBindings)) {
+      if (store.all().some((e) => e.id === sid)) store.restoreBindings(sid, map);
+    }
     const queue = d.installed.filter((sid) => !store.all().some((e) => e.id === sid));
     log.info('backup-imported', { settings: Object.keys(d.config).length, rules: Object.keys(d.appRules).length, toInstall: queue.length });
     restoring = { read, queue };
@@ -949,6 +973,7 @@ async function start() {
         fromBackup: true,
         after: () => {
           if (saved) store.restoreState(sid, saved);
+          if (restoring.read.data.actionBindings[sid]) store.restoreBindings(sid, restoring.read.data.actionBindings[sid]);
           // Its source too, so a panel made on the old PC is still the user's own here
           store.restoreOrigin(sid, restoring.read.data.origins[sid], restoring.read.originalOf(sid));
         },
@@ -964,6 +989,21 @@ async function start() {
     restoring = null;
     win.webContents.send('backup:done');
   }
+
+  // Actions: the keys the user picks for a shard's named actions, and the warnings while picking
+  handle('shard:set-action', (id, actionId, binding) => {
+    const e = entry(id);
+    if (typeof actionId !== 'string' || !e.actionMap.has(actionId)) throw new Error('Unknown action');
+    if (binding !== null && (!binding || typeof binding !== 'object' || Array.isArray(binding))) throw new Error('Invalid key');
+    store.setBinding(e.id, actionId, binding);
+    log.info('action-key', { shard: e.id, custom: binding !== null });
+  });
+  handle('shard:reset-actions', (id) => { store.resetBindings(entry(id).id); log.info('action-keys-reset', { shard: entry(id).id }); });
+  // Which of these combos another program took (Windows): { combo: true | false | null }
+  handle('actions:taken', (combos) => {
+    if (!Array.isArray(combos) || combos.length > 300 || combos.some((c) => typeof c !== 'string' || c.length > 64)) throw new Error('Invalid keys');
+    return { ok: true, taken: hotkeys.check([...new Set(combos)]) };
+  });
 
   handle('shard:approve', (id) => { store.approve(entry(id).id); log.info('shard-approved', { shard: entry(id).id }); });
   handle('shard:enable', (id, on) => { store.setEnabled(entry(id).id, on === true); log.info('shard-enabled', { shard: entry(id).id, on: on === true }); });

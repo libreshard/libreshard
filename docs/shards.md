@@ -73,7 +73,8 @@ and use the developer tools on the shard's iframe.
 |---|---|---|
 | `id` | yes | Lowercase letters, digits and hyphens. Unique; it's also the URL hash. Pick something specific (`acme-photo-tools`, not `photo`). |
 | `name` | yes | Shown in the menu and in the floating button's panel (up to 60 characters). |
-| `permissions.keys` | yes | The closed list of combos the shard may press (up to 300). Nothing else is ever typed. |
+| `permissions.keys` | yes, unless the shard only uses `actions` | The closed list of combos the shard may press (up to 300). Nothing else is ever typed. |
+| `actions` | no | Named actions whose key the user picks on the PC (see [below](#actions-keys-the-user-picks)). Needs LibreShard 0.7. |
 | `author` | no | Shown on the menu card. |
 | `version` | no | Informational; shown when the user updates the shard. |
 | `icon` | no | An emoji or a letter. Without it, the name's initial is used. |
@@ -167,6 +168,56 @@ Things worth knowing:
 - When you declare system combos (`win+…`, `ctrl+alt+…`, `alt+f4`), the install review shows them in
   red. A shard that has system combos *and* can type text gets a prominent warning. Declare only what
   you use.
+
+## Actions: keys the user picks
+
+A `data-key` button presses the combo you wrote, on every PC. That's fine for Copy or Undo, but not
+for a program where each user sets their own shortcuts (Discord, OBS, a game) or where the key
+differs by desktop. For those, declare **actions** (LibreShard 0.7): the button names the action and
+the user decides on the PC which key it presses.
+
+```json
+"actions": [
+  { "id": "mute", "label": { "en": "Mute", "es": "Silenciar" },
+    "default": { "windows": "ctrl+shift+f13", "linux": "ctrl+shift+f1" } },
+  { "id": "shot", "label": "Screenshot",
+    "default": { "windows": "win+shift+s", "gnome": "print", "xfce": "shift+print", "mac": null } },
+  { "id": "teams-mic", "group": "Microsoft Teams", "label": "Microphone", "default": "ctrl+shift+m" },
+  { "id": "boost", "label": "Afterburner" }
+]
+```
+
+```html
+<button data-action="mute">Mute</button>             <!-- one press per tap -->
+<button data-action-hold="talk">Push to talk</button> <!-- held while the finger is on it -->
+<button data-action="zoom-in" data-repeat>+</button>  <!-- repeats while held -->
+```
+
+```js
+Shard.action('mute');                 // press and release
+Shard.actionDown('talk'); Shard.actionUp('talk');
+const keys = await Shard.actions();   // { mute: { keys: 'ctrl+shift+f13' }, boost: null, … }
+Shard.onActions((keys) => { /* show the keys on the buttons, dim the ones with none */ });
+```
+
+- `id`: lowercase letters, digits and `- _ . /` (up to 80; not starting with `.` or `/`), unique.
+  Games can use their own action names (`spaceship_power/v_power_toggle`). Up to 300 actions.
+- `label` and `group`: a text or one per language. The PC groups the Actions window and the install
+  review by `group`; use one group per program when a shard covers several.
+- `default` (optional): a combo, or one per system (`windows`, `linux`, `mac`) and per Linux desktop
+  (`gnome`, `kde`, `xfce`, `cinnamon`, `mate`, `lxqt`, `budgie`; it wins over `linux`). `null` means
+  "no key there". Without a default for the PC's system, the action starts with no key and the
+  tablet says so when it's tapped.
+- **Default keys need approval** like `permissions.keys`: the install review lists every action with
+  the key it would press, and a new version that changes a default asks again. A key the user picks
+  in the Actions window needs no approval.
+- The user can change, remove or restore each key in **Actions** on the shard's card, which warns
+  about two actions on the same key, system shortcuts and, on Windows, keys another program took.
+  Changes reach the open shard at once (`Shard.onActions`).
+- `data-action` wins over `data-key` on the same element, so a button can carry both (with that key in
+  `permissions.keys`) and still work on LibreShard 0.6, which ignores `actions` and `data-action`.
+  Otherwise set `minAppVersion` to `"0.7.0"`.
+- A shard can mix actions and `permissions.keys`. Keep fixed keys for what's the same everywhere.
 
 ## Limiting a shard to certain apps
 

@@ -1,6 +1,7 @@
 // Shard manifest validation and key risk classification.
 const { parse, normalize } = require('./keys');
 const { validateSchema } = require('./shard-settings');
+const { validateActions } = require('./actions');
 
 const ID = /^[a-z0-9-]{1,64}$/;
 const MAX_KEYS = 300;
@@ -99,6 +100,11 @@ function validateManifest(m, { appVersion } = {}) {
       try { parse(k); } catch { errors.push(`unknown key "${k}"`); }
     }
   }
+
+  // Named actions the user can reassign on the PC (actions.js)
+  const actions = validateActions(m.actions);
+  errors.push(...actions.errors);
+  out.actions = actions.actions;
 
   const settings = validateSchema(m.settings);
   errors.push(...settings.errors);

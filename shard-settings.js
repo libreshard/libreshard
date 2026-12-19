@@ -127,4 +127,4 @@ function checkValues(schema, values) {
   return out;
 }
 
-module.exports = { validateSchema, resolveValues, checkValues, cleanValue, labelFor };
+module.exports = { validateSchema, resolveValues, checkValues, cleanValue, cleanLabel, labelFor };

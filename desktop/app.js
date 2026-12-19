@@ -6,6 +6,8 @@ let tab = 'connect';
 let clockOffset = 0; // main process clock minus ours, for the code countdown
 
 const $ = (id) => document.getElementById(id);
+// Something of the shard waits for the user's approval: keys, or actions' default keys
+const isPending = (s) => s.pendingKeys.length > 0 || s.pendingActions.length > 0;
 
 function t(key, vars = {}) {
   const s = (state && state.strings[key]) || key;
@@ -106,7 +108,7 @@ function renderChrome() {
   if (state.update.show) $('updateText').textContent = t('update.available', { version: state.update.latest });
 
   $('devCount').textContent = state.devices.length || '';
-  const attention = state.shards.filter((s) => s.pendingKeys.length).length + state.rejected.length;
+  const attention = state.shards.filter(isPending).length + state.rejected.length;
   $('shardWarn').textContent = attention || '';
 
   for (const b of document.querySelectorAll('.tab')) b.setAttribute('aria-selected', String(b.dataset.tab === tab));
@@ -186,7 +188,7 @@ function renderDevices() {
 function renderShards() {
   const p = $('tab-shards');
   if (gal) { renderGallery(p); return; }
-  const pending = state.shards.filter((s) => s.pendingKeys.length);
+  const pending = state.shards.filter(isPending);
   const updatable = state.shards.filter((s) => s.gallery && s.gallery.update);
   const cards = state.shards.map(shardCard);
   const rejected = state.rejected.map((r) => h('div', { class: 'item attention' },
@@ -231,7 +233,9 @@ function shardCard(s) {
   const origin = s.bundled ? t('shards.bundled') : s.linked ? t('shards.linked') : s.panel ? t('shards.panelBadge') : t('shards.userInstalled');
   const risky = s.risk.warning ? h('span', { class: 'badge danger' }, t('risk.badgeWarning'))
     : s.risk.dangerous.length ? h('span', { class: 'badge warn' }, t('risk.badgeSystem')) : null;
-  return h('div', { class: 'item' + (s.pendingKeys.length ? ' attention' : '') + (s.enabled ? '' : ' off') },
+  // Actions with no key that the user didn't leave like that on purpose
+  const unassigned = s.actions.filter((a) => !a.binding && !a.custom).length;
+  return h('div', { class: 'item' + (isPending(s) ? ' attention' : '') + (s.enabled ? '' : ' off') },
     h('div', { class: 'item-head' },
       h('div', { class: 'ico' }, iconText(s)),
       h('div', { class: 'grow' },
@@ -239,14 +243,16 @@ function shardCard(s) {
           h('span', { class: 'name' }, s.name || s.id),
           h('span', { class: 'badge' }, origin),
           s.enabled ? null : h('span', { class: 'badge off' }, t('shards.disabled')),
-          s.pendingKeys.length ? h('span', { class: 'badge warn' }, t('shards.pendingBadge')) : null,
+          isPending(s) ? h('span', { class: 'badge warn' }, t('shards.pendingBadge')) : null,
+          unassigned ? h('span', { class: 'badge' }, t('shards.unassignedBadge', { count: unassigned })) : null,
           s.gallery && s.gallery.update ? h('span', { class: 'badge warn' }, t('gallery.updateBadge', { version: s.gallery.update })) : null,
           s.gallery && s.gallery.gone ? h('span', { class: 'badge off' }, t('shards.galleryGone')) : null,
           risky),
         h('div', { class: 'meta' }, [
           s.version ? 'v' + s.version : null,
           s.author ? t('shards.by', { author: s.author }) : null,
-          t('shards.keyCount', { count: s.keys.length }),
+          s.keys.length || !s.actions.length ? t('shards.keyCount', { count: s.keys.length }) : null,
+          s.actions.length ? t('shards.actionCount', { count: s.actions.length }) : null,
           s.apps.length ? t('shards.onlyIn', { apps: s.apps.join(', ') }) : t('shards.anyApp'),
           s.tags && s.tags.length ? s.tags.map((x) => t('gallery.tag.' + x)).join(', ') : null,
           s.license ? t('shards.license', { license: s.license }) : null,
@@ -262,12 +268,13 @@ function shardCard(s) {
         h('button', { class: 'icon-btn', title: t('shards.moveDown'), 'aria-label': t('shards.moveDown'), onclick: () => call(api.moveShard, s.id, 1) }, '↓'))),
     s.description ? h('div', { class: 'desc' }, s.description) : null,
     h('div', { class: 'actions' },
-      s.pendingKeys.length ? h('button', { class: 'btn primary small', onclick: () => review(approvalView(s), 'approve') }, t('shards.review')) : null,
+      isPending(s) ? h('button', { class: 'btn primary small', onclick: () => review(approvalView(s), 'approve') }, t('shards.review')) : null,
       galleryUpdateButton(s),
       // Someone else's panel opens in the editor as a copy: the button says so before it's clicked
       s.panel ? h('button', { class: 'btn small', title: s.ownPanel ? null : t('shards.editCopyHint'), onclick: () => call(api.openEditor, s.id) },
         s.ownPanel ? t('shards.edit') : t('shards.editCopy')) : null,
       h('button', { class: 'btn small', onclick: () => review(approvalView(s), 'view') }, t('shards.permissions')),
+      s.actions.length ? h('button', { class: 'btn small', onclick: () => actionsEditor(s) }, t('shards.actions')) : null,
       h('button', { class: 'btn small', onclick: () => appsEditor(s) }, t('shards.apps')),
       s.settingsSchema.length ? h('button', { class: 'btn small', onclick: () => settingsEditor(s) }, t('shards.settings')) : null,
       h('button', { class: 'btn small', onclick: () => call(api.setShardEnabled, s.id, !s.enabled) }, s.enabled ? t('shards.disable') : t('shards.enable')),
@@ -279,8 +286,11 @@ function shardCard(s) {
 
 const approvalView = (s) => ({
   manifest: { id: s.id, name: s.name, author: s.author, version: s.version, icon: s.icon, description: s.description, apps: s.apps, keys: s.keys, license: s.license, url: s.url },
+  // What each action presses now: the user's key, or its default (which approving approves)
+  actions: s.actions.map((a) => ({ id: a.id, label: a.label, group: a.group, default: a.binding ? a.binding.keys : null })),
   risk: s.risk,
   newKeys: s.pendingKeys,
+  newActions: s.pendingActions,
   linked: s.linked,
 });
 
@@ -464,6 +474,14 @@ function review(data, mode) {
   const m = data.manifest;
   const isNew = (k) => (data.newKeys || data.update?.addedKeys || []).includes(k);
   const keyChip = (k, danger) => h('span', { class: 'key' + (danger ? ' danger' : '') + (isNew(k) && mode !== 'view' ? ' new' : '') }, k);
+  const actions = data.actions || [];
+  const newActions = data.newActions || data.update?.changedActions || [];
+  // One line per action: its name, then the key it presses here (or "unassigned")
+  const actionRow = (a) => h('div', { class: 'action-review' + (newActions.includes(a.id) && mode !== 'view' ? ' new' : '') },
+    h('span', null, a.group ? a.group + ' · ' + a.label : a.label),
+    a.default
+      ? h('span', { class: 'key' + (data.risk.dangerous.includes(a.default) ? ' danger' : '') }, keyLabel(a.default))
+      : h('span', { class: 'hint small' }, t('review.noActionKey')));
   const warnings = [];
   if (data.risk.warning) warnings.push(h('div', { class: 'warnbox danger' }, t('risk.warning')));
   else {
@@ -499,14 +517,20 @@ function review(data, mode) {
     data.update ? h('div', { class: 'warnbox warn' },
       t('review.updateFrom', { from: data.update.fromVersion || '?', to: m.version || '?' }),
       data.update.addedKeys.length ? h('div', null, t('review.addedKeys', { keys: data.update.addedKeys.join(', ') })) : null,
-      data.update.removedKeys.length ? h('div', null, t('review.removedKeys', { keys: data.update.removedKeys.join(', ') })) : null) : null,
+      data.update.removedKeys.length ? h('div', null, t('review.removedKeys', { keys: data.update.removedKeys.join(', ') })) : null,
+      data.update.changedActions && data.update.changedActions.length ? h('div', null, t('review.changedActions', { count: data.update.changedActions.length })) : null) : null,
     mode === 'approve' && data.newKeys.length ? h('div', { class: 'warnbox warn' }, t('review.pendingKeys', { count: data.newKeys.length })) : null,
+    mode === 'approve' && data.newActions && data.newActions.length ? h('div', { class: 'warnbox warn' }, t('review.pendingActions', { count: data.newActions.length })) : null,
     ...warnings,
-    h('div', { class: 'section' },
+    actions.length ? h('div', { class: 'section' },
+      h('div', { class: 'label' }, t('review.actions', { count: actions.length })),
+      h('div', { class: 'hint small' }, t('review.actionsHint')),
+      h('div', { class: 'action-review-list' }, actions.map(actionRow))) : null,
+    m.keys.length || !actions.length ? h('div', { class: 'section' },
       h('div', { class: 'label' }, t('review.keys', { count: m.keys.length })),
       m.keys.length ? h('div', { class: 'keys' },
-        data.risk.dangerous.map((k) => keyChip(k, true)),
-        data.risk.normal.map((k) => keyChip(k, false))) : h('div', { class: 'hint small' }, t('review.noKeys'))),
+        data.risk.dangerous.filter((k) => m.keys.includes(k)).map((k) => keyChip(k, true)),
+        data.risk.normal.filter((k) => m.keys.includes(k)).map((k) => keyChip(k, false))) : h('div', { class: 'hint small' }, t('review.noKeys'))) : null,
     h('div', { class: 'section' },
       h('div', { class: 'label' }, t('review.apps')),
       h('div', null, m.apps && m.apps.length ? m.apps.join(', ') : t('shards.anyApp'))),
@@ -575,6 +599,217 @@ function settingsEditor(shard) {
   $('modal').hidden = false;
   $('modal').onclick = (e) => { if (e.target === $('modal')) closeModal(); };
 }
+
+/* ---------- Actions: the keys each of a shard's named actions presses ---------- */
+
+const K = window.Keycodes;
+const keyLabel = (combo) => K.label(combo, state.platform);
+// Text for searching: lowercase, without accents
+const fold = (v) => String(v || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+
+// While the window is open: { id, query, filter, open (groups the user opened), capture, chooser, taken }
+let actionsView = null;
+
+function actionsEditor(shard) {
+  actionsView = { id: shard.id, query: '', filter: 'all', open: new Set(), closed: new Set(), capture: null, chooser: null, taken: {} };
+  drawActions();
+  checkTaken();
+  $('modal').hidden = false;
+  $('modal').onclick = (e) => { if (e.target === $('modal')) closeActions(); };
+}
+
+function closeActions() {
+  actionsView = null;
+  closeModal();
+}
+
+// Windows: which of the shard's keys another program already took (only ever a warning)
+async function checkTaken() {
+  const v = actionsView;
+  const shard = v && state.shards.find((x) => x.id === v.id);
+  if (!shard || state.platform !== 'win32') return;
+  const combos = [...new Set(shard.actions.map((a) => a.binding && a.binding.keys).filter(Boolean))];
+  if (!combos.length) return;
+  const r = await call(api.actionsTaken, combos);
+  if (r && r.ok && actionsView === v) { v.taken = { ...v.taken, ...r.taken }; drawActions(); }
+}
+
+async function setActionKey(actionId, binding) {
+  const v = actionsView;
+  const r = await call(api.setShardAction, v.id, actionId, binding);
+  if (r && r.ok && binding && binding.keys && state.platform === 'win32') {
+    const t2 = await call(api.actionsTaken, [binding.keys]);
+    if (t2 && t2.ok && actionsView === v) v.taken = { ...v.taken, ...t2.taken };
+  }
+  if (actionsView === v) drawActions();
+}
+
+function drawActions() {
+  const v = actionsView;
+  const shard = state.shards.find((x) => x.id === v.id);
+  if (!shard) { closeActions(); return; }
+  const many = shard.actions.length > 20;
+  const conflictOf = (a) => a.binding && shard.conflicts.find((c) => c.keys === a.binding.keys);
+  const labelOf = (id) => (shard.actions.find((x) => x.id === id) || { label: id }).label;
+  const q = fold(v.query.trim());
+  const shown = shard.actions.filter((a) => {
+    if (v.filter === 'unassigned' && a.binding) return false;
+    if (v.filter === 'custom' && !a.custom) return false;
+    if (!q) return true;
+    return [a.label, a.group, a.binding ? keyLabel(a.binding.keys) : ''].some((x) => fold(x).includes(q));
+  });
+
+  function row(a) {
+    const keys = a.binding && a.binding.keys;
+    const capturing = v.capture && v.capture.action === a.id;
+    const choosing = v.chooser === a.id;
+    const conflict = conflictOf(a);
+    const warnings = [
+      conflict ? h('div', { class: 'hint small warn-text' }, t('actions.conflict', { actions: conflict.actions.filter((id) => id !== a.id).map(labelOf).join(', ') })) : null,
+      keys && shard.risk.dangerous.includes(keys) ? h('div', { class: 'hint small warn-text' }, t('actions.system')) : null,
+      keys && v.taken[keys] === true ? h('div', { class: 'hint small warn-text' }, t('actions.taken')) : null,
+    ];
+    const shownKeys = capturing && v.capture.preview ? v.capture.preview : keys;
+    return h('div', { class: 'action-row' + (capturing ? ' capturing' : '') },
+      h('div', { class: 'action-head' },
+        h('div', { class: 'grow' },
+          h('div', { class: 'name' }, a.label, a.pending ? h('span', { class: 'badge warn' }, t('actions.pendingBadge')) : null),
+          h('div', { class: 'meta' }, !a.custom ? (a.default ? t('actions.byDefault') : t('actions.noDefault'))
+            : !a.binding ? t('actions.cleared')
+              : a.default ? t('actions.customOf', { keys: keyLabel(a.default) }) : t('actions.customNoDefault'))),
+        h('span', { class: 'key' + (shownKeys ? '' : ' empty') + (keys && shard.risk.dangerous.includes(keys) ? ' danger' : '') },
+          shownKeys ? keyLabel(shownKeys) : t('actions.none')),
+        h('div', { class: 'action-buttons' },
+        h('button', { class: 'btn small' + (capturing ? ' primary' : ''), onclick: () => (capturing ? stopActionCapture() : startActionCapture(a.id)) },
+          capturing ? t('editor.capturing') : t('actions.change')),
+        h('button', { class: 'btn small' + (choosing ? ' on' : ''), onclick: () => { v.chooser = choosing ? null : a.id; drawActions(); } }, t('editor.chooseKey')),
+        a.binding ? h('button', { class: 'btn small', onclick: () => setActionKey(a.id, { none: true }) }, t('actions.clear')) : null,
+        a.custom ? h('button', { class: 'btn small', onclick: () => setActionKey(a.id, null) }, t('actions.restore')) : null)),
+      warnings,
+      capturing ? h('div', { class: 'hint small' }, t('editor.captureHint')) : null,
+      choosing ? chooser(a) : null);
+  }
+
+  // Modifiers and one key from the list: for what can't be captured (Win, Alt+Tab…)
+  function chooser(a) {
+    const { mods, keys } = K.split(a.binding ? a.binding.keys : '');
+    const checks = K.MODIFIERS.map((m) => h('input', { type: 'checkbox', checked: mods.includes(m) }));
+    const select = h('select', { 'aria-label': t('editor.key') },
+      h('option', { value: '' }, t('editor.noMainKey')),
+      Object.entries(K.GROUPS).map(([group, names]) => h('optgroup', { label: t('keys.group.' + group) },
+        names.map((n) => h('option', { value: n, selected: n === keys[0] }, K.label(n, state.platform))))));
+    const use = () => {
+      const combo = K.join(K.MODIFIERS.filter((m, i) => checks[i].checked), [select.value]);
+      if (!combo) return;
+      v.chooser = null;
+      setActionKey(a.id, { keys: combo });
+    };
+    return h('div', { class: 'ed-chooser' },
+      h('div', { class: 'row' }, K.MODIFIERS.map((m, i) => h('label', { class: 'ed-check' }, checks[i], ' ', K.label(m, state.platform)))),
+      h('div', { class: 'row' }, select, h('button', { class: 'btn small primary', onclick: use }, t('actions.use'))));
+  }
+
+  // Grouped as the shard groups them; actions without a group first, with no heading
+  const groups = [];
+  for (const a of shown) {
+    const name = a.group || '';
+    let g = groups.find((x) => x.name === name);
+    if (!g) groups.push(g = { name, actions: [] });
+    g.actions.push(a);
+  }
+  const openByDefault = shard.actions.length <= 40 || !!q || v.filter !== 'all';
+  const list = groups.map((g) => {
+    if (!g.name) return g.actions.map(row);
+    const open = v.open.has(g.name) || (openByDefault && !v.closed.has(g.name));
+    const details = h('details', { class: 'action-group', open },
+      h('summary', null, g.name, ' ', h('span', { class: 'meta' }, String(g.actions.length))),
+      open ? g.actions.map(row) : null);
+    details.addEventListener('toggle', () => {
+      if (details.open) { v.open.add(g.name); v.closed.delete(g.name); } else { v.open.delete(g.name); v.closed.add(g.name); }
+      if (details.open && !details.querySelector('.action-row')) drawActions();
+    });
+    return details;
+  });
+
+  // Keep the search box focused (and its caret) across redraws
+  const searchFocused = document.activeElement && document.activeElement.id === 'actions-search';
+  const caret = searchFocused ? document.activeElement.selectionStart : null;
+  const search = many ? h('input', {
+    id: 'actions-search', type: 'search', class: 'grow-input', value: v.query, placeholder: t('actions.search'),
+    oninput: (e) => { v.query = e.target.value; drawActions(); },
+  }) : null;
+  const filter = many ? h('select', { 'aria-label': t('actions.filter'), onchange: (e) => { v.filter = e.target.value; drawActions(); } },
+    ['all', 'unassigned', 'custom'].map((f) => h('option', { value: f, selected: v.filter === f }, t('actions.filter.' + f)))) : null;
+
+  const reset = async () => { await call(api.resetShardActions, v.id); if (actionsView === v) drawActions(); };
+  fill($('dialog'),
+    h('div', { class: 'label' }, t('actions.title')),
+    h('h3', null, shard.name || shard.id),
+    h('div', { class: 'hint small' }, t('actions.hint')),
+    shard.pendingActions.length ? h('div', { class: 'warnbox warn' }, t('actions.pending', { count: shard.pendingActions.length }), ' ',
+      h('button', { class: 'btn small', onclick: () => { closeActions(); review(approvalView(shard), 'approve'); } }, t('shards.review'))) : null,
+    many ? h('div', { class: 'row' }, search, filter) : null,
+    h('div', { class: 'action-list' }, list.length ? list : h('div', { class: 'hint small' }, t('actions.noResults'))),
+    h('div', { class: 'buttons' },
+      shard.actions.some((a) => a.custom) ? h('button', { class: 'btn', onclick: reset }, t('actions.restoreAll')) : null,
+      h('button', { class: 'btn primary', onclick: closeActions }, t('action.close'))));
+  if (searchFocused) { $('actions-search').focus(); $('actions-search').setSelectionRange(caret, caret); }
+}
+
+// "Change" collects the keys pressed until every key is released, as the shard editor does:
+// modifiers, then the other keys in the order they went down
+let layoutMap = null;
+function refreshLayout() {
+  if (navigator.keyboard && navigator.keyboard.getLayoutMap) {
+    navigator.keyboard.getLayoutMap().then((m) => { layoutMap = m; }).catch(() => {});
+  }
+}
+function startActionCapture(actionId) {
+  actionsView.capture = { action: actionId, mods: [], keys: [], down: new Set(), preview: '' };
+  actionsView.chooser = null;
+  refreshLayout();
+  drawActions();
+}
+function stopActionCapture() {
+  if (!actionsView) return;
+  actionsView.capture = null;
+  drawActions();
+}
+const MODIFIER_FLAGS = { ctrl: 'ctrlKey', shift: 'shiftKey', alt: 'altKey', win: 'metaKey' };
+window.addEventListener('keydown', (e) => {
+  const c = actionsView && actionsView.capture;
+  if (!c) return;
+  e.preventDefault();
+  e.stopPropagation();
+  if (e.repeat) return;
+  const r = K.fromEvent(e, state.platform, layoutMap);
+  if (r.unknown) { stopActionCapture(); toast(t('editor.keyUnknown', { key: r.unknown }), true); return; }
+  const got = r.modifier !== undefined ? { mods: r.mods, keys: [] } : K.split(r.combo);
+  for (const m of got.mods) if (!c.mods.includes(m)) c.mods.push(m);
+  for (const k of got.keys) if (!c.keys.includes(k) && c.keys.length < K.MAX_KEYS) c.keys.push(k);
+  c.down.add(e.code);
+  const combo = K.join(c.mods, c.keys);
+  if (combo.length > K.MAX_LENGTH) { stopActionCapture(); toast(t('editor.comboTooLong'), true); return; }
+  c.preview = combo;
+  drawActions();
+}, true);
+window.addEventListener('keyup', (e) => {
+  const c = actionsView && actionsView.capture;
+  if (!c) return;
+  e.preventDefault();
+  c.down.delete(e.code);
+  // A modifier whose release the system kept (Win often) still ends the capture once it's up
+  for (const code of [...c.down]) {
+    const m = K.fromEvent({ code, key: '' }, state.platform).modifier;
+    if (m && !e[MODIFIER_FLAGS[m]]) c.down.delete(code);
+  }
+  if (!c.down.size && (c.mods.length || c.keys.length)) {
+    const combo = K.join(c.mods, c.keys);
+    actionsView.capture = null;
+    setActionKey(c.action, { keys: combo });
+  }
+}, true);
+window.addEventListener('blur', () => { if (actionsView && actionsView.capture) stopActionCapture(); });
 
 /* ---------- Apps editor: where a shard may act ---------- */
 
@@ -753,7 +988,7 @@ async function importBackup() {
     if (res && res.ok && !s.install.length) toast(t('backup.done'));
   };
   const risky = s.settings.some((x) => SECURITY_SETTINGS.includes(x.key));
-  const nothing = !s.settings.length && !s.rules && !s.install.length && !s.states;
+  const nothing = !s.settings.length && !s.rules && !s.install.length && !s.states && !s.actionKeys.length;
   fill($('dialog'),
     h('div', { class: 'label' }, t('backup.summaryTitle')),
     h('div', { class: 'meta' }, t('backup.from', { version: s.appVersion || '?', date: s.createdAt ? fmtDate(s.createdAt) : '?' })),
@@ -765,6 +1000,12 @@ async function importBackup() {
         settingLabel(x.key) + ': ' + settingValue(x.key, x.from) + ' → ' + settingValue(x.key, x.to)))) : null,
     s.rules ? h('div', { class: 'hint small' }, t('backup.rules', { count: s.rules })) : null,
     s.states ? h('div', { class: 'hint small' }, t('backup.states', { count: s.states })) : null,
+    s.actionKeys.length ? h('div', { class: 'section' },
+      h('div', { class: 'label' }, t('backup.actionKeys', { count: s.actionKeys.length })),
+      s.riskyActionKeys.length ? h('div', { class: 'warnbox warn' }, t('backup.actionKeysRisky')) : null,
+      h('div', { class: 'action-review-list' }, s.actionKeys.map((a) => h('div', { class: 'action-review' },
+        h('span', null, a.shard + ' · ' + a.action),
+        a.keys ? h('span', { class: 'key' + (s.riskyActionKeys.includes(a.keys) ? ' danger' : '') }, keyLabel(a.keys)) : h('span', { class: 'hint small' }, t('review.noActionKey')))))) : null,
     s.install.length ? h('div', { class: 'section' },
       h('div', { class: 'label' }, t('backup.install', { count: s.install.length })),
       h('div', { class: 'hint small' }, t('backup.installHint')),
@@ -868,6 +1109,8 @@ function apply(s) {
   // Don't rebuild a panel while the user is typing in it (renaming a device, for example)
   const typing = document.activeElement && document.activeElement.matches('input:not([type="checkbox"]), select');
   if (typing) renderChrome(); else render();
+  // The Actions window follows the saved keys (unless the user is capturing or typing in it)
+  if (actionsView && !$('modal').hidden && !actionsView.capture) drawActions();
 }
 
 api.onState(apply);

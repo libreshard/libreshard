@@ -29,7 +29,7 @@ const stringsReady = fetch('/api/strings?lang=' + encodeURIComponent(navigator.l
     for (const el of document.querySelectorAll('[data-i18n-aria]')) el.setAttribute('aria-label', t(el.dataset.i18nAria));
   })
   .catch(() => {});
-const held = new Set(); // held keys, as "shardId|ctrl"
+const held = new Map(); // held keys and actions: "shardId|k|ctrl" or "shardId|a|talk" → the 'up' that releases it
 
 const label = (s) => String(s.name || s.id);
 const send = (obj) => (ws && ws.readyState === 1 ? (ws.send(JSON.stringify(obj)), true) : false);
@@ -116,11 +116,13 @@ function connect(mode) {
     if (m.type === 'paused') setPaused(m.value);
     if (m.type === 'shards-changed') refreshShards();
     if (m.type === 'settings') onSettings(m.shard, m.values);
+    if (m.type === 'actions') onActions(m.shard, m.actions);
     if (m.type === 'shard-files-changed' && m.shard === current) reloadShard();
     if (m.type === 'focus' && m.shard === current) showFocus(m);
     if (m.type === 'switch' && typeof m.shard === 'string') requestSwitch(m.shard);
     if (m.type === 'error') lastError = m;
-    if (m.type === 'denied') console.warn('Key not allowed by the shard:', m.keys);
+    if (m.type === 'denied') console.warn(m.action ? 'Action not approved:' : 'Key not allowed by the shard:', m.action || m.keys);
+    if (m.type === 'unbound') showToast(t('viewer.unbound'));
     if (m.type === 'blocked' && m.reason === 'self') {
       showToast(t('viewer.blockedSelf'));
       if (navigator.vibrate) navigator.vibrate([30, 60, 30]);
@@ -655,7 +657,7 @@ function resync() {
   return loadShards().then(() => {
     const s = current && shards.find((x) => x.id === current);
     if (current && !s) location.hash = '';
-    else if (s) { renderPanel(); onSettings(s.id, s.settings || {}); }
+    else if (s) { renderPanel(); onSettings(s.id, s.settings || {}); onActions(s.id, s.actions || {}); }
     route();
   });
 }
@@ -673,10 +675,7 @@ function setPaused(on) {
 
 /* ---------- Navigation (the hash is the open shard's id) ---------- */
 function releaseHeld() {
-  for (const k of held) {
-    const i = k.indexOf('|');
-    send({ type: 'up', shard: k.slice(0, i), keys: k.slice(i + 1) });
-  }
+  for (const up of held.values()) send(up);
   held.clear();
 }
 
@@ -704,6 +703,13 @@ function onSettings(id, values) {
   const s = shards.find((x) => x.id === id);
   if (s) s.settings = values;
   if (id === current) $('frame').contentWindow.postMessage({ __libreshard: true, t: 'settings', values }, '*');
+}
+
+// The keys of the shard's actions changed on the PC (the user picked others): pass them on too
+function onActions(id, actions) {
+  const s = shards.find((x) => x.id === id);
+  if (s) s.actions = actions;
+  if (id === current) $('frame').contentWindow.postMessage({ __libreshard: true, t: 'actions', values: actions }, '*');
 }
 
 // Shards load from the PC's IP that this connection reached, when the page was opened by another
@@ -867,17 +873,22 @@ window.addEventListener('message', (e) => {
     e.source.postMessage({ __libreshard: true, t: 'data', id: d.id, data: localStorage.getItem('shard-data:' + current) }, '*');
     return;
   }
-  if (d.t === 'settings') {
+  if (d.t === 'settings' || d.t === 'actions') {
     const s = shards.find((x) => x.id === current);
-    e.source.postMessage({ __libreshard: true, t: 'settings', id: d.id, values: (s && s.settings) || {} }, '*');
+    e.source.postMessage({ __libreshard: true, t: d.t, id: d.id, values: (s && s[d.t]) || {} }, '*');
     return;
   }
 
-  if (!['press', 'down', 'up'].includes(d.t) || typeof d.keys !== 'string') return;
-  if (d.t === 'down') held.add(current + '|' + d.keys);
-  if (d.t === 'up') held.delete(current + '|' + d.keys);
+  // Keys, or one of the shard's actions (the PC knows its keys)
+  if (!['press', 'down', 'up'].includes(d.t)) return;
+  const byAction = typeof d.action === 'string';
+  if (!byAction && typeof d.keys !== 'string') return;
+  const msg = byAction ? { shard: current, action: d.action } : { shard: current, keys: d.keys };
+  const key = current + (byAction ? '|a|' + d.action : '|k|' + d.keys);
+  if (d.t === 'down') held.set(key, { type: 'up', ...msg });
+  if (d.t === 'up') held.delete(key);
   if (d.t !== 'up' && vibrateOnPress()) navigator.vibrate(15);
-  send({ type: d.t, shard: current, keys: d.keys });
+  send({ type: d.t, ...msg });
 });
 
 /* ---------- Moving to the fixed address ---------- */

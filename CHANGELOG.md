@@ -6,6 +6,25 @@ All notable changes to LibreShard are listed here. The format follows
 
 ## [Unreleased]
 
+### Shards
+
+- **Actions: keys you pick on the PC.** A shard can declare named actions ("Mute", "Push to talk")
+  with a suggested key per system, and per Linux desktop. On the PC, **Actions** on the shard's card
+  lists them by group. For each one you can press the key you want, choose it from a list (for keys
+  your keyboard lacks), remove it, or go back to the suggested one. The window warns about two actions
+  on the same key, system shortcuts and, on Windows, shortcuts another program already took. The
+  tablet only names the action, so a change works at once, with nothing to approve. Suggested keys
+  go through the install review like any other key, and a new version that changes one asks again.
+  An action with no key tells you so on the tablet instead of pressing anything.
+- For authors: `actions` in the manifest, `data-action` and `data-action-hold` in the HTML, and
+  `Shard.action()`, `Shard.actionDown()`, `Shard.actionUp()`, `Shard.actions()` and
+  `Shard.onActions()` in JavaScript. See "Actions" in `docs/shards.md`.
+
+### App
+
+- **Backups** keep the keys you picked for actions, and their summary lists each one (flagging
+  system shortcuts) before anything is applied. Older versions ignore them.
+
 ## [0.6.3] - 2026-12-17
 
 ### Tablet viewer
