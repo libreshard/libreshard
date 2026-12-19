@@ -714,7 +714,7 @@ npm run dist
 - **`active-win` is optional and native:** it's an `optionalDependency` (`active-win@8`; v9 is ESM-only). On Windows its install script downloads a prebuilt N-API binary (it works in Node and Electron alike). On Linux it installs (no binary needed) and uses `xprop`/`xwininfo`; verified under Xvfb by `npm run test:linux`. It needs the window to declare `_NET_WM_PID` and `WM_CLASS`, which normal apps do. Without it, `focus/` falls back to window titles.
 - **npm install scripts:** npm 11 only runs install scripts approved in `allowScripts` in `package.json`. active-win is approved **for its exact version**: after upgrading it, run `npm install-scripts approve active-win` again or its binary won't download (it silently falls back to titles). Electron (since its 4x versions) has no install script: it downloads its binary the first time it runs (`npx electron`, `npm start`). `electron-winstaller` (Squirrel, unused) is denied.
 - **npm audit:** what remains are build tools (electron-builder's chain), jimp's `file-type` (nut-js uses jimp for screen capture, which LibreShard never calls on outside files) and active-win's `node-gyp`/`tar`, which only run while installing. They're packaged (node-pre-gyp is needed at runtime to find active-win's binary), but never executed by the app.
-- **Linux keyring prompt:** the panel loads a web page, which makes Chromium ask the desktop keyring for the key that encrypts its cookies. With automatic login GNOME then asks to create a keyring without naming the app. `main.js` passes `--password-store=basic` on Linux, since LibreShard keeps no secrets in Chromium's storage. Anything stored with `safeStorage` later (connector credentials, roadmap 1.2) would need the keyring back: revisit this then.
+- **Linux keyring prompt:** the panel loads a web page, which makes Chromium ask the desktop keyring for the key that encrypts its cookies. With automatic login GNOME then asks to create a keyring without naming the app. `main.js` passes `--password-store=basic` on Linux, since LibreShard keeps no secrets in Chromium's storage. Anything stored with `safeStorage` later (connector credentials, roadmap 0.8) would need the keyring back: revisit this then.
 - **Linux session end:** when the session's D-Bus bus disappears while Chromium is still running, Chromium aborts on purpose ("D-Bus connection was disconnected. Aborting.", SIGTRAP) and Ubuntu records a crash report. Any Electron app with a tray icon hits it now and then; LibreShard did on every logout (Ubuntu 24.04, GNOME on Xorg and XFCE, 2026-11-12). No signal arrives first: `strace` showed the X connection and the bus dropping within ~15 ms and no SIGTERM, so signal handlers can't help. The session managers do announce the end on D-Bus a little earlier (GNOME `EndSession` ~340 ms before, XFCE's shutdown state ~140 ms before), and `linux-session.js` quits on that. Other desktops (KDE…) aren't covered yet. Testing it: GNOME in the Ubuntu VM with LibreShard in autostart, `gnome-session-quit --logout --no-prompt`, then `journalctl | grep FATAL:dbus` and `/var/crash`; XFCE in a throwaway `dbus-run-session xfce4-session` on Xvfb with `XDG_CURRENT_DESKTOP=XFCE` (what `startxfce4` sets) and `xfce4-session-logout --logout`.
 - **Title-based detection:** without `active-win`, only the window title is known, which can contain misleading text (a browser tab with "Photoshop" in the title). The apps editor then hides "Pick from open apps" and text rules match the title.
 - **macOS and Wayland:** on macOS, reading the active window may need the Screen Recording permission, and on Wayland it may not work. In both cases, shards with apps are blocked (fail closed) until it's fixed or the user picks "In any app" in the apps editor.
@@ -755,40 +755,56 @@ The maintainer plans the work in local notes (`docs/plans/`, not published). The
 
 - A smarter menu (recent shards, search, and categories from a new `tags` field in the manifest), a floating button in any corner, larger or fading (`Shard.corner` tells shards which one), switching shards with the app in front (per tablet, and for the This PC panel from the PC's settings), a start shard and vibration per tablet, and a fixed address: `libreshard.local`, answered over mDNS by LibreShard itself, with its own QR first in the Connect tab, a way to move tablets paired by IP to it, and shards still loaded from the PC's IP. HTTPS with a local certificate was tested and moved to research; an orientation lock was dropped, since Android ignores it on tablets.
 
-**1.0: first stable version** (next)
+**0.7: more capable shards** (next)
 
-- No big new features: a full security review against §6, testing on every supported platform and on real tablets, complete docs, and fixes for what 0.3–0.6 bring up.
-- From 1.0 on, the shard format, the `shard-api.js` API and the protocol don't break without moving to 2.0.
-- **Signed Windows builds** (SignPath) and then **automatic updates** (`electron-updater` with GitHub Releases), replacing the 0.3 new version notice. Signing depends on SignPath approving the project.
+Planned for 1.1 until 2026-12-16; moved before 1.0 because with keys alone LibreShard is a hotkey pad, and macros, "Open" and live state are what people use most in similar products.
 
-**1.1: more capable shards** (tentative)
-
-This version will be evaluated further after 1.0, before committing to it; nothing before it depends on it.
-
-- **Actions instead of keys**: the manifest declares named actions with a default key (per system if needed), and the user rebinds them on the PC (panels from the editor could use them too). It would replace the per-system key sets that shards build by hand today and fix shortcuts taken by other programs.
+- **Actions instead of keys**: the manifest declares named actions with a default key (per system if needed), and the user rebinds them on the PC. It would replace the per-system key sets that shards build by hand today and fix shortcuts taken by other programs.
+- **Actions with a value**: an action can take a typed parameter (a number in a range, or one value from a list) that the server validates, so a slider can set a volume.
 - **Live data for shards** (volume, active window…): the server sends events and `shard-api.js` exposes them with `Shard.on('state', cb)`. A shard only receives what it declares in its manifest (for example `permissions.telemetry`), shown at install time.
-- **Built-in sources** for that live data: CPU/RAM, master volume and what's playing (with artwork).
+- **Built-in sources** for that live data: CPU/RAM, master volume (read, and set with an action with a value) and what's playing (with artwork).
 - **Macros:** an action that is a sequence of keys, waits and text, with limits on steps and duration, stopped by the pause.
 - **"Open" action** (apps, files or web pages): the targets are set only on the PC; a shard names a target, never a path. A separate permission shown at install time (§6.4).
 - **Mouse and scroll** (a touchpad shard, and scroll areas in any shard): its own permission shown at install time, blocked over LibreShard for every device, stopped by the pause.
+- **Soundboard ("Sound" action):** plays on the PC a sound the user added on the PC, through the audio output they pick (with a virtual audio cable, into the microphone too). A shard names a sound, never a path, as with "Open". A separate permission shown at install time; the pause stops what's playing.
+- **Gestures on a button:** long press and double tap, each with its own action, in `shard-api.js` and in the editor. Only a button with a double tap waits a moment before its single tap.
+- **All of it in the shard editor:** macro, "Open" and sound buttons, sliders bound to an action with a value, labels and buttons that show live data (a toggle that follows the real state), and widgets that need no permission: clock, timer, stopwatch and counter. So it isn't only for people who write code.
+- **Stream Deck import** brings Text, Open, Website, multi actions, multi-key hotkeys and Key Logic as macros, "Open" actions and gestures, confirming each target on the PC (today those buttons arrive with no action).
 
-**1.2: connectors** (tentative)
+**0.8: connectors**
 
-Integrations with other programs through their APIs, with live state on the buttons (the record button turns red while OBS records). It builds on the actions and live data of 1.1.
+Planned for 1.2 until 2026-12-16. Integrations with other programs through their APIs, with live state on the buttons (the record button turns red while OBS records). It builds on the actions, actions with a value and live data of 0.7.
 
 - **Pilot: a built-in OBS integration** (scenes, sources, recording and streaming, and their state), to validate the design.
 - **Third-party connectors, sandboxed:** they run on the PC in a hidden Chromium process without Node or file access, can only reach the hosts they declare, and are installed and configured only on the PC. Credentials never leave their connector. Running code with full access (like other products' plugins) is ruled out.
+- **Capabilities lent to connectors:** TCP, UDP and OSC sockets only to the hosts they declare, and reading a file or folder the user picks on the PC (game logs such as Elite Dangerous's `Status.json`). Each one is shown at install time. Native SDKs, shared memory and USB stay out.
 - More built-in integrations: per-app volume, switching the audio device, muting the system microphone, locking the PC, GPU.
+- **MIDI output** (built in): notes and control changes to a virtual MIDI port, as actions (a slider sends a control change), with its own permission shown at install time. It reaches DAWs, lighting, Resolume and Voicemeeter through its MIDI mapping.
 - A generic "HTTP request" connector for webhooks (Home Assistant, n8n, Node-RED…), with the URLs set only on the PC.
+- **Discord** (research): whether its local RPC works with a Discord application the user creates, for mute and deafen with their state on the buttons. If not, Discord stays on keys.
+- Connector actions and state in the shard editor (the active scene, recording).
 - New principles in §6 before any of this ships.
+
+**0.9: one tablet, several PCs**
+
+For people who stream with two PCs (one to play, one to stream), a common setup. It was a research item until 2026-12-16 and gets designed before committing to tasks: pairing with several PCs, which PC each shard comes from, how they show in the menu, and what happens to the pause, the per-app limit and automatic switching, since each PC only knows its own app in front.
+
+**1.0: first stable version**
+
+- No big new features: a full security review against §6 (connectors above all), testing on every supported platform and on real tablets, complete docs, and fixes for what 0.3–0.9 bring up.
+- From 1.0 on, the shard format (actions, live data and connector permissions included), the `shard-api.js` API, the connector format and the protocol don't break without moving to 2.0.
+- **Signed Windows builds** (SignPath) and then **automatic updates** (`electron-updater` with GitHub Releases), replacing the 0.3 new version notice. Signing depends on SignPath approving the project.
+
+**1.1: importing from other apps** (tentative)
+
+Evaluated after 1.0. Import profiles from Touch Portal and Macro Deck into the shard editor, as with Stream Deck: what can't come over stays as a button with no action, with a summary. It comes after 0.7 and 0.8 so imported buttons can be macros, "Open" actions, sounds and OBS actions, not only keys. Both formats still have to be checked with real exports.
 
 **Research, no version yet**
 
 - macOS from experimental to supported (permissions, signing and notarization).
 - Wayland: key injection (libei or the RemoteDesktop portal) and foreground app detection.
-- One tablet controlling several PCs.
 - **Optional HTTPS with a local certificate**, which would allow installing the viewer as a PWA (`manifest.webmanifest` and icons already exist) and use `navigator.wakeLock`. Tested for 0.6 and left out (2026-12-14, Android 13, Chrome 159): the tablet only trusts a certificate the user installs as a CA, and Chrome ignored that CA's name constraints. A CA limited to `.local` names and private IPs still validated certificates for `localhost` and `127.0.0.1`, which OpenSSL rejects, so in practice it is an unrestricted CA whose key would live on the PC. A self-signed server certificate (`CA:FALSE`) installed the same way is not trusted at all. Installing takes about 8 steps in Settings plus the screen lock. With a trusted certificate the viewer is a secure context and Chrome offers to install it. A lead to explore: a CA per PC whose private key is deleted right after it signs the server certificate (for `libreshard[-N].local` only), so nobody can sign with it; it still needs the user to trust that the key is gone, and a reinstall on every renewal. iPad is untested.
-- A free-form panel editor, like a slide editor: elements placed anywhere instead of on a grid, as a second mode of the 0.4 editor. After 1.0, and more useful once 1.1 brings live data and macros. Panel pages already say which layout they use, so it can be added without breaking existing panels.
+- A free-form panel editor, like a slide editor: elements placed anywhere instead of on a grid, as a second mode of the 0.4 editor. After 1.0, and more useful thanks to 0.7's live data and macros. Panel pages already say which layout they use, so it can be added without breaking existing panels.
 
 ## 10. Design decisions (so they aren't undone by accident)
 

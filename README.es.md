@@ -221,14 +221,16 @@ timeline
         0.5 : Ecosistema de shards : Galería comunitaria y más idiomas
         0.6 : Experiencia en la tablet : Menú mejorado, cambio automático y dirección fija
     section Siguiente
+        0.7 : Shards más potentes : Acciones, macros, sonidos, datos en vivo y ratón
+    section Después
+        0.8 : Conectores : OBS y otras apps, con estado en vivo
+        0.9 : Varias PCs : Una tablet para la PC de juego y la de emisión
         1.0 : Primera versión estable : Firma y actualizaciones automáticas
-    section Tentativa
-        1.1 : Shards más potentes : Acciones, macros, datos en vivo y ratón
-        1.2 : Conectores : OBS y otras apps, con estado en vivo
+        1.1 : Importar (tentativa) : Perfiles de Touch Portal y Macro Deck
 ```
 
-Las versiones y su contenido todavía pueden cambiar. La 1.1 y la 1.2 son tentativas y se evaluarán
-después de la 1.0. La lista completa (en inglés) está en [CONTEXT.md](CONTEXT.md#9-roadmap).
+Las versiones y su contenido todavía pueden cambiar, y la 1.1 es tentativa. La lista completa (en
+inglés) está en [CONTEXT.md](CONTEXT.md#9-roadmap).
 
 ## Apoya a LibreShard
 
