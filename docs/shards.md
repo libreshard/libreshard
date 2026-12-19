@@ -218,6 +218,8 @@ Shard.onActions((keys) => { /* show the keys on the buttons, dim the ones with n
   `permissions.keys`) and still work on LibreShard 0.6, which ignores `actions` and `data-action`.
   Otherwise set `minAppVersion` to `"0.7.0"`.
 - A shard can mix actions and `permissions.keys`. Keep fixed keys for what's the same everywhere.
+- The bundled shards show the patterns: Discord (a default per system), Desktop (per desktop, and
+  `null` where a desktop has no such shortcut), Video calls (one group per program) and VS Code.
 
 ## Limiting a shard to certain apps
 
@@ -254,9 +256,10 @@ keys, a numpad).
   shard: read them with `Shard.settings()` and follow changes with `Shard.onSettings(cb)`.
 - Settings are data, never code. An invalid declaration rejects the shard.
 
-A common pattern: a setting that picks the program, and JavaScript that fills `data-key` from a key
-map per program (see the bundled Video calls shard, or [Image editing](https://github.com/libreshard/gallery-shards/tree/main/edicion-imagen) in
-the gallery's repository).
+A common pattern: a setting that picks the program, and JavaScript that points each button at that
+program's action (one `group` of actions per program, as the bundled Video calls shard does), or
+fills `data-key` from a key map per program (as [Image editing](https://github.com/libreshard/gallery-shards/tree/main/edicion-imagen)
+in the gallery's repository does, for LibreShard before 0.7).
 
 ## Languages
 

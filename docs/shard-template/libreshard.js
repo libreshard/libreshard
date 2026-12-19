@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT-0
 // Small helpers shared by the bundled shards (copied into each one as libreshard.js by
-// `npm run shards:base`). Shard authors don't need it: data-key and data-hold work on their own.
+// `npm run shards:base`). Shard authors don't need it: data-key, data-hold, data-action and
+// data-action-hold work on their own.
 // window.Shard is injected after the shard's own scripts, so anything using it waits for LS.ready().
 (() => {
   const NAMES = {
@@ -40,6 +41,26 @@
     Shard.onSettings(apply);
   }
 
+  // The keys of the shard's actions now and whenever the user changes them on the PC:
+  // apply({ actionId: { keys } | null })
+  function actions(apply) {
+    Shard.actions().then(apply);
+    Shard.onActions(apply);
+  }
+
+  // Shows the key each action presses on this PC in the .ls-key label of its buttons ([data-action],
+  // [data-action-hold], or [data-action-label] for a button that presses it from JavaScript).
+  // Without a key the label reads `none` and the button gets .is-unbound (dimmed); a tap on it still
+  // reaches the PC, so the tablet says where to pick a key. Labels with .hint keep their text.
+  function showActions(values, none = '') {
+    for (const el of document.querySelectorAll('[data-action],[data-action-hold],[data-action-label]')) {
+      const v = values[el.dataset.action || el.dataset.actionHold || el.dataset.actionLabel];
+      el.classList.toggle('is-unbound', !v);
+      const label = el.querySelector('.ls-key:not(.hint)');
+      if (label) label.textContent = v ? keyLabel(v.keys) : none;
+    }
+  }
+
   // Two-tap confirmation for buttons that shouldn't fire by accident: the first tap arms the
   // button (.is-armed, label from data-armed-i18n), a second one within `ms` runs `action`.
   function confirmTap(el, action, ms = 3000) {
@@ -66,16 +87,18 @@
     if (close) { const s = close.closest('.ls-sheet'); if (s) s.hidden = true; }
   });
 
-  // Held keys ([data-hold]) look pressed while the finger is on them, even if it slides off
+  // Held keys ([data-hold], [data-action-hold]) look pressed while the finger is on them, even if it
+  // slides off
+  const HOLD = '[data-hold],[data-action-hold]';
   document.addEventListener('pointerdown', (e) => {
-    const el = e.target.closest('[data-hold]');
+    const el = e.target.closest(HOLD);
     if (el) el.classList.add('is-active');
   });
-  const unhold = (e) => { const el = e.target.closest('[data-hold]'); if (el) el.classList.remove('is-active'); };
+  const unhold = (e) => { const el = e.target.closest(HOLD); if (el) el.classList.remove('is-active'); };
   document.addEventListener('pointerup', unhold);
   document.addEventListener('pointercancel', unhold);
 
   const ready = (fn) => (document.readyState === 'loading' ? document.addEventListener('DOMContentLoaded', fn) : fn());
 
-  window.LS = { keyLabel, setKey, settings, confirmTap, ready };
+  window.LS = { keyLabel, setKey, settings, actions, showActions, confirmTap, ready };
 })();

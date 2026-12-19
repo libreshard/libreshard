@@ -2,7 +2,7 @@
   "id": "videollamadas",
   "name": "Video calls",
   "author": "LibreShard",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "icon": "📞",
   "description": "Microphone, camera, raise hand, share screen and leave in Zoom, Teams or Google Meet",
   "license": "Apache-2.0",
@@ -20,11 +20,21 @@
       ]
     }
   ],
-  "permissions": {
-    "keys": [
-      "alt+a", "alt+v", "alt+y", "alt+s", "alt+q",
-      "ctrl+shift+m", "ctrl+shift+o", "ctrl+shift+k", "ctrl+shift+e", "ctrl+shift+h",
-      "ctrl+d", "ctrl+e", "ctrl+alt+h", "ctrl+alt+t"
-    ]
-  }
+  "actions": [
+    {"id": "zoom-mic", "group": "Zoom", "label": {"en": "Microphone", "es": "Micrófono", "fr": "Micro", "pt": "Microfone"}, "default": "alt+a"},
+    {"id": "zoom-camera", "group": "Zoom", "label": {"en": "Camera", "es": "Cámara", "fr": "Caméra", "pt": "Câmera"}, "default": "alt+v"},
+    {"id": "zoom-hand", "group": "Zoom", "label": {"en": "Raise hand", "es": "Levantar la mano", "fr": "Lever la main", "pt": "Levantar a mão"}, "default": "alt+y"},
+    {"id": "zoom-share", "group": "Zoom", "label": {"en": "Share screen", "es": "Compartir pantalla", "fr": "Partager l'écran", "pt": "Compartilhar tela"}, "default": "alt+s"},
+    {"id": "zoom-leave", "group": "Zoom", "label": {"en": "Leave", "es": "Salir", "fr": "Quitter", "pt": "Sair"}, "default": "alt+q"},
+    {"id": "teams-mic", "group": "Microsoft Teams", "label": {"en": "Microphone", "es": "Micrófono", "fr": "Micro", "pt": "Microfone"}, "default": "ctrl+shift+m"},
+    {"id": "teams-camera", "group": "Microsoft Teams", "label": {"en": "Camera", "es": "Cámara", "fr": "Caméra", "pt": "Câmera"}, "default": "ctrl+shift+o"},
+    {"id": "teams-hand", "group": "Microsoft Teams", "label": {"en": "Raise hand", "es": "Levantar la mano", "fr": "Lever la main", "pt": "Levantar a mão"}, "default": "ctrl+shift+k"},
+    {"id": "teams-share", "group": "Microsoft Teams", "label": {"en": "Share screen", "es": "Compartir pantalla", "fr": "Partager l'écran", "pt": "Compartilhar tela"}, "default": "ctrl+shift+e"},
+    {"id": "teams-leave", "group": "Microsoft Teams", "label": {"en": "Leave", "es": "Salir", "fr": "Quitter", "pt": "Sair"}, "default": "ctrl+shift+h"},
+    {"id": "meet-mic", "group": "Google Meet", "label": {"en": "Microphone", "es": "Micrófono", "fr": "Micro", "pt": "Microfone"}, "default": "ctrl+d"},
+    {"id": "meet-camera", "group": "Google Meet", "label": {"en": "Camera", "es": "Cámara", "fr": "Caméra", "pt": "Câmera"}, "default": "ctrl+e"},
+    {"id": "meet-hand", "group": "Google Meet", "label": {"en": "Raise hand", "es": "Levantar la mano", "fr": "Lever la main", "pt": "Levantar a mão"}, "default": "ctrl+alt+h"},
+    {"id": "meet-share", "group": "Google Meet", "label": {"en": "Share screen", "es": "Compartir pantalla", "fr": "Partager l'écran", "pt": "Compartilhar tela"}, "default": "ctrl+alt+t"},
+    {"id": "meet-leave", "group": "Google Meet", "label": {"en": "Leave", "es": "Salir", "fr": "Quitter", "pt": "Sair"}}
+  ]
 }

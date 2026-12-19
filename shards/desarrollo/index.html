@@ -16,21 +16,22 @@
     <span class="ls-spacer"></span>
     <button class="ls-btn ls-btn--quiet help" data-open="help" aria-label="Help"><span class="ls-i i-help"></span></button>
   </header>
-  <!-- Plain data-key buttons; only "Format" changes with the PC's system (shard.js) -->
+  <!-- Each button names an action; the PC presses the key set for it (VS Code's defaults, see
+       manifest.json; only "Format" differs between Windows and Linux) -->
   <section class="ls-body code">
-    <button class="ls-btn" data-key="ctrl+shift+p"><span class="ls-i i-palette"></span><span data-i18n="palette">Commands</span><span class="ls-key"></span></button>
-    <button class="ls-btn" data-key="ctrl+p"><span class="ls-i i-file"></span><span data-i18n="quick">Open file</span><span class="ls-key"></span></button>
-    <button class="ls-btn" data-key="ctrl+shift+f"><span class="ls-i i-searchfiles"></span><span data-i18n="search">Find in files</span><span class="ls-key"></span></button>
-    <button class="ls-btn" data-key="ctrl+grave"><span class="ls-i i-terminal"></span><span data-i18n="terminal">Terminal</span><span class="ls-key"></span></button>
-    <button class="ls-btn" data-key="ctrl+slash"><span class="ls-i i-comment"></span><span data-i18n="comment">Comment</span><span class="ls-key"></span></button>
-    <button class="ls-btn" id="format" data-key="shift+alt+f"><span class="ls-i i-format"></span><span data-i18n="format">Format</span><span class="ls-key"></span></button>
-    <button class="ls-btn ls-btn--accent dbg" data-key="f5"><span class="ls-i i-play"></span><span data-i18n="start">Start / continue</span><span class="ls-key"></span></button>
-    <button class="ls-btn ls-btn--danger dbg" data-key="shift+f5"><span class="ls-i i-stop"></span><span data-i18n="stop">Stop</span><span class="ls-key"></span></button>
-    <button class="ls-btn dbg" data-key="f9"><span class="ls-i i-breakpoint"></span><span data-i18n="breakpoint">Breakpoint</span><span class="ls-key"></span></button>
-    <button class="ls-btn dbg" data-key="f10" data-repeat="300"><span class="ls-i i-stepover"></span><span data-i18n="over">Step over</span><span class="ls-key"></span></button>
-    <button class="ls-btn dbg" data-key="f11"><span class="ls-i i-stepinto"></span><span data-i18n="into">Step into</span><span class="ls-key"></span></button>
-    <button class="ls-btn dbg" data-key="shift+f11"><span class="ls-i i-stepout"></span><span data-i18n="out">Step out</span><span class="ls-key"></span></button>
-    <button class="ls-btn ls-btn--gold save" data-key="ctrl+s"><span class="ls-i i-save"></span><span data-i18n="save">Save</span><span class="ls-key"></span></button>
+    <button class="ls-btn" data-action="palette"><span class="ls-i i-palette"></span><span data-i18n="palette">Commands</span><span class="ls-key"></span></button>
+    <button class="ls-btn" data-action="quick"><span class="ls-i i-file"></span><span data-i18n="quick">Open file</span><span class="ls-key"></span></button>
+    <button class="ls-btn" data-action="search"><span class="ls-i i-searchfiles"></span><span data-i18n="search">Find in files</span><span class="ls-key"></span></button>
+    <button class="ls-btn" data-action="terminal"><span class="ls-i i-terminal"></span><span data-i18n="terminal">Terminal</span><span class="ls-key"></span></button>
+    <button class="ls-btn" data-action="comment"><span class="ls-i i-comment"></span><span data-i18n="comment">Comment</span><span class="ls-key"></span></button>
+    <button class="ls-btn" data-action="format"><span class="ls-i i-format"></span><span data-i18n="format">Format</span><span class="ls-key"></span></button>
+    <button class="ls-btn ls-btn--accent dbg" data-action="start"><span class="ls-i i-play"></span><span data-i18n="start">Start / continue</span><span class="ls-key"></span></button>
+    <button class="ls-btn ls-btn--danger dbg" data-action="stop"><span class="ls-i i-stop"></span><span data-i18n="stop">Stop</span><span class="ls-key"></span></button>
+    <button class="ls-btn dbg" data-action="breakpoint"><span class="ls-i i-breakpoint"></span><span data-i18n="breakpoint">Breakpoint</span><span class="ls-key"></span></button>
+    <button class="ls-btn dbg" data-action="over" data-repeat="300"><span class="ls-i i-stepover"></span><span data-i18n="over">Step over</span><span class="ls-key"></span></button>
+    <button class="ls-btn dbg" data-action="into"><span class="ls-i i-stepinto"></span><span data-i18n="into">Step into</span><span class="ls-key"></span></button>
+    <button class="ls-btn dbg" data-action="out"><span class="ls-i i-stepout"></span><span data-i18n="out">Step out</span><span class="ls-key"></span></button>
+    <button class="ls-btn ls-btn--gold save" data-action="save"><span class="ls-i i-save"></span><span data-i18n="save">Save</span><span class="ls-key"></span></button>
   </section>
 </main>
 

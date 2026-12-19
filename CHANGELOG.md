@@ -16,6 +16,13 @@ All notable changes to LibreShard are listed here. The format follows
   tablet only names the action, so a change works at once, with nothing to approve. Suggested keys
   go through the install review like any other key, and a new version that changes one asks again.
   An action with no key tells you so on the tablet instead of pressing anything.
+- **The bundled Discord, Desktop, Video calls and VS Code shards use actions**, so you can change any
+  of their keys on the PC: to match the keybinds you already have in Discord, a shortcut you changed
+  in VS Code, or a Linux desktop other than GNOME and XFCE. Discord and Desktop no longer have a
+  "Key set" or "System" setting: each action starts with the usual key for your system and desktop.
+  If you had picked another key set or system there, set those keys once in **Actions**.
+  Discord's setup sheet sends the key you set. A button whose action has no key (such as Show
+  desktop on GNOME) looks dimmed and says so; you can give it one.
 - For authors: `actions` in the manifest, `data-action` and `data-action-hold` in the HTML, and
   `Shard.action()`, `Shard.actionDown()`, `Shard.actionUp()`, `Shard.actions()` and
   `Shard.onActions()` in JavaScript. See "Actions" in `docs/shards.md`.

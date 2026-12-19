@@ -2,17 +2,26 @@
   "id": "desarrollo",
   "name": "VS Code",
   "author": "LibreShard",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "icon": "💻",
   "description": "Command palette, quick open, terminal, comments, search, format and debugging in Visual Studio Code",
   "license": "Apache-2.0",
   "url": "https://github.com/libreshard/libreshard/tree/main/shards/desarrollo",
   "tags": ["development"],
   "apps": ["visual studio code", "code"],
-  "permissions": {
-    "keys": [
-      "ctrl+s", "ctrl+shift+p", "ctrl+p", "ctrl+grave", "ctrl+slash", "ctrl+shift+f", "shift+alt+f", "ctrl+shift+i",
-      "f5", "shift+f5", "f9", "f10", "f11", "shift+f11"
-    ]
-  }
+  "actions": [
+    {"id": "palette", "label": {"en": "Commands", "es": "Comandos", "fr": "Commandes", "pt": "Comandos"}, "default": "ctrl+shift+p"},
+    {"id": "quick", "label": {"en": "Open file", "es": "Abrir archivo", "fr": "Ouvrir un fichier", "pt": "Abrir arquivo"}, "default": "ctrl+p"},
+    {"id": "search", "label": {"en": "Find in files", "es": "Buscar en archivos", "fr": "Rechercher dans les fichiers", "pt": "Pesquisar nos arquivos"}, "default": "ctrl+shift+f"},
+    {"id": "terminal", "label": {"en": "Terminal", "es": "Terminal", "fr": "Terminal", "pt": "Terminal"}, "default": "ctrl+grave"},
+    {"id": "comment", "label": {"en": "Comment", "es": "Comentar", "fr": "Commenter", "pt": "Comentar"}, "default": "ctrl+slash"},
+    {"id": "format", "label": {"en": "Format", "es": "Formatear", "fr": "Mettre en forme", "pt": "Formatar"}, "default": {"windows": "shift+alt+f", "linux": "ctrl+shift+i"}},
+    {"id": "start", "label": {"en": "Start / continue", "es": "Iniciar / continuar", "fr": "Démarrer / continuer", "pt": "Iniciar / continuar"}, "default": "f5"},
+    {"id": "stop", "label": {"en": "Stop", "es": "Detener", "fr": "Arrêter", "pt": "Parar"}, "default": "shift+f5"},
+    {"id": "breakpoint", "label": {"en": "Breakpoint", "es": "Punto de interrupción", "fr": "Point d'arrêt", "pt": "Ponto de interrupção"}, "default": "f9"},
+    {"id": "over", "label": {"en": "Step over", "es": "Paso por encima", "fr": "Pas à pas principal", "pt": "Depuração parcial"}, "default": "f10"},
+    {"id": "into", "label": {"en": "Step into", "es": "Paso a paso", "fr": "Pas à pas détaillé", "pt": "Intervir"}, "default": "f11"},
+    {"id": "out", "label": {"en": "Step out", "es": "Salir de la función", "fr": "Pas à pas sortant", "pt": "Sair da função"}, "default": "shift+f11"},
+    {"id": "save", "label": {"en": "Save", "es": "Guardar", "fr": "Enregistrer", "pt": "Salvar"}, "default": "ctrl+s"}
+  ]
 }

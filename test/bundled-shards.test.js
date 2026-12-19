@@ -35,11 +35,56 @@ test('every bundled shard loads, none is rejected, and every key parses', () => 
     assert.deepEqual(s.rejected, [], 'rejected: ' + JSON.stringify(s.rejected));
     assert.deepEqual(s.all().map((e) => e.id).sort(), EXPECTED);
     for (const e of s.all()) {
-      assert.ok(e.manifest.keys.length > 0, `${e.id} declares keys`);
+      assert.ok(e.manifest.keys.length + e.manifest.actions.length > 0, `${e.id} declares keys or actions`);
       for (const k of e.manifest.keys) assert.doesNotThrow(() => parse(k), `${e.id}: ${k}`);
       assert.equal(e.pendingKeys.length, 0, `${e.id} is approved as bundled`);
+      assert.equal(e.pendingActions.length, 0, `${e.id}: its actions are approved as bundled`);
     }
   } finally { cleanup(); }
+});
+
+// The default keys of every action on every system and desktop the shards were checked on
+test('bundled actions have a default on Windows and Linux, unless the system has no such shortcut', () => {
+  const { resolveDefault } = require('../actions');
+  const systems = [{ os: 'windows', desktop: null }, { os: 'linux', desktop: 'gnome' }, { os: 'linux', desktop: 'xfce' }];
+  // Actions the system has no shortcut for, on purpose (see each shard.js)
+  const none = {
+    windows: ['escritorio/lock', 'videollamadas/meet-leave'],
+    gnome: ['escritorio/desk', 'videollamadas/meet-leave'],
+    xfce: ['escritorio/task', 'videollamadas/meet-leave'],
+  };
+  for (const id of EXPECTED) {
+    const { manifest } = validateManifest(JSON.parse(fs.readFileSync(path.join(shardsDir, id, 'manifest.json'), 'utf8')));
+    for (const a of manifest.actions) {
+      for (const sys of systems) {
+        const combo = resolveDefault(a, sys);
+        const expected = !none[sys.desktop || sys.os].includes(`${id}/${a.id}`);
+        assert.equal(!!combo, expected, `${id}/${a.id} on ${sys.desktop || sys.os}: ${combo}`);
+        if (combo) assert.doesNotThrow(() => parse(combo), `${id}/${a.id}: ${combo}`);
+      }
+    }
+  }
+});
+
+test('every action a shard\'s page or script names is declared in its manifest', () => {
+  for (const id of EXPECTED) {
+    const dir = path.join(shardsDir, id);
+    const declared = new Set((JSON.parse(fs.readFileSync(path.join(dir, 'manifest.json'), 'utf8')).actions || []).map((a) => a.id));
+    const html = fs.readFileSync(path.join(dir, 'index.html'), 'utf8');
+    const js = fs.existsSync(path.join(dir, 'shard.js')) ? fs.readFileSync(path.join(dir, 'shard.js'), 'utf8') : '';
+    const named = [
+      ...[...html.matchAll(/data-action(?:-hold|-label)?="([^"]+)"/g)].map((m) => m[1]),
+      ...[...js.matchAll(/Shard\.action(?:Down|Up)?\('([^']+)'\)/g)].map((m) => m[1]),
+    ];
+    for (const a of named) assert.ok(declared.has(a), `${id}: "${a}" isn't declared`);
+  }
+  // Video calls builds "<program>-<button>" from its setting: every pair must exist, and be used
+  const dir = path.join(shardsDir, 'videollamadas');
+  const manifest = JSON.parse(fs.readFileSync(path.join(dir, 'manifest.json'), 'utf8'));
+  const programs = manifest.settings.find((s) => s.id === 'program').options.map((o) => o.value);
+  const buttons = [...fs.readFileSync(path.join(dir, 'index.html'), 'utf8').matchAll(/data-act="([^"]+)"/g)].map((m) => m[1]);
+  const built = programs.flatMap((p) => buttons.map((b) => `${p}-${b}`)).sort();
+  assert.deepEqual(built, manifest.actions.map((a) => a.id).sort());
 });
 
 test('bundled manifests are complete: name, icon, description, author, license and page', () => {
@@ -82,7 +127,10 @@ test('their other languages (translated by AI, see i18n/README.md) are complete 
       for (const k of Object.keys(dict.en)) assert.deepEqual(vars(dict[lang][k]), vars(dict.en[k]), `${id} ${lang}: ${k}`);
     }
     const manifest = JSON.parse(fs.readFileSync(path.join(shardsDir, id, 'manifest.json'), 'utf8'));
-    const labels = (manifest.settings || []).flatMap((s) => [s.label, ...(s.options || []).map((o) => o.label)]).filter((l) => l && typeof l === 'object');
+    const labels = [
+      ...(manifest.settings || []).flatMap((s) => [s.label, ...(s.options || []).map((o) => o.label)]),
+      ...(manifest.actions || []).flatMap((a) => [a.label, a.group]),
+    ].filter((l) => l && typeof l === 'object');
     for (const l of labels) assert.deepEqual(Object.keys(l).sort(), ['en', 'es', 'fr', 'pt'], `${id}: ${l.en}`);
   }
 });

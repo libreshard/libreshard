@@ -89,6 +89,7 @@ body {
 .ls-btn--danger:active, .ls-btn--danger.is-armed { background: var(--ls-red); border-color: var(--ls-red); color: var(--ls-navy); }
 .ls-btn--quiet { background: transparent; }
 .ls-btn[hidden] { display: none; }
+.ls-btn.is-unbound { opacity: .4; } /* an action with no key on this PC */
 .ls-key { font: 600 .75em/1 var(--ls-mono); color: var(--ls-muted); white-space: nowrap; }
 .ls-btn:active .ls-key, .ls-btn.is-active .ls-key, .ls-btn.is-armed .ls-key { color: inherit; opacity: .7; }
 

@@ -1,26 +1,32 @@
-// Key maps per program, checked in the apps (2026-11): Meet and Teams in a real meeting, Zoom 7.1
-// in its Settings → Keyboard shortcuts (not in a meeting). None of them is global by default: the
-// meeting window has to be in front. null: no default shortcut (the button is shown disabled).
-const MAPS = {
-  zoom: { name: 'Zoom', mic: 'alt+a', camera: 'alt+v', hand: 'alt+y', share: 'alt+s', leave: 'alt+q' },
-  teams: { name: 'Microsoft Teams', mic: 'ctrl+shift+m', camera: 'ctrl+shift+o', hand: 'ctrl+shift+k', share: 'ctrl+shift+e', leave: 'ctrl+shift+h' },
-  meet: { name: 'Google Meet', mic: 'ctrl+d', camera: 'ctrl+e', hand: 'ctrl+alt+h', share: 'ctrl+alt+t', leave: null },
-};
+// Each program's shortcuts are actions in their own group ("zoom-mic", "teams-mic"…; defaults in
+// manifest.json), checked in the apps (2026-11): Meet and Teams in a real meeting, Zoom 7.1 in its
+// Settings → Keyboard shortcuts (not in a meeting). None of them is global by default: the meeting
+// window has to be in front. Meet has no shortcut to leave, so "meet-leave" has no default. The
+// "program" setting picks which group the buttons use.
+const NAMES = { zoom: 'Zoom', teams: 'Microsoft Teams', meet: 'Google Meet' };
 
-let map = MAPS.zoom;
+let program = 'zoom';
+let keys = {};
 
-function apply(settings) {
-  map = MAPS[settings.program] || MAPS.zoom;
-  document.getElementById('program').textContent = map.name;
-  document.getElementById('helpProgram').textContent = Shard.t('helpProgram', { name: map.name });
-  for (const el of document.querySelectorAll('[data-act]')) LS.setKey(el, map[el.dataset.act]);
-  // "Leave" keeps its combo off the button (it needs a second tap); it's only shown as a label
-  const leave = document.getElementById('leave');
-  leave.classList.toggle('is-off', !map.leave);
-  leave.querySelector('.ls-key').textContent = map.leave ? LS.keyLabel(map.leave) : Shard.t('noKey');
+function show() {
+  for (const el of document.querySelectorAll('[data-act]')) {
+    const id = `${program}-${el.dataset.act}`;
+    // "Leave" only shows its key: it needs a second tap, so shard.js presses it
+    if (el.id === 'leave') el.dataset.actionLabel = id;
+    else el.dataset.action = id;
+  }
+  LS.showActions(keys, Shard.t('noKey'));
+}
+
+function applySettings(settings) {
+  program = NAMES[settings.program] ? settings.program : 'zoom';
+  document.getElementById('program').textContent = NAMES[program];
+  document.getElementById('helpProgram').textContent = Shard.t('helpProgram', { name: NAMES[program] });
+  show();
 }
 
 LS.ready(() => {
-  LS.settings(apply);
-  LS.confirmTap(document.getElementById('leave'), () => { if (map.leave) Shard.press(map.leave); });
+  LS.settings(applySettings);
+  LS.actions((values) => { keys = values; show(); });
+  LS.confirmTap(document.getElementById('leave'), () => Shard.action(`${program}-leave`));
 });

@@ -2,30 +2,21 @@
   "id": "escritorio",
   "name": "Desktop",
   "author": "LibreShard",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "icon": "🖥️",
   "description": "Copy and paste, screenshots, switching windows and virtual desktops, on Windows or Linux",
   "license": "Apache-2.0",
   "url": "https://github.com/libreshard/libreshard/tree/main/shards/escritorio",
   "tags": ["desktop"],
-  "settings": [
-    {
-      "id": "system", "type": "select", "default": "auto",
-      "label": { "en": "System", "es": "Sistema", "fr": "Système", "pt": "Sistema" },
-      "options": [
-        { "value": "auto", "label": { "en": "Automatic (Windows, or GNOME on Linux)", "es": "Automático (Windows, o GNOME en Linux)", "fr": "Automatique (Windows, ou GNOME sous Linux)", "pt": "Automático (Windows, ou GNOME no Linux)" } },
-        { "value": "windows", "label": "Windows" },
-        { "value": "gnome", "label": "Linux · GNOME (Ubuntu)" },
-        { "value": "xfce", "label": "Linux · XFCE" }
-      ]
-    }
+  "actions": [
+    {"id": "shot", "label": {"en": "Screenshot", "es": "Captura", "fr": "Capture d'écran", "pt": "Captura de tela"}, "default": {"windows": "win+shift+s", "linux": "print", "xfce": "shift+print"}},
+    {"id": "desk", "label": {"en": "Show desktop", "es": "Ver escritorio", "fr": "Afficher le bureau", "pt": "Mostrar a área de trabalho"}, "default": {"windows": "win+d", "linux": null, "xfce": "ctrl+alt+d"}},
+    {"id": "task", "label": {"en": "All windows", "es": "Todas las ventanas", "fr": "Toutes les fenêtres", "pt": "Todas as janelas"}, "default": {"windows": "win+tab", "linux": "win", "xfce": null}},
+    {"id": "left", "label": {"en": "Desktop ←", "es": "Escritorio ←", "fr": "Bureau ←", "pt": "Área ←"}, "default": {"windows": "ctrl+win+left", "linux": "win+pageup", "xfce": "ctrl+alt+left"}},
+    {"id": "right", "label": {"en": "Desktop →", "es": "Escritorio →", "fr": "Bureau →", "pt": "Área →"}, "default": {"windows": "ctrl+win+right", "linux": "win+pagedown", "xfce": "ctrl+alt+right"}},
+    {"id": "lock", "label": {"en": "Lock", "es": "Bloquear", "fr": "Verrouiller", "pt": "Bloquear"}, "default": {"windows": null, "linux": "win+l", "xfce": "ctrl+alt+l"}}
   ],
   "permissions": {
-    "keys": [
-      "ctrl+c", "ctrl+x", "ctrl+v", "ctrl+z", "alt", "tab",
-      "win+shift+s", "win+d", "win+tab", "ctrl+win+left", "ctrl+win+right",
-      "print", "win", "win+pageup", "win+pagedown", "win+l",
-      "shift+print", "ctrl+alt+d", "ctrl+alt+left", "ctrl+alt+right", "ctrl+alt+l"
-    ]
+    "keys": ["ctrl+c", "ctrl+x", "ctrl+v", "ctrl+z", "alt", "tab"]
   }
 }
