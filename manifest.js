@@ -132,7 +132,8 @@ const TYPING = /^([a-z0-9]|space|comma|period|minus|equal|slash|semicolon|apostr
 // - dangerous: system combos (win/meta/cmd, alt+f4, ctrl+alt+…)
 // - canType: enough plain characters plus enter to type and run arbitrary text
 // - warning: both at once (for example win+r, then a command, then enter)
-function classifyKeys(keys) {
+// `types`: the shard can also type text of its own (a macro's text step), which counts as typing
+function classifyKeys(keys, { types = false } = {}) {
   const dangerous = [];
   const normal = [];
   let typing = 0;
@@ -147,7 +148,7 @@ function classifyKeys(keys) {
     if (mods.every((p) => p === 'shift') && TYPING.test(last)) typing++;
     if (last === 'enter' || last === 'numpadenter') enter = true;
   }
-  const canType = typing >= 10 && enter;
+  const canType = (typing >= 10 || types) && enter;
   return { dangerous, normal, canType, warning: dangerous.length > 0 && canType };
 }
 

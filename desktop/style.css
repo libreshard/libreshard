@@ -181,7 +181,7 @@ h2:first-child { margin-top: 0; }
 .action-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .action-buttons { display: flex; gap: 6px; flex-wrap: wrap; }
 .action-head .badge { margin-left: 8px; }
-.action-head .grow { flex: 1; min-width: 0; }
+.action-head .grow { flex: 1 1 200px; min-width: 160px; } /* the buttons wrap below before the name squeezes */
 .action-head .name { font-size: 14px; }
 .action-group { display: grid; gap: 8px; }
 .action-group > summary { cursor: pointer; font-weight: 600; padding: 4px 0; }
@@ -192,5 +192,12 @@ h2:first-child { margin-top: 0; }
 .ed-chooser { display: grid; gap: 8px; padding: 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--cell2); }
 .ed-check { display: inline-flex; align-items: center; gap: 4px; }
 .action-review-list { display: grid; gap: 4px; max-height: 260px; overflow-y: auto; }
-.action-review { display: flex; justify-content: space-between; gap: 10px; align-items: center; font-size: 13px; padding: 2px 0; }
+.action-review { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 10px; align-items: center; font-size: 13px; padding: 2px 0; }
+.macro-sum { flex-basis: 100%; font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+.action-row .macro-sum { margin: 0; }
+.macro-editor { margin-top: 6px; }
+.macro-step { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.macro-step .grow { flex: 1; }
+.macro-kind { min-width: 72px; font-size: 12px; color: var(--muted); }
+.macro-wait { width: 90px; }
 .action-review.new > span:first-child { color: var(--gold); font-weight: 600; }

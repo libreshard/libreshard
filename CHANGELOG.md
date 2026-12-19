@@ -16,6 +16,11 @@ All notable changes to LibreShard are listed here. The format follows
   tablet only names the action, so a change works at once, with nothing to approve. Suggested keys
   go through the install review like any other key, and a new version that changes one asks again.
   An action with no key tells you so on the tablet instead of pressing anything.
+- **Macros.** **Macro…** in the Actions window turns an action into a list of steps: keys, waits and
+  text to type, run one after another with a single tap (up to 50 steps, 10 s of waiting, 500
+  characters). A shard can also suggest one as an action's default, and the install review shows
+  its steps. A macro stops if you pause LibreShard or another app comes to the front, and only one
+  runs at a time per tablet.
 - **The bundled Discord, Desktop, Video calls and VS Code shards use actions**, so you can change any
   of their keys on the PC: to match the keybinds you already have in Discord, a shortcut you changed
   in VS Code, or a Linux desktop other than GNOME and XFCE. Discord and Desktop no longer have a
@@ -29,8 +34,8 @@ All notable changes to LibreShard are listed here. The format follows
 
 ### App
 
-- **Backups** keep the keys you picked for actions, and their summary lists each one (flagging
-  system shortcuts) before anything is applied. Older versions ignore them.
+- **Backups** keep the keys and macros you picked for actions, and their summary lists each one
+  (flagging system shortcuts) before anything is applied. Older versions ignore them.
 
 ## [0.6.3] - 2026-12-17
 

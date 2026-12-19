@@ -24,7 +24,7 @@ const elevation = require('./focus/elevation');
 const { appLabel, isSelfApp } = require('./focus/apps');
 const i18n = require('./i18n');
 const { labelFor } = require('./shard-settings');
-const { conflicts: actionConflicts } = require('./actions');
+const { conflicts: actionConflicts, bindingKeys, bindingTypes } = require('./actions');
 const { createHotkeys } = require('./hotkeys');
 const { createLog, nullLog, shortId } = require('./log');
 const { buildDiagnostics, systemLabel } = require('./diagnostics');
@@ -380,8 +380,10 @@ async function start() {
     return { id: c.id, version: c.version, name: store.entries.get(c.id)?.manifest.name || null };
   }
 
-  // Every key a shard can press now: its declared keys and each action's key (the user's or the default)
-  const shardKeys = (e) => [...new Set([...e.manifest.keys, ...e.actions.map((a) => a.binding?.keys).filter(Boolean)])];
+  // Every key a shard can press now: its declared keys and each action's keys (the user's or the
+  // default, a macro's steps included), and whether one of its macros types text
+  const shardKeys = (e) => [...new Set([...e.manifest.keys, ...e.actions.flatMap((a) => bindingKeys(a.binding))])];
+  const shardRisk = (e) => classifyKeys(shardKeys(e), { types: e.actions.some((a) => bindingTypes(a.binding)) });
   // Actions with their labels in the window's language
   const localActions = (list) => list.map((a) => ({ ...a, label: labelFor(a.label, locale), group: a.group ? labelFor(a.group, locale) : null }));
   const hotkeys = createHotkeys({ log });
@@ -415,7 +417,7 @@ async function start() {
           label: labelFor(item.label, locale),
           options: item.options && item.options.map((o) => ({ value: o.value, label: labelFor(o.label, locale) })),
         })),
-        pendingKeys: e.pendingKeys, pendingActions: e.pendingActions, risk: classifyKeys(shardKeys(e)),
+        pendingKeys: e.pendingKeys, pendingActions: e.pendingActions, risk: shardRisk(e),
         actions: e.actions.map((a) => ({
           id: a.id, label: labelFor(a.label, locale), group: a.group ? labelFor(a.group, locale) : null,
           default: a.default, binding: a.binding, custom: a.custom, pending: a.pending,
@@ -928,12 +930,12 @@ async function start() {
         install: d.installed.filter((sid) => !here(sid)),
         kept: d.installed.filter((sid) => here(sid)),
         states: Object.keys(d.shards).length,
-        // Every key picked for an action, listed before import: once applied they need no approval
+        // Every key or macro picked for an action, listed before import: once applied they need no approval
         actionKeys: Object.entries(d.actionBindings).flatMap(([sid, map]) => Object.entries(map).map(([action, b]) => {
           const label = here(sid)?.actionMap.get(action)?.label;
-          return { shard: here(sid)?.manifest.name || sid, action: label ? labelFor(label, locale) : action, keys: b.keys || null };
+          return { shard: here(sid)?.manifest.name || sid, action: label ? labelFor(label, locale) : action, keys: b.keys || null, macro: b.macro || null };
         })),
-        riskyActionKeys: classifyKeys(Object.values(d.actionBindings).flatMap((map) => Object.values(map).map((b) => b.keys).filter(Boolean))).dangerous,
+        riskyActionKeys: classifyKeys(Object.values(d.actionBindings).flatMap((map) => Object.values(map).flatMap(bindingKeys))).dangerous,
       },
     };
   });
@@ -996,7 +998,7 @@ async function start() {
     if (typeof actionId !== 'string' || !e.actionMap.has(actionId)) throw new Error('Unknown action');
     if (binding !== null && (!binding || typeof binding !== 'object' || Array.isArray(binding))) throw new Error('Invalid key');
     store.setBinding(e.id, actionId, binding);
-    log.info('action-key', { shard: e.id, custom: binding !== null });
+    log.info('action-key', { shard: e.id, custom: binding !== null, macro: !!(binding && binding.macro) });
   });
   handle('shard:reset-actions', (id) => { store.resetBindings(entry(id).id); log.info('action-keys-reset', { shard: entry(id).id }); });
   // Which of these combos another program took (Windows): { combo: true | false | null }

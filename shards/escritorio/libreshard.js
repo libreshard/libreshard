@@ -42,7 +42,7 @@
   }
 
   // The keys of the shard's actions now and whenever the user changes them on the PC:
-  // apply({ actionId: { keys } | null })
+  // apply({ actionId: { keys } | { macro: true } | null })
   function actions(apply) {
     Shard.actions().then(apply);
     Shard.onActions(apply);
@@ -57,9 +57,12 @@
       const v = values[el.dataset.action || el.dataset.actionHold || el.dataset.actionLabel];
       el.classList.toggle('is-unbound', !v);
       const label = el.querySelector('.ls-key:not(.hint)');
-      if (label) label.textContent = v ? keyLabel(v.keys) : none;
+      if (label) label.textContent = actionLabel(v, none);
     }
   }
+
+  // What an action does on this PC, for a label: its keys, "Macro", or `none` without anything
+  const actionLabel = (v, none = '') => (!v ? none : v.keys ? keyLabel(v.keys) : 'Macro');
 
   // Two-tap confirmation for buttons that shouldn't fire by accident: the first tap arms the
   // button (.is-armed, label from data-armed-i18n), a second one within `ms` runs `action`.
@@ -100,5 +103,5 @@
 
   const ready = (fn) => (document.readyState === 'loading' ? document.addEventListener('DOMContentLoaded', fn) : fn());
 
-  window.LS = { keyLabel, setKey, settings, actions, showActions, confirmTap, ready };
+  window.LS = { keyLabel, setKey, settings, actions, showActions, actionLabel, confirmTap, ready };
 })();

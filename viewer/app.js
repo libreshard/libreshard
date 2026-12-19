@@ -141,6 +141,7 @@ function connect(mode) {
     }
     if (m.type === 'allowed') showToast(t('viewer.allowed', { app: m.app }));
     if (m.type === 'error' && m.code === 'allow-failed') showToast(t('viewer.allowFailed'));
+    if (m.type === 'error' && m.code === 'busy') showToast(t('viewer.busy'));
     if (m.type === 'error' && m.code === 'key-unavailable') showToast(t('viewer.keyUnavailable', { keys: m.keys.toUpperCase() }));
   };
   ws.onclose = (e) => {

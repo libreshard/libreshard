@@ -9,12 +9,16 @@
 //     { "id": "boost", "label": "Afterburner" }
 //   ]
 //
-// "default" is a combo, or one per system: windows, linux, mac, and on Linux one per desktop
-// (gnome, kde…), which wins over "linux". null for a system means "no key there". Without a default
-// for this system the action starts unassigned until the user picks a key.
+// "default" is an assignment (a combo, or { "macro": [steps] }), or one per system: windows, linux,
+// mac, and on Linux one per desktop (gnome, kde…), which wins over "linux". null for a system means
+// "nothing there". Without a default for this system the action starts unassigned until the user
+// picks something.
+//
+// A macro is a list of steps: { "keys": "ctrl+a" }, { "wait": 100 } (ms) or { "text": "Hello" }.
 //
 // The user's choices live in <userData>/action-bindings.json: { "shard-id": { "action-id": binding } },
-// where a binding is { "keys": "ctrl+f13" } or { "none": true } (left unassigned on purpose).
+// where a binding is { "keys": "ctrl+f13" }, { "macro": [steps] } or { "none": true } (left unassigned
+// on purpose).
 const fs = require('fs');
 const path = require('path');
 const { parse, normalize } = require('./keys');
@@ -25,6 +29,10 @@ const { cleanLabel } = require('./shard-settings');
 const ID = /^[a-z0-9_-][a-z0-9_./-]{0,79}$/;
 const MAX_ACTIONS = 300;
 const MAX_COMBO = 64; // the server refuses longer combos
+// Macros: steps, each wait, all waits together, and the text of all its text steps
+const MACRO = { steps: 50, waitMin: 10, waitMax: 5000, waitTotal: 10000, text: 500 };
+// Text steps are one line of printable text: no control characters (Enter is a keys step)
+const CONTROL = /[\u0000-\u001f\u007f-\u009f]/;
 const KINDS = ['keys'];
 const SYSTEMS = ['windows', 'linux', 'mac'];
 const DESKTOPS = ['gnome', 'kde', 'xfce', 'cinnamon', 'mate', 'lxqt', 'budgie'];
@@ -37,23 +45,70 @@ function cleanCombo(v) {
   try { parse(k); return k; } catch { return undefined; }
 }
 
-// "default": a combo, or { system: combo | null }. Returns { value } or { error }.
+// A macro's steps, checked against the limits. Returns { steps } or { error }.
+function cleanMacro(list) {
+  if (!Array.isArray(list) || !list.length) return { error: 'a macro needs a list of steps' };
+  if (list.length > MACRO.steps) return { error: `a macro has more than ${MACRO.steps} steps` };
+  const steps = [];
+  let waits = 0;
+  let text = 0;
+  for (const [i, raw] of list.entries()) {
+    const where = `step ${i + 1}`;
+    const fields = raw && typeof raw === 'object' && !Array.isArray(raw) ? Object.keys(raw) : [];
+    if (fields.length !== 1) return { error: `${where} must be { "keys" }, { "wait" } or { "text" }` };
+    if (fields[0] === 'keys') {
+      const k = cleanCombo(raw.keys);
+      if (!k) return { error: `${where}: unknown key "${raw.keys}"` };
+      steps.push({ keys: k });
+    } else if (fields[0] === 'wait') {
+      if (!Number.isInteger(raw.wait) || raw.wait < MACRO.waitMin || raw.wait > MACRO.waitMax) {
+        return { error: `${where}: "wait" must be ${MACRO.waitMin}–${MACRO.waitMax} ms` };
+      }
+      waits += raw.wait;
+      steps.push({ wait: raw.wait });
+    } else if (fields[0] === 'text') {
+      if (typeof raw.text !== 'string' || !raw.text || CONTROL.test(raw.text)) return { error: `${where}: "text" must be one line of text` };
+      text += [...raw.text].length;
+      steps.push({ text: raw.text });
+    } else return { error: `${where} must be { "keys" }, { "wait" } or { "text" }` };
+  }
+  if (waits > MACRO.waitTotal) return { error: `a macro waits more than ${MACRO.waitTotal / 1000} s in all` };
+  if (text > MACRO.text) return { error: `a macro types more than ${MACRO.text} characters` };
+  if (!steps.some((st) => st.wait === undefined)) return { error: 'a macro needs a keys or text step' };
+  return { steps };
+}
+
+// One assignment: a combo (or { keys }), or { macro: [steps] }. Returns { value: binding } or { error }.
+function cleanAssignment(v) {
+  if (typeof v === 'string' || (v && typeof v === 'object' && !Array.isArray(v) && Object.keys(v).length === 1 && 'keys' in v)) {
+    const combo = typeof v === 'string' ? v : v.keys;
+    const k = cleanCombo(combo);
+    return k ? { value: { keys: k } } : { error: `unknown key "${combo}"` };
+  }
+  if (v && typeof v === 'object' && !Array.isArray(v) && Object.keys(v).length === 1 && 'macro' in v) {
+    const m = cleanMacro(v.macro);
+    return m.error ? m : { value: { macro: m.steps } };
+  }
+  return { error: 'must be a combo or { "macro": [...] }' };
+}
+
+const isAssignment = (v) => typeof v === 'string' || (v && typeof v === 'object' && !Array.isArray(v) && ('macro' in v || 'keys' in v));
+
+// "default": an assignment, or { system: assignment | null }. Stored as bindings ({ keys } or
+// { macro }), so the rest of the code never sees a bare combo. Returns { value } or { error }.
 function cleanDefault(v) {
   if (v === undefined) return { value: undefined };
-  if (typeof v === 'string') {
-    const k = cleanCombo(v);
-    return k ? { value: k } : { error: `unknown key "${v}"` };
-  }
-  if (!v || typeof v !== 'object' || Array.isArray(v)) return { error: '"default" must be a combo or an object by system' };
+  if (isAssignment(v)) return cleanAssignment(v);
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return { error: '"default" must be a combo, a macro or an object by system' };
   const out = {};
-  for (const [where, combo] of Object.entries(v)) {
+  for (const [where, value] of Object.entries(v)) {
     if (!SYSTEMS.includes(where) && !DESKTOPS.includes(where)) return { error: `"default" has an unknown system "${where}" (use ${[...SYSTEMS, ...DESKTOPS].join(', ')})` };
-    if (combo === null) { out[where] = null; continue; }
-    const k = cleanCombo(combo);
-    if (!k) return { error: `unknown key "${combo}" for ${where}` };
-    out[where] = k;
+    if (value === null) { out[where] = null; continue; }
+    const r = cleanAssignment(value);
+    if (r.error) return { error: `${r.error} for ${where}` };
+    out[where] = r.value;
   }
-  return { value: out };
+  return { value: { bySystem: out } };
 }
 
 // Checks the manifest's "actions". Returns { errors, actions } with a clean list.
@@ -103,23 +158,32 @@ function currentSystem({ platform = process.platform, env = process.env } = {}) 
   return { os, desktop };
 }
 
-// The default combo of an action on this system, or null
+// The default of an action on this system, as a binding ({ keys } or { macro }), or null
 function resolveDefault(action, system) {
   const d = action.default;
-  if (d === undefined) return null;
-  if (typeof d === 'string') return d;
-  if (system.desktop && Object.prototype.hasOwnProperty.call(d, system.desktop)) return d[system.desktop];
-  if (Object.prototype.hasOwnProperty.call(d, system.os)) return d[system.os];
+  if (!d) return null;
+  if (!d.bySystem) return d;
+  const has = (k) => Object.prototype.hasOwnProperty.call(d.bySystem, k);
+  if (system.desktop && has(system.desktop)) return d.bySystem[system.desktop];
+  if (has(system.os)) return d.bySystem[system.os];
   return null;
 }
 
 // One saved binding, or null if it isn't valid
 function cleanBinding(v) {
   if (!v || typeof v !== 'object' || Array.isArray(v)) return null;
-  if (v.none === true) return { none: true };
-  const keys = cleanCombo(v.keys);
-  return keys ? { keys } : null;
+  if (v.none === true && Object.keys(v).length === 1) return { none: true };
+  const r = cleanAssignment(v);
+  return r.error ? null : r.value;
 }
+
+// A binding as one string, to compare and to keep as approved: the combo itself for keys (so what
+// was approved before macros existed still matches), "macro:" and its steps for a macro
+const bindingKey = (b) => (!b ? null : b.keys !== undefined ? b.keys : 'macro:' + JSON.stringify(b.macro));
+
+// Every combo a binding presses, and whether it types text
+const bindingKeys = (b) => (!b ? [] : b.keys !== undefined ? [b.keys] : (b.macro || []).filter((st) => st.keys).map((st) => st.keys));
+const bindingTypes = (b) => !!(b && b.macro && b.macro.some((st) => st.text !== undefined));
 
 // Reads action-bindings.json: Map shard id → Map action id → binding. Invalid entries are skipped;
 // invalid JSON throws, so the caller can keep what it had.
@@ -152,34 +216,36 @@ function saveBindings(file, bindings) {
 
 // The effective state of each action of a shard:
 //   { id, label, group, kind, default, binding, custom, pending }
-// binding: { keys } or null (unassigned). custom: the user chose it on the PC. pending: its default
-// key waits for the user's approval (only defaults can be pending: what the user picked is theirs).
-// `approved` is { actionId: combo } from shards-state.json; bundled shards pass approveAll.
+// default and binding: { keys }, { macro } or null (unassigned). custom: the user chose it on the PC.
+// pending: its default waits for the user's approval (only defaults can be pending: what the user
+// picked is theirs). `approved` is { actionId: bindingKey } from shards-state.json; bundled shards
+// pass approveAll.
 function resolveActions(actions, { system, bindings = new Map(), approved = {}, approveAll = false }) {
   return actions.map((a) => {
     const def = resolveDefault(a, system);
     const own = bindings.get(a.id);
     const out = { id: a.id, label: a.label, group: a.group, kind: a.kind, default: def, custom: !!own, pending: false };
-    if (own) out.binding = own.none ? null : { keys: own.keys };
+    if (own) out.binding = own.none ? null : own;
     else if (def) {
-      out.binding = { keys: def };
-      out.pending = !approveAll && approved[a.id] !== def;
+      out.binding = def;
+      out.pending = !approveAll && approved[a.id] !== bindingKey(def);
     } else out.binding = null;
     return out;
   });
 }
 
-// What the tablet gets: { actionId: { keys } | null }, null when the action can't be pressed now
-// (unassigned, or its default still waits for approval)
+// What the tablet gets: { actionId: { keys } | { macro: true } | null }, null when the action can't
+// run now (unassigned, or its default still waits for approval). A macro's steps stay on the PC.
 function publicActions(resolved) {
-  return Object.fromEntries(resolved.map((a) => [a.id, a.binding && !a.pending ? { keys: a.binding.keys } : null]));
+  const pub = (b) => (b.keys !== undefined ? { keys: b.keys } : { macro: true });
+  return Object.fromEntries(resolved.map((a) => [a.id, a.binding && !a.pending ? pub(a.binding) : null]));
 }
 
 // Actions that press the same keys: [{ keys, actions: [id…] }], for the PC's warnings
 function conflicts(resolved) {
   const by = new Map();
   for (const a of resolved) {
-    if (!a.binding) continue;
+    if (!a.binding || a.binding.keys === undefined) continue;
     const list = by.get(a.binding.keys) || [];
     list.push(a.id);
     by.set(a.binding.keys, list);
@@ -188,6 +254,6 @@ function conflicts(resolved) {
 }
 
 module.exports = {
-  validateActions, currentSystem, resolveDefault, cleanBinding, cleanCombo, loadBindings, saveBindings,
-  resolveActions, publicActions, conflicts, ID, MAX_ACTIONS, SYSTEMS, DESKTOPS,
+  validateActions, currentSystem, resolveDefault, cleanBinding, cleanCombo, cleanMacro, loadBindings, saveBindings,
+  resolveActions, publicActions, conflicts, bindingKey, bindingKeys, bindingTypes, ID, MAX_ACTIONS, MACRO, SYSTEMS, DESKTOPS,
 };

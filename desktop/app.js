@@ -287,7 +287,7 @@ function shardCard(s) {
 const approvalView = (s) => ({
   manifest: { id: s.id, name: s.name, author: s.author, version: s.version, icon: s.icon, description: s.description, apps: s.apps, keys: s.keys, license: s.license, url: s.url },
   // What each action presses now: the user's key, or its default (which approving approves)
-  actions: s.actions.map((a) => ({ id: a.id, label: a.label, group: a.group, default: a.binding ? a.binding.keys : null })),
+  actions: s.actions.map((a) => ({ id: a.id, label: a.label, group: a.group, default: a.binding })),
   risk: s.risk,
   newKeys: s.pendingKeys,
   newActions: s.pendingActions,
@@ -476,12 +476,13 @@ function review(data, mode) {
   const keyChip = (k, danger) => h('span', { class: 'key' + (danger ? ' danger' : '') + (isNew(k) && mode !== 'view' ? ' new' : '') }, k);
   const actions = data.actions || [];
   const newActions = data.newActions || data.update?.changedActions || [];
-  // One line per action: its name, then the key it presses here (or "unassigned")
+  // One line per action: its name, then what it does here (keys, a macro and its steps, or "unassigned")
   const actionRow = (a) => h('div', { class: 'action-review' + (newActions.includes(a.id) && mode !== 'view' ? ' new' : '') },
     h('span', null, a.group ? a.group + ' · ' + a.label : a.label),
     a.default
-      ? h('span', { class: 'key' + (data.risk.dangerous.includes(a.default) ? ' danger' : '') }, keyLabel(a.default))
-      : h('span', { class: 'hint small' }, t('review.noActionKey')));
+      ? h('span', { class: 'key' + (riskyIn(a.default, data.risk) ? ' danger' : '') }, bindingLabel(a.default))
+      : h('span', { class: 'hint small' }, t('review.noActionKey')),
+    a.default && a.default.macro ? h('div', { class: 'macro-sum' }, M.summary(a.default.macro, t, keyLabel)) : null);
   const warnings = [];
   if (data.risk.warning) warnings.push(h('div', { class: 'warnbox danger' }, t('risk.warning')));
   else {
@@ -603,15 +604,22 @@ function settingsEditor(shard) {
 /* ---------- Actions: the keys each of a shard's named actions presses ---------- */
 
 const K = window.Keycodes;
+const M = window.Macro;
 const keyLabel = (combo) => K.label(combo, state.platform);
+// A binding ({ keys } or { macro }) as a chip shows it, the combos it presses, and whether one of
+// them is a system shortcut
+const bindingLabel = (b) => (!b ? '' : b.keys !== undefined ? keyLabel(b.keys) : t('macro.chip', { count: b.macro.length }));
+const bindingCombos = (b) => (!b ? [] : b.keys !== undefined ? [b.keys] : b.macro.filter((st) => st.keys).map((st) => st.keys));
+const riskyIn = (b, risk) => bindingCombos(b).some((k) => risk.dangerous.includes(k));
 // Text for searching: lowercase, without accents
 const fold = (v) => String(v || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
 
-// While the window is open: { id, query, filter, open (groups the user opened), capture, chooser, taken }
+// While the window is open: { id, query, filter, open (groups the user opened), capture, chooser, macro, taken }
+// macro: the macro being edited, { action, steps, chooser (a step's index) }; nothing is saved until "Save macro"
 let actionsView = null;
 
 function actionsEditor(shard) {
-  actionsView = { id: shard.id, query: '', filter: 'all', open: new Set(), closed: new Set(), capture: null, chooser: null, taken: {} };
+  actionsView = { id: shard.id, query: '', filter: 'all', open: new Set(), closed: new Set(), capture: null, chooser: null, macro: null, taken: {} };
   drawActions();
   checkTaken();
   $('modal').hidden = false;
@@ -656,43 +664,119 @@ function drawActions() {
     if (v.filter === 'unassigned' && a.binding) return false;
     if (v.filter === 'custom' && !a.custom) return false;
     if (!q) return true;
-    return [a.label, a.group, a.binding ? keyLabel(a.binding.keys) : ''].some((x) => fold(x).includes(q));
+    return [a.label, a.group, bindingLabel(a.binding)].some((x) => fold(x).includes(q));
   });
 
   function row(a) {
     const keys = a.binding && a.binding.keys;
-    const capturing = v.capture && v.capture.action === a.id;
+    const capturing = v.capture && v.capture.action === a.id && v.capture.step === undefined;
     const choosing = v.chooser === a.id;
+    const editing = v.macro && v.macro.action === a.id;
     const conflict = conflictOf(a);
+    const risky = riskyIn(a.binding, shard.risk);
     const warnings = [
       conflict ? h('div', { class: 'hint small warn-text' }, t('actions.conflict', { actions: conflict.actions.filter((id) => id !== a.id).map(labelOf).join(', ') })) : null,
-      keys && shard.risk.dangerous.includes(keys) ? h('div', { class: 'hint small warn-text' }, t('actions.system')) : null,
+      risky ? h('div', { class: 'hint small warn-text' }, t('actions.system')) : null,
       keys && v.taken[keys] === true ? h('div', { class: 'hint small warn-text' }, t('actions.taken')) : null,
     ];
-    const shownKeys = capturing && v.capture.preview ? v.capture.preview : keys;
+    const shown = capturing && v.capture.preview ? { keys: v.capture.preview } : a.binding;
     return h('div', { class: 'action-row' + (capturing ? ' capturing' : '') },
       h('div', { class: 'action-head' },
         h('div', { class: 'grow' },
           h('div', { class: 'name' }, a.label, a.pending ? h('span', { class: 'badge warn' }, t('actions.pendingBadge')) : null),
           h('div', { class: 'meta' }, !a.custom ? (a.default ? t('actions.byDefault') : t('actions.noDefault'))
             : !a.binding ? t('actions.cleared')
-              : a.default ? t('actions.customOf', { keys: keyLabel(a.default) }) : t('actions.customNoDefault'))),
-        h('span', { class: 'key' + (shownKeys ? '' : ' empty') + (keys && shard.risk.dangerous.includes(keys) ? ' danger' : '') },
-          shownKeys ? keyLabel(shownKeys) : t('actions.none')),
+              : a.default ? t('actions.customOf', { keys: bindingLabel(a.default) }) : t('actions.customNoDefault'))),
+        h('span', { class: 'key' + (shown ? '' : ' empty') + (risky ? ' danger' : '') },
+          shown ? bindingLabel(shown) : t('actions.none')),
         h('div', { class: 'action-buttons' },
         h('button', { class: 'btn small' + (capturing ? ' primary' : ''), onclick: () => (capturing ? stopActionCapture() : startActionCapture(a.id)) },
           capturing ? t('editor.capturing') : t('actions.change')),
-        h('button', { class: 'btn small' + (choosing ? ' on' : ''), onclick: () => { v.chooser = choosing ? null : a.id; drawActions(); } }, t('editor.chooseKey')),
+        h('button', { class: 'btn small' + (choosing ? ' on' : ''), onclick: () => { v.chooser = choosing ? null : a.id; v.macro = null; drawActions(); } }, t('editor.chooseKey')),
+        h('button', { class: 'btn small' + (editing ? ' on' : ''), onclick: () => (editing ? closeMacro() : openMacro(a)) }, t('actions.macro')),
         a.binding ? h('button', { class: 'btn small', onclick: () => setActionKey(a.id, { none: true }) }, t('actions.clear')) : null,
         a.custom ? h('button', { class: 'btn small', onclick: () => setActionKey(a.id, null) }, t('actions.restore')) : null)),
+      a.binding && a.binding.macro && !editing ? h('div', { class: 'hint small macro-sum' }, M.summary(a.binding.macro, t, keyLabel)) : null,
       warnings,
       capturing ? h('div', { class: 'hint small' }, t('editor.captureHint')) : null,
-      choosing ? chooser(a) : null);
+      choosing ? chooser(keys || '', (combo) => { v.chooser = null; setActionKey(a.id, { keys: combo }); }) : null,
+      editing ? macroEditor(a) : null);
+  }
+
+  // The macro editor, under its action's row: one line per step, then add, status and save. Edits a
+  // copy (v.macro.steps); the PC checks it again when it's saved.
+  function macroEditor(a) {
+    const m = v.macro;
+    const status = h('div', { class: 'hint small', role: 'status' });
+    const save = h('button', { class: 'btn small primary', onclick: () => {
+      const steps = m.steps.map((st) => (st.wait !== undefined ? { wait: st.wait } : st.text !== undefined ? { text: st.text } : { keys: st.keys }));
+      v.macro = null;
+      setActionKey(a.id, { macro: steps });
+    } }, t('macro.save'));
+    // Typing in a field updates only the status, so the field keeps its focus
+    const refresh = () => {
+      const found = M.problems(m.steps);
+      const tot = M.totals(m.steps);
+      status.textContent = found.length ? found.map((p) => t('macro.error.' + p.code, p.vars)).join(' ')
+        : t('macro.status', { count: m.steps.length, seconds: (tot.waits / 1000).toLocaleString(state.locale), chars: tot.chars, max: M.LIMITS.text });
+      status.classList.toggle('warn-text', found.length > 0);
+      save.disabled = found.length > 0;
+    };
+    const move = (i, d) => { [m.steps[i], m.steps[i + d]] = [m.steps[i + d], m.steps[i]]; m.chooser = null; drawActions(); };
+    const kind = (st) => (st.keys !== undefined ? 'keys' : st.wait !== undefined ? 'wait' : 'text');
+    const step = (st, i) => {
+      let body;
+      if (st.keys !== undefined) {
+        const cap = v.capture && v.capture.action === a.id && v.capture.step === i;
+        const combo = cap && v.capture.preview ? v.capture.preview : st.keys;
+        body = [
+          h('span', { class: 'key' + (combo ? '' : ' empty') + (combo && shard.risk.dangerous.includes(combo) ? ' danger' : '') }, combo ? keyLabel(combo) : t('actions.none')),
+          h('button', { class: 'btn small' + (cap ? ' primary' : ''), onclick: () => (cap ? stopActionCapture() : startActionCapture(a.id, i)) },
+            cap ? t('editor.capturing') : t('actions.change')),
+          h('button', { class: 'btn small' + (m.chooser === i ? ' on' : ''), onclick: () => { m.chooser = m.chooser === i ? null : i; drawActions(); } }, t('editor.chooseKey')),
+        ];
+      } else if (st.wait !== undefined) {
+        body = [
+          h('input', { type: 'number', class: 'macro-wait', min: M.LIMITS.waitMin, max: M.LIMITS.waitMax, step: 10, value: st.wait,
+            'aria-label': t('macro.step.wait'), oninput: (e) => { st.wait = Number(e.target.value); refresh(); } }),
+          h('span', { class: 'meta' }, t('macro.ms')),
+        ];
+      } else {
+        body = [h('input', { type: 'text', class: 'grow-input', value: st.text, maxlength: M.LIMITS.text, placeholder: t('macro.textPlaceholder'),
+          'aria-label': t('macro.step.text'), oninput: (e) => { st.text = e.target.value; refresh(); } })];
+      }
+      return [
+        h('div', { class: 'macro-step' },
+          h('span', { class: 'macro-kind' }, t('macro.step.' + kind(st))),
+          body,
+          st.text === undefined ? h('span', { class: 'grow' }) : null, // a text field grows itself
+          h('button', { class: 'btn small', disabled: i === 0, title: t('macro.up'), 'aria-label': t('macro.up'), onclick: () => move(i, -1) }, '↑'),
+          h('button', { class: 'btn small', disabled: i === m.steps.length - 1, title: t('macro.down'), 'aria-label': t('macro.down'), onclick: () => move(i, 1) }, '↓'),
+          h('button', { class: 'btn small', title: t('macro.remove'), 'aria-label': t('macro.remove'), onclick: () => { m.steps.splice(i, 1); m.chooser = null; drawActions(); } }, '✕')),
+        m.chooser === i ? chooser(st.keys, (combo) => { st.keys = combo; m.chooser = null; drawActions(); }) : null,
+      ];
+    };
+    const full = m.steps.length >= M.LIMITS.steps;
+    const add = (st, capture) => {
+      m.steps.push(st);
+      if (capture) startActionCapture(a.id, m.steps.length - 1); else drawActions();
+    };
+    const box = h('div', { class: 'ed-chooser macro-editor' },
+      h('div', { class: 'hint small' }, t('macro.hint')),
+      m.steps.map(step),
+      h('div', { class: 'row' },
+        h('button', { class: 'btn small', disabled: full, onclick: () => add({ keys: '' }, true) }, t('macro.add.keys')),
+        h('button', { class: 'btn small', disabled: full, onclick: () => add({ wait: 100 }) }, t('macro.add.wait')),
+        h('button', { class: 'btn small', disabled: full, onclick: () => add({ text: '' }) }, t('macro.add.text'))),
+      status,
+      h('div', { class: 'row' }, h('button', { class: 'btn small', onclick: closeMacro }, t('action.cancel')), save));
+    refresh();
+    return box;
   }
 
   // Modifiers and one key from the list: for what can't be captured (Win, Alt+Tab…)
-  function chooser(a) {
-    const { mods, keys } = K.split(a.binding ? a.binding.keys : '');
+  function chooser(current, onUse) {
+    const { mods, keys } = K.split(current);
     const checks = K.MODIFIERS.map((m) => h('input', { type: 'checkbox', checked: mods.includes(m) }));
     const select = h('select', { 'aria-label': t('editor.key') },
       h('option', { value: '' }, t('editor.noMainKey')),
@@ -700,9 +784,7 @@ function drawActions() {
         names.map((n) => h('option', { value: n, selected: n === keys[0] }, K.label(n, state.platform))))));
     const use = () => {
       const combo = K.join(K.MODIFIERS.filter((m, i) => checks[i].checked), [select.value]);
-      if (!combo) return;
-      v.chooser = null;
-      setActionKey(a.id, { keys: combo });
+      if (combo) onUse(combo);
     };
     return h('div', { class: 'ed-chooser' },
       h('div', { class: 'row' }, K.MODIFIERS.map((m, i) => h('label', { class: 'ed-check' }, checks[i], ' ', K.label(m, state.platform)))),
@@ -764,10 +846,27 @@ function refreshLayout() {
     navigator.keyboard.getLayoutMap().then((m) => { layoutMap = m; }).catch(() => {});
   }
 }
-function startActionCapture(actionId) {
-  actionsView.capture = { action: actionId, mods: [], keys: [], down: new Set(), preview: '' };
+// `step`: capture for that step of the macro being edited instead of the action itself
+function startActionCapture(actionId, step) {
+  actionsView.capture = { action: actionId, step, mods: [], keys: [], down: new Set(), preview: '' };
   actionsView.chooser = null;
+  if (actionsView.macro) actionsView.macro.chooser = null;
   refreshLayout();
+  drawActions();
+}
+
+// Starts from the action's macro, or from its keys as the first step
+function openMacro(a) {
+  const b = a.binding;
+  const steps = b && b.macro ? b.macro.map((st) => ({ ...st })) : [{ keys: (b && b.keys) || '' }];
+  actionsView.macro = { action: a.id, steps, chooser: null };
+  actionsView.chooser = null;
+  actionsView.capture = null;
+  drawActions();
+}
+function closeMacro() {
+  actionsView.macro = null;
+  actionsView.capture = null;
   drawActions();
 }
 function stopActionCapture() {
@@ -806,7 +905,8 @@ window.addEventListener('keyup', (e) => {
   if (!c.down.size && (c.mods.length || c.keys.length)) {
     const combo = K.join(c.mods, c.keys);
     actionsView.capture = null;
-    setActionKey(c.action, { keys: combo });
+    const m = actionsView.macro;
+    if (c.step !== undefined && m && m.steps[c.step]) { m.steps[c.step].keys = combo; drawActions(); } else if (c.step === undefined) setActionKey(c.action, { keys: combo });
   }
 }, true);
 window.addEventListener('blur', () => { if (actionsView && actionsView.capture) stopActionCapture(); });
@@ -1003,9 +1103,13 @@ async function importBackup() {
     s.actionKeys.length ? h('div', { class: 'section' },
       h('div', { class: 'label' }, t('backup.actionKeys', { count: s.actionKeys.length })),
       s.riskyActionKeys.length ? h('div', { class: 'warnbox warn' }, t('backup.actionKeysRisky')) : null,
-      h('div', { class: 'action-review-list' }, s.actionKeys.map((a) => h('div', { class: 'action-review' },
-        h('span', null, a.shard + ' · ' + a.action),
-        a.keys ? h('span', { class: 'key' + (s.riskyActionKeys.includes(a.keys) ? ' danger' : '') }, keyLabel(a.keys)) : h('span', { class: 'hint small' }, t('review.noActionKey')))))) : null,
+      h('div', { class: 'action-review-list' }, s.actionKeys.map((a) => {
+        const b = a.keys ? { keys: a.keys } : a.macro ? { macro: a.macro } : null;
+        return h('div', { class: 'action-review' },
+          h('span', null, a.shard + ' · ' + a.action),
+          b ? h('span', { class: 'key' + (riskyIn(b, { dangerous: s.riskyActionKeys }) ? ' danger' : '') }, bindingLabel(b)) : h('span', { class: 'hint small' }, t('review.noActionKey')),
+          b && b.macro ? h('div', { class: 'macro-sum' }, M.summary(b.macro, t, keyLabel)) : null);
+      }))) : null,
     s.install.length ? h('div', { class: 'section' },
       h('div', { class: 'label' }, t('backup.install', { count: s.install.length })),
       h('div', { class: 'hint small' }, t('backup.installHint')),

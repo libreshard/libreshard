@@ -5,7 +5,7 @@ const os = require('os');
 const path = require('path');
 const {
   validateActions, currentSystem, resolveDefault, resolveActions, publicActions, conflicts,
-  cleanBinding, loadBindings, saveBindings, MAX_ACTIONS,
+  cleanBinding, cleanMacro, loadBindings, saveBindings, bindingKey, bindingKeys, bindingTypes, MAX_ACTIONS, MACRO,
 } = require('../actions');
 const { validateManifest } = require('../manifest');
 
@@ -14,17 +14,21 @@ const GNOME = { os: 'linux', desktop: 'gnome' };
 const XFCE = { os: 'linux', desktop: 'xfce' };
 const KDE = { os: 'linux', desktop: 'kde' };
 
-test('a valid list of actions is cleaned: keys normalized, kind "keys" by default', () => {
+test('a valid list of actions is cleaned: keys normalized, kind "keys" by default, defaults as bindings', () => {
   const r = validateActions([
     { id: 'mute', label: { en: 'Mute', es: 'Silenciar' }, default: { windows: ' Ctrl + Shift + F13 ', linux: 'ctrl+shift+f1', gnome: null } },
     { id: 'spaceship_power/v_power_toggle', label: 'POWER', group: 'POWER', default: 'u' },
     { id: 'boost', label: 'Afterburner', kind: 'keys' },
+    { id: 'hello', label: 'Hello', default: { macro: [{ keys: 'Ctrl+A' }, { wait: 100 }, { text: 'Hola' }] } },
+    { id: 'sign', label: 'Sign', default: { windows: { macro: [{ text: 'Regards' }] }, linux: { keys: 'f2' } } },
   ]);
   assert.deepEqual(r.errors, []);
   assert.deepEqual(r.actions, [
-    { id: 'mute', label: { en: 'Mute', es: 'Silenciar' }, kind: 'keys', default: { windows: 'ctrl+shift+f13', linux: 'ctrl+shift+f1', gnome: null } },
-    { id: 'spaceship_power/v_power_toggle', label: 'POWER', kind: 'keys', group: 'POWER', default: 'u' },
+    { id: 'mute', label: { en: 'Mute', es: 'Silenciar' }, kind: 'keys', default: { bySystem: { windows: { keys: 'ctrl+shift+f13' }, linux: { keys: 'ctrl+shift+f1' }, gnome: null } } },
+    { id: 'spaceship_power/v_power_toggle', label: 'POWER', kind: 'keys', group: 'POWER', default: { keys: 'u' } },
     { id: 'boost', label: 'Afterburner', kind: 'keys' },
+    { id: 'hello', label: 'Hello', kind: 'keys', default: { macro: [{ keys: 'ctrl+a' }, { wait: 100 }, { text: 'Hola' }] } },
+    { id: 'sign', label: 'Sign', kind: 'keys', default: { bySystem: { windows: { macro: [{ text: 'Regards' }] }, linux: { keys: 'f2' } } } },
   ]);
 });
 
@@ -63,7 +67,7 @@ test('a list that is not a list, or too long, is refused as a whole', () => {
 test('the manifest keeps its actions, and a bad one makes the manifest invalid', () => {
   const ok = validateManifest({ id: 'x', actions: [{ id: 'mute', label: 'Mute', default: 'f13' }] });
   assert.ok(ok.ok);
-  assert.deepEqual(ok.manifest.actions, [{ id: 'mute', label: 'Mute', kind: 'keys', default: 'f13' }]);
+  assert.deepEqual(ok.manifest.actions, [{ id: 'mute', label: 'Mute', kind: 'keys', default: { keys: 'f13' } }]);
   assert.deepEqual(validateManifest({ id: 'x' }).manifest.actions, []);
   assert.equal(validateManifest({ id: 'x', actions: [{ id: 'mute' }] }).ok, false);
 });
@@ -81,15 +85,19 @@ test('the system and the Linux desktop come from the platform and XDG_CURRENT_DE
   assert.equal(linux(undefined), null);
 });
 
-test('the default key: the desktop wins over linux, null means none, nothing means unassigned', () => {
-  const a = { default: { windows: 'win+shift+s', linux: 'print', xfce: 'shift+print', kde: null } };
-  assert.equal(resolveDefault(a, WINDOWS), 'win+shift+s');
-  assert.equal(resolveDefault(a, GNOME), 'print');
-  assert.equal(resolveDefault(a, XFCE), 'shift+print');
+test('the default: the desktop wins over linux, null means none, nothing means unassigned', () => {
+  const [a, b, c] = validateActions([
+    { id: 'a', label: 'A', default: { windows: 'win+shift+s', linux: 'print', xfce: 'shift+print', kde: null } },
+    { id: 'b', label: 'B', default: 'f13' },
+    { id: 'c', label: 'C' },
+  ]).actions;
+  assert.deepEqual(resolveDefault(a, WINDOWS), { keys: 'win+shift+s' });
+  assert.deepEqual(resolveDefault(a, GNOME), { keys: 'print' });
+  assert.deepEqual(resolveDefault(a, XFCE), { keys: 'shift+print' });
   assert.equal(resolveDefault(a, KDE), null);
   assert.equal(resolveDefault(a, { os: 'mac', desktop: null }), null);
-  assert.equal(resolveDefault({ default: 'f13' }, GNOME), 'f13');
-  assert.equal(resolveDefault({}, WINDOWS), null);
+  assert.deepEqual(resolveDefault(b, GNOME), { keys: 'f13' });
+  assert.equal(resolveDefault(c, WINDOWS), null);
 });
 
 test('an action is pending until its default is approved; what the user picks never is', () => {
@@ -107,7 +115,7 @@ test('an action is pending until its default is approved; what the user picks ne
   assert.deepEqual([by.b.binding, by.b.pending], [{ keys: 'f14' }, true], 'approved with another default');
   assert.deepEqual([by.c.binding, by.c.pending, by.c.custom], [{ keys: 'ctrl+f1' }, false, true]);
   assert.deepEqual([by.d.binding, by.d.pending], [null, false]);
-  assert.deepEqual([by.e.binding, by.e.pending, by.e.custom, by.e.default], [null, false, true, 'f16']);
+  assert.deepEqual([by.e.binding, by.e.pending, by.e.custom, by.e.default], [null, false, true, { keys: 'f16' }]);
   assert.deepEqual(publicActions(r), { a: { keys: 'f13' }, b: null, c: { keys: 'ctrl+f1' }, d: null, e: null });
 
   const bundled = resolveActions(actions, { system: WINDOWS, approveAll: true });
@@ -127,7 +135,10 @@ test('conflicts list the actions that press the same keys', () => {
 test('bindings are checked, saved atomically and read back; bad entries are dropped', () => {
   assert.deepEqual(cleanBinding({ keys: 'Ctrl+F13' }), { keys: 'ctrl+f13' });
   assert.deepEqual(cleanBinding({ none: true }), { none: true });
-  for (const bad of [null, 'f13', { keys: 'ctrl+banana' }, { keys: '' }, { none: 'yes' }, []]) assert.equal(cleanBinding(bad), null);
+  assert.deepEqual(cleanBinding({ macro: [{ keys: 'Ctrl+A' }, { text: 'hi' }] }), { macro: [{ keys: 'ctrl+a' }, { text: 'hi' }] });
+  for (const bad of [null, 'f13', { keys: 'ctrl+banana' }, { keys: '' }, { none: 'yes' }, [], { keys: 'f1', macro: [] }, { none: true, keys: 'f1' }, { macro: [{ wait: 50 }] }]) {
+    assert.equal(cleanBinding(bad), null, JSON.stringify(bad));
+  }
 
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'libreshard-bindings-'));
   try {
@@ -141,4 +152,49 @@ test('bindings are checked, saved atomically and read back; bad entries are drop
     fs.writeFileSync(file, '{ nope');
     assert.throws(() => loadBindings(file));
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('macros: keys, waits and one-line text, within the limits', () => {
+  const steps = (n, st) => Array.from({ length: n }, () => st);
+  assert.deepEqual(cleanMacro([{ keys: 'Ctrl+C' }, { wait: 10 }, { text: 'ñ 😀' }]).steps, [{ keys: 'ctrl+c' }, { wait: 10 }, { text: 'ñ 😀' }]);
+  assert.ok(cleanMacro(steps(MACRO.steps, { keys: 'a' })).steps);
+  const refused = {
+    'too many steps': steps(MACRO.steps + 1, { keys: 'a' }),
+    'no steps': [],
+    'not a list': { keys: 'a' },
+    'only waits': [{ wait: 100 }],
+    'a short wait': [{ keys: 'a' }, { wait: MACRO.waitMin - 1 }],
+    'a long wait': [{ keys: 'a' }, { wait: MACRO.waitMax + 1 }],
+    'a fractional wait': [{ keys: 'a' }, { wait: 10.5 }],
+    'waits over the total': [{ keys: 'a' }, ...steps(3, { wait: 4000 })],
+    'too much text': [{ text: 'x'.repeat(MACRO.text) }, { text: 'y' }],
+    'a line break': [{ text: 'a\nb' }],
+    'a tab': [{ text: 'a\tb' }],
+    'empty text': [{ text: '' }],
+    'two fields': [{ keys: 'a', wait: 10 }],
+    'an unknown step': [{ click: 'left' }],
+    'an unknown key': [{ keys: 'ctrl+banana' }],
+  };
+  for (const [why, list] of Object.entries(refused)) assert.ok(cleanMacro(list).error, why);
+  assert.ok(cleanMacro([{ text: '😀'.repeat(MACRO.text) }]).steps, 'characters, not UTF-16 units, are counted');
+});
+
+test('a macro default is approved by its steps: a changed step makes it pending again', () => {
+  const v1 = validateActions([{ id: 'm', label: 'M', default: { macro: [{ keys: 'ctrl+a' }, { text: 'Hi' }] } }]).actions;
+  const v2 = validateActions([{ id: 'm', label: 'M', default: { macro: [{ keys: 'ctrl+a' }, { text: 'Bye' }] } }]).actions;
+  const approved = { m: bindingKey(resolveDefault(v1[0], WINDOWS)) };
+  assert.equal(resolveActions(v1, { system: WINDOWS, approved })[0].pending, false);
+  assert.equal(resolveActions(v2, { system: WINDOWS, approved })[0].pending, true);
+  assert.equal(bindingKey({ keys: 'f13' }), 'f13', 'keys approved before macros existed still match');
+  // The tablet only learns that it's a macro, never its steps
+  assert.deepEqual(publicActions(resolveActions(v1, { system: WINDOWS, approved })), { m: { macro: true } });
+  assert.deepEqual(bindingKeys({ macro: [{ keys: 'win+r' }, { text: 'cmd' }, { keys: 'enter' }] }), ['win+r', 'enter']);
+  assert.equal(bindingTypes({ macro: [{ text: 'cmd' }] }), true);
+  assert.equal(bindingTypes({ keys: 'f1' }), false);
+  // Macros never count as a key conflict
+  const r = resolveActions(validateActions([
+    { id: 'a', label: 'A', default: { macro: [{ keys: 'f13' }] } },
+    { id: 'b', label: 'B', default: 'f13' },
+  ]).actions, { system: WINDOWS, approveAll: true });
+  assert.deepEqual(conflicts(r), []);
 });

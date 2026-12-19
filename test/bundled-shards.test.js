@@ -59,8 +59,8 @@ test('bundled actions have a default on Windows and Linux, unless the system has
       for (const sys of systems) {
         const combo = resolveDefault(a, sys);
         const expected = !none[sys.desktop || sys.os].includes(`${id}/${a.id}`);
-        assert.equal(!!combo, expected, `${id}/${a.id} on ${sys.desktop || sys.os}: ${combo}`);
-        if (combo) assert.doesNotThrow(() => parse(combo), `${id}/${a.id}: ${combo}`);
+        assert.equal(!!combo, expected, `${id}/${a.id} on ${sys.desktop || sys.os}: ${JSON.stringify(combo)}`);
+        if (combo) assert.doesNotThrow(() => parse(combo.keys), `${id}/${a.id}: ${combo.keys}`);
       }
     }
   }
