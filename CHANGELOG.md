@@ -6,6 +6,16 @@ All notable changes to LibreShard are listed here. The format follows
 
 ## [Unreleased]
 
+### Tablet viewer
+
+- **Swipe between pages** in shards made with the editor: on the tablet (and on the This PC panel
+  with a touch screen), swipe left for the next page and right for the previous one. It stops at
+  the first and last pages, and the page tabs and **Back** buttons keep working. A swipe never
+  presses the button it starts on, except a hold or repeat button, which already pressed on touch
+  and so doesn't change pages. A second finger cancels it, so holding one button while tapping
+  another still works. Shards made before 0.6.3 get it the next time they're saved in the editor
+  (someone else's shard, as a copy), since each one carries its own copy of the code that draws it.
+
 ## [0.6.2] - 2026-12-14
 
 ### Fixed

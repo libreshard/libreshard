@@ -137,8 +137,8 @@ through the usual key review again. Paired tablets aren't included: pair them ag
 
 **Without code.** **New shard** in the Shards tab opens the shard editor: a grid of buttons with
 pages, where each button presses, holds or repeats a key, switches between two keys or opens
-another page, with its own text, icon, image and color, and a theme for the whole panel. Saving
-installs it, and the tablet shows it right away. **Import Stream Deck profile…** turns a profile
+another page, with its own text, icon, image and color, and a theme for the whole panel. On the
+tablet, swipe sideways to change pages. Saving installs it, and the tablet shows it right away. **Import Stream Deck profile…** turns a profile
 exported from the Stream Deck app into such a shard. For anything a grid can't do, an AI assistant
 can write the shard for you: see **[docs/ai-assistant.md](docs/ai-assistant.md)**.
 
