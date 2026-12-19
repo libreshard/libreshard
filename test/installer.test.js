@@ -114,8 +114,30 @@ test('updates show the version and the key changes; bundled and linked ids are r
   const existing = { bundled: false, linked: false, manifest: { version: '1.0.0', keys: ['f13', 'ctrl+s'] } };
   const r = await prepare(file, { existing });
   try {
-    assert.deepEqual(r.update, { fromVersion: '1.0.0', addedKeys: ['f14'], removedKeys: ['ctrl+s'] });
+    assert.deepEqual(r.update, { fromVersion: '1.0.0', addedKeys: ['f14'], removedKeys: ['ctrl+s'], changedActions: [], removedActions: [] });
   } finally { r.cleanup(); }
   assert.match((await prepare(file, { existing: { ...existing, bundled: true } })).errors.join(), /bundled/);
   assert.match((await prepare(file, { existing: { ...existing, linked: true } })).errors.join(), /linked/);
+});
+
+test('the review lists each action with its key on this system, and an update says which actions changed', async () => {
+  const actions = [
+    { id: 'mute', label: 'Mute', default: { windows: 'ctrl+shift+f13', linux: 'ctrl+shift+f1', xfce: 'ctrl+alt+m' } },
+    { id: 'run', label: 'Run', default: 'win+r' },
+    { id: 'boost', label: 'Boost' },
+  ];
+  const file = writeZip([{ name: 'manifest.json', data: manifest({ version: '2.0.0', actions }) }, { name: 'index.html', data: 'x' }]);
+  const existing = { bundled: false, linked: false, manifest: { version: '1.0.0', keys: [], actions: [
+    { id: 'mute', label: 'Mute', default: { windows: 'ctrl+shift+f13', linux: 'ctrl+shift+f1' } },
+    { id: 'gone', label: 'Gone', default: 'f13' },
+  ] } };
+  const xfce = await prepare(file, { existing, system: { os: 'linux', desktop: 'xfce' } });
+  const windows = await prepare(file, { existing, system: { os: 'windows', desktop: null } });
+  try {
+    assert.deepEqual(xfce.actions.map((a) => [a.id, a.default]), [['mute', 'ctrl+alt+m'], ['run', 'win+r'], ['boost', null]]);
+    assert.deepEqual(xfce.update.changedActions, ['mute', 'run', 'boost'], 'on XFCE the key of mute changed');
+    assert.deepEqual(windows.update.changedActions, ['run', 'boost']);
+    assert.deepEqual(windows.update.removedActions, ['gone']);
+    assert.deepEqual(windows.risk.dangerous, ['win+r'], 'the risk counts the actions\' keys');
+  } finally { xfce.cleanup(); windows.cleanup(); }
 });

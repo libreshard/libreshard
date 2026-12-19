@@ -102,6 +102,21 @@ test('reading trusts nothing: unknown, internal or invalid values are dropped', 
   assert.equal(r.data.createdAt, null);
 });
 
+test('the keys picked for actions are read back checked one by one, in the same format version', () => {
+  const r = checkBackup({
+    app: 'LibreShard', format: 1,
+    actionBindings: {
+      disc: { mute: { keys: 'Ctrl+F13' }, talk: { none: true }, bad: { keys: 'ctrl+banana' }, 'Bad Id': { keys: 'f1' }, run: { keys: 'win+r' } },
+      '../evil': { mute: { keys: 'f13' } },
+      empty: { x: 'f13' },
+      list: ['f13'],
+    },
+  }, SETTINGS);
+  assert.ok(r.ok);
+  assert.deepEqual(r.data.actionBindings, { disc: { mute: { keys: 'ctrl+f13' }, talk: { none: true }, run: { keys: 'win+r' } } });
+  assert.deepEqual(checkBackup({ app: 'LibreShard', format: 1 }, SETTINGS).data.actionBindings, {}, 'a 0.6 backup has none');
+});
+
 test('files that are not LibreShard backups, or come from a newer version, are refused', async () => {
   assert.deepEqual(checkBackup({ hello: 1 }, SETTINGS).errors, ['This is not a LibreShard backup']);
   assert.match(checkBackup({ app: 'LibreShard', format: 2 }, SETTINGS).errors[0], /newer/);

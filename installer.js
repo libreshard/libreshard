@@ -6,6 +6,7 @@ const os = require('os');
 const path = require('path');
 const yauzl = require('yauzl');
 const { validateManifest, classifyKeys } = require('./manifest');
+const { currentSystem, resolveDefault } = require('./actions');
 
 const LIMITS = { maxBytes: 50 * 1024 * 1024, maxFiles: 2000 };
 
@@ -106,10 +107,18 @@ function measure(dir) {
   return { files, bytes };
 }
 
+// Each action with its default key on this system: [{ id, label, group, default }]
+const actionsOn = (manifest, system) => (manifest.actions || []).map((a) => ({ id: a.id, label: a.label, group: a.group, default: resolveDefault(a, system) }));
+
+// Every key a shard can press: its declared keys and its actions' defaults on this system
+function shardKeys(manifest, system) {
+  return [...new Set([...manifest.keys, ...actionsOn(manifest, system).map((a) => a.default).filter(Boolean)])];
+}
+
 // Everything the review screen needs. `existing` is the installed entry with the same id, if any,
-// or a function that finds it from the id.
+// or a function that finds it from the id. `system` picks the actions' default keys (actions.js).
 // Returns { ok: false, errors } when the shard can't be installed.
-function describe(sourceDir, { appVersion, existing: findExisting, limits = LIMITS } = {}) {
+function describe(sourceDir, { appVersion, existing: findExisting, limits = LIMITS, system = currentSystem() } = {}) {
   const root = findShardRoot(sourceDir);
   if (!root) return { ok: false, errors: ['No manifest.json found (at the top or inside a single folder)'] };
   let raw;
@@ -128,12 +137,20 @@ function describe(sourceDir, { appVersion, existing: findExisting, limits = LIMI
   if (existing?.bundled) return { ok: false, errors: [`The id "${manifest.id}" belongs to a shard bundled with LibreShard`] };
   if (existing?.linked) return { ok: false, errors: [`"${manifest.id}" is linked to a development folder; uninstall it first`] };
 
-  const update = existing ? {
-    fromVersion: existing.manifest.version || null,
-    addedKeys: manifest.keys.filter((k) => !existing.manifest.keys.includes(k)),
-    removedKeys: existing.manifest.keys.filter((k) => !manifest.keys.includes(k)),
-  } : null;
-  return { ok: true, root, manifest, risk: classifyKeys(manifest.keys), size, update };
+  const actions = actionsOn(manifest, system);
+  let update = null;
+  if (existing) {
+    // An action is new to review when it didn't exist, or its default key here changed
+    const before = new Map(actionsOn(existing.manifest, system).map((a) => [a.id, a.default]));
+    update = {
+      fromVersion: existing.manifest.version || null,
+      addedKeys: manifest.keys.filter((k) => !existing.manifest.keys.includes(k)),
+      removedKeys: existing.manifest.keys.filter((k) => !manifest.keys.includes(k)),
+      changedActions: actions.filter((a) => !before.has(a.id) || before.get(a.id) !== a.default).map((a) => a.id),
+      removedActions: [...before.keys()].filter((id) => !actions.some((a) => a.id === id)),
+    };
+  }
+  return { ok: true, root, manifest, actions, risk: classifyKeys(shardKeys(manifest, system)), size, update };
 }
 
 // From a path picked or dropped by the user: a folder, or a .zip / .libreshard file.
@@ -149,4 +166,4 @@ async function prepare(source, opts = {}) {
   return { ...result, cleanup };
 }
 
-module.exports = { prepare, describe, extractZip, findShardRoot, LIMITS };
+module.exports = { prepare, describe, extractZip, findShardRoot, shardKeys, LIMITS };

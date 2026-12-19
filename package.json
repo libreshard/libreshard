@@ -68,6 +68,8 @@
       "shard-store.js",
       "installer.js",
       "shard-settings.js",
+      "actions.js",
+      "hotkeys.js",
       "keys.js",
       "layout.js",
       "log.js",

@@ -1,12 +1,15 @@
 // Backups: settings, app rules, each shard's state and the shards the user installed, in one zip.
 //
 // What goes in: config.json (minus internal values such as the panel's position), app-rules.json,
+// the keys the user picked for shards' actions (action-bindings.json),
 // and per shard whether it's enabled, a favorite, its place in the menu and its settings values,
 // plus the files of every shard the user installed (not bundled ones, not development links), where
 // each came from (`origins`: its source and, for a copy of someone else's panel, the shard and version
 // it was made from) and the original panel.json of each copy (originals/<id>.json).
 // What never goes in: paired devices (their tokens belong to that PC), key approvals (an imported
 // shard always goes through the install review again), the log, and what the tablets store.
+// The keys picked for actions need no approval once applied, so the import summary lists each one
+// before anything is applied, and system shortcuts among them are flagged.
 //
 // Reading a backup trusts nothing in it: the zip goes through the installer's extraction (paths,
 // links, size and file count limits) and every value is checked again before the app applies it.
@@ -15,6 +18,8 @@ const path = require('path');
 const { extractZip } = require('./installer');
 const { createZip, filesUnder } = require('./zip');
 const { cleanRule, cleanSource, cleanCopiedFrom } = require('./shard-store');
+const { cleanBinding, ID: ACTION_ID } = require('./actions');
+const MAX_BINDINGS = 300; // per shard, as many as a shard can declare actions
 
 const FORMAT = 1;
 const ID = /^[a-z0-9-]{1,64}$/; // the manifest's id rule: also safe as a folder name
@@ -45,9 +50,10 @@ function shardOrigin(st = {}) {
 }
 
 // config: the app's settings, already without internal ones. rules: app-rules.json as an object.
+// bindings: the keys picked for actions, { shardId: { actionId: binding } }.
 // state: shards-state.json. shards: the store's entries. originalFile(id): where the store keeps a
 // copy's original panel.json (ShardStore.originalFile). Returns the zip as a Buffer.
-function createBackup({ appVersion, config, rules, state, shards, originalFile = () => null, now = new Date() }) {
+function createBackup({ appVersion, config, rules, bindings = {}, state, shards, originalFile = () => null, now = new Date() }) {
   const installed = shards.filter((e) => !e.bundled && !e.linked);
   const data = {
     format: FORMAT,
@@ -56,6 +62,8 @@ function createBackup({ appVersion, config, rules, state, shards, originalFile =
     createdAt: now.toISOString(),
     config,
     appRules: rules || {},
+    // Optional, so a backup from this version still opens in 0.6 (which ignores it)
+    actionBindings: bindings,
     shards: Object.fromEntries(shards.map((e) => [e.id, shardState(state[e.id])]).filter(([, s]) => Object.keys(s).length)),
     installed: installed.map((e) => e.id),
     origins: Object.fromEntries(installed.map((e) => [e.id, shardOrigin(state[e.id])]).filter(([, o]) => Object.keys(o).length)),
@@ -97,6 +105,17 @@ function checkBackup(raw, settings) {
     if (plainObject(v.settings)) s.settings = v.settings; // checked against the manifest when applied
     shards[id] = s;
   }
+  // { shardId: { actionId: binding } }: each binding checked; which actions exist is checked when applied
+  const actionBindings = {};
+  for (const [id, v] of Object.entries(plainObject(raw.actionBindings) ? raw.actionBindings : {})) {
+    if (!ID.test(id) || !plainObject(v)) continue;
+    const out = {};
+    for (const [action, b] of Object.entries(v).slice(0, MAX_BINDINGS)) {
+      const clean = ACTION_ID.test(action) ? cleanBinding(b) : null;
+      if (clean) out[action] = clean;
+    }
+    if (Object.keys(out).length) actionBindings[id] = out;
+  }
   const installed = Array.isArray(raw.installed) ? [...new Set(raw.installed.filter((id) => typeof id === 'string' && ID.test(id)))] : [];
   const origins = {};
   for (const [id, v] of Object.entries(plainObject(raw.origins) ? raw.origins : {})) {
@@ -109,7 +128,7 @@ function checkBackup(raw, settings) {
     data: {
       appVersion: typeof raw.appVersion === 'string' ? raw.appVersion.slice(0, 40) : '',
       createdAt: typeof raw.createdAt === 'string' && !Number.isNaN(Date.parse(raw.createdAt)) ? raw.createdAt : null,
-      config, appRules, shards, installed, origins,
+      config, appRules, actionBindings, shards, installed, origins,
     },
   };
 }

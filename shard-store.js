@@ -4,12 +4,16 @@
 // Approvals (<userData>/shards-state.json): a user shard may only type the keys the user approved.
 // Bundled shards ship with the app and are approved as they are. If a manifest gains keys (edited by
 // hand, or a shard under development), the new keys stay blocked until approved again.
+// Named actions (actions.js) work the same way: approving a shard approves each action's default key
+// on this system ("approvedActions"), and a new action or a changed default waits for approval. A key
+// the user picks on the PC (<userData>/action-bindings.json) needs no approval: the user chose it.
 const fs = require('fs');
 const path = require('path');
 const { EventEmitter } = require('events');
 const { validateManifest } = require('./manifest');
 const { normalizeApp, appLabel, exeKey } = require('./focus/apps');
 const { resolveValues, checkValues, cleanValue } = require('./shard-settings');
+const { currentSystem, resolveActions, resolveDefault, publicActions, cleanBinding, loadBindings, saveBindings } = require('./actions');
 const { nullLog } = require('./log');
 
 // Where a user shard came from, as saved in shards-state.json: { kind: 'editor' } (saved by the panel
@@ -90,11 +94,15 @@ class ShardStore extends EventEmitter {
   // installDir: where install() copies shards (the user's folder).
   // originalsDir: where the original panel.json of each copy is kept (<userData>/panel-originals),
   // outside the shard folders, which are served to the tablets.
-  constructor({ dirs, installDir, stateFile, rulesFile, originalsDir, appVersion, watch = false, log = nullLog }) {
+  // bindingsFile: the user's keys for named actions. system: { os, desktop } (actions.js
+  // currentSystem), which picks each action's default key.
+  constructor({ dirs, installDir, stateFile, rulesFile, bindingsFile, originalsDir, appVersion, system = currentSystem(), watch = false, log = nullLog }) {
     super();
-    Object.assign(this, { dirs, installDir, stateFile, rulesFile, originalsDir, appVersion, log });
+    Object.assign(this, { dirs, installDir, stateFile, rulesFile, bindingsFile, originalsDir, appVersion, system, log });
     this.loggedRejections = new Set();
     this.state = this.readState();
+    this.bindings = new Map();
+    this.readBindings();
     this.rules = new Map();
     this.entries = new Map();
     this.rejected = [];
@@ -114,6 +122,37 @@ class ShardStore extends EventEmitter {
     if (!this.stateFile) return;
     fs.mkdirSync(path.dirname(this.stateFile), { recursive: true });
     fs.writeFileSync(this.stateFile, JSON.stringify(this.state, null, 2) + '\n');
+  }
+
+  // Keeps the previous bindings if the file has invalid JSON
+  readBindings() {
+    try { this.bindings = loadBindings(this.bindingsFile); } catch (e) {
+      this.log.warn('action-bindings-invalid', { error: e });
+    }
+  }
+
+  // Each action's state on this system (see actions.js resolveActions), and the ones that wait for
+  // approval. Called on load and whenever the user changes a key.
+  resolveActionsOf(e) {
+    const st = this.state[e.id] || {};
+    e.actions = resolveActions(e.manifest.actions, {
+      system: this.system,
+      bindings: this.bindings.get(e.id) || new Map(),
+      approved: st.approvedActions && typeof st.approvedActions === 'object' ? st.approvedActions : {},
+      approveAll: e.bundled,
+    });
+    e.actionMap = new Map(e.actions.map((a) => [a.id, a]));
+    e.pendingActions = e.actions.filter((a) => a.pending).map((a) => a.id);
+  }
+
+  // What approving a manifest approves for its actions: each default key on this system
+  approvedDefaults(manifest) {
+    const out = {};
+    for (const a of manifest.actions || []) {
+      const def = resolveDefault(a, this.system);
+      if (def) out[a.id] = def;
+    }
+    return out;
   }
 
   // Keeps the previous rules if the file has invalid JSON
@@ -145,7 +184,7 @@ class ShardStore extends EventEmitter {
         }
         const st = this.state[manifest.id] || {};
         const approved = new Set(bundled ? manifest.keys : (Array.isArray(st.approved) ? st.approved : []));
-        entries.set(manifest.id, {
+        const entry = {
           id: manifest.id,
           manifest,
           root,
@@ -161,7 +200,9 @@ class ShardStore extends EventEmitter {
           customApps: this.rules.has(manifest.id),
           suggestedApps: cleanApps(manifest.apps) || [],
           settings: resolveValues(manifest.settings, st.settings),
-        });
+        };
+        this.resolveActionsOf(entry);
+        entries.set(manifest.id, entry);
       }
     }
     this.entries = entries;
@@ -204,8 +245,9 @@ class ShardStore extends EventEmitter {
   publicList() {
     return this.all().filter((e) => e.enabled).map((e) => ({
       id: e.id, name: e.manifest.name, author: e.manifest.author, icon: e.manifest.icon,
-      description: e.manifest.description, tags: e.manifest.tags || [], apps: e.apps.map(appLabel), pending: e.pendingKeys.length > 0,
-      settings: e.settings, favorite: this.isFavorite(e.id),
+      description: e.manifest.description, tags: e.manifest.tags || [], apps: e.apps.map(appLabel),
+      pending: e.pendingKeys.length > 0 || e.pendingActions.length > 0,
+      settings: e.settings, actions: publicActions(e.actions), favorite: this.isFavorite(e.id),
     }));
   }
 
@@ -215,11 +257,11 @@ class ShardStore extends EventEmitter {
     return e;
   }
 
-  // Approves every key the shard's manifest declares right now
+  // Approves every key the shard's manifest declares right now, and its actions' default keys
   approve(id) {
     const e = this.mustGet(id);
     if (e.bundled) return;
-    this.state[id] = { ...this.state[id], approved: [...e.manifest.keys] };
+    this.state[id] = { ...this.state[id], approved: [...e.manifest.keys], approvedActions: this.approvedDefaults(e.manifest) };
     this.saveState();
     this.load();
   }
@@ -333,7 +375,9 @@ class ShardStore extends EventEmitter {
     // or updating a shard shouldn't reset them)
     const clean = cleanSource(source);
     if (source && !clean) throw new Error('Invalid source');
-    this.state[manifest.id] = { ...this.state[manifest.id], approved: [...manifest.keys], ...(clean ? { source: clean } : {}) };
+    this.state[manifest.id] = {
+      ...this.state[manifest.id], approved: [...manifest.keys], approvedActions: this.approvedDefaults(manifest), ...(clean ? { source: clean } : {}),
+    };
     this.saveState();
     this.load();
     return this.entries.get(manifest.id);
@@ -392,6 +436,68 @@ class ShardStore extends EventEmitter {
     this.setRule(id, { mode: 'only', apps: [...e.apps, entry] });
   }
 
+  // The key the user picked for one action ({ keys } or { none: true }), or null to go back to the
+  // shard's default. Emits 'actions' with the shard id and what the tablet should now get.
+  setBinding(id, actionId, binding) {
+    const e = this.mustGet(id);
+    if (!e.actionMap.has(actionId)) throw new Error(`Unknown action "${actionId}"`);
+    if (!this.bindingsFile) throw new Error('No bindings file');
+    let clean = null;
+    if (binding !== null) {
+      clean = cleanBinding(binding);
+      if (!clean) throw new Error('Invalid key');
+    }
+    // Read again first: never lose what's on disk because of an older copy in memory
+    this.readBindings();
+    const map = new Map(this.bindings.get(id) || []);
+    if (clean) map.set(actionId, clean); else map.delete(actionId);
+    const next = new Map(this.bindings);
+    if (map.size) next.set(id, map); else next.delete(id);
+    saveBindings(this.bindingsFile, next);
+    this.bindings = next;
+    this.resolveActionsOf(e);
+    this.emit('actions', id, publicActions(e.actions));
+  }
+
+  // Every action of a shard back to the shard's defaults
+  resetBindings(id) {
+    const e = this.mustGet(id);
+    if (!this.bindingsFile) throw new Error('No bindings file');
+    this.readBindings();
+    if (!this.bindings.has(id)) return;
+    const next = new Map(this.bindings);
+    next.delete(id);
+    saveBindings(this.bindingsFile, next);
+    this.bindings = next;
+    this.resolveActionsOf(e);
+    this.emit('actions', id, publicActions(e.actions));
+  }
+
+  // The user's own keys for a shard's actions, as saved: { actionId: binding }
+  bindingsOf(id) { return Object.fromEntries(this.bindings.get(id) || []); }
+
+  // Every shard's own keys, for a backup: { shardId: { actionId: binding } }
+  allBindings() { return Object.fromEntries([...this.bindings].map(([id, map]) => [id, Object.fromEntries(map)])); }
+
+  // Puts back the keys a backup saved for a shard (replacing the ones here). Bindings for actions
+  // the shard doesn't have (another version) or that don't check out are dropped one by one.
+  restoreBindings(id, saved) {
+    const e = this.mustGet(id);
+    if (!this.bindingsFile) throw new Error('No bindings file');
+    const map = new Map();
+    for (const [actionId, b] of Object.entries(saved && typeof saved === 'object' ? saved : {})) {
+      const clean = e.actionMap.has(actionId) ? cleanBinding(b) : null;
+      if (clean) map.set(actionId, clean);
+    }
+    this.readBindings();
+    const next = new Map(this.bindings);
+    if (map.size) next.set(id, map); else next.delete(id);
+    saveBindings(this.bindingsFile, next);
+    this.bindings = next;
+    this.resolveActionsOf(e);
+    this.emit('actions', id, publicActions(e.actions));
+  }
+
   // Saves the user's values for a shard's settings (each checked against the manifest) and emits
   // 'settings' with the shard id and its full set of values
   setSettings(id, values) {
@@ -446,7 +552,7 @@ class ShardStore extends EventEmitter {
     if (fs.existsSync(target)) throw new Error(`${target} already exists`);
     fs.mkdirSync(this.installDir, { recursive: true });
     fs.symlinkSync(path.resolve(sourceDir), target, process.platform === 'win32' ? 'junction' : 'dir');
-    this.state[manifest.id] = { approved: [...manifest.keys] };
+    this.state[manifest.id] = { approved: [...manifest.keys], approvedActions: this.approvedDefaults(manifest) };
     this.saveState();
     this.load();
     return this.entries.get(manifest.id);
