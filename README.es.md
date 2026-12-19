@@ -222,7 +222,7 @@ timeline
         0.5 : Ecosistema de shards : Galería comunitaria y más idiomas
         0.6 : Experiencia en la tablet : Menú mejorado, cambio automático y dirección fija
     section Siguiente
-        0.7 : Shards más potentes : Acciones, macros, sonidos, datos en vivo y ratón
+        0.7 : Shards más potentes : 0.7.0 acciones, macros, Abrir y sonidos : 0.7.1 datos en vivo, deslizadores y ratón
     section Después
         0.8 : Conectores : OBS y otras apps, con estado en vivo
         0.9 : Varias PCs : Una tablet para la PC de juego y la de emisión

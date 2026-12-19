@@ -216,7 +216,7 @@ timeline
         0.5 : Shard ecosystem : Community gallery and more languages
         0.6 : Tablet experience : Smarter menu, auto-switching and a fixed address
     section Next
-        0.7 : More capable shards : Actions, macros, sounds, live data and mouse
+        0.7 : More capable shards : 0.7.0 actions, macros, Open and sounds : 0.7.1 live data, sliders and mouse
     section Later
         0.8 : Connectors : OBS and other apps, with live state
         0.9 : Several PCs : One tablet for a gaming and a streaming PC
