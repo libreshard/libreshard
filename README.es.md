@@ -37,6 +37,9 @@ y compartir.
 - 🎛️ **Shards sin programar.** Coloca botones y elige sus teclas, iconos, imágenes y un tema en el
   editor visual, o importa un perfil de Stream Deck. Comparte cualquier shard en un solo archivo
   `.libreshard`.
+- ⚙️ **Acciones, macros y sonidos.** Cada botón ejecuta una acción que eliges en la PC: teclas, una
+  macro de teclas, esperas y texto, abrir un programa, un archivo, una carpeta o una web, o un
+  sonido. Cámbialas en la PC sin tocar el shard.
 - 🛡️ **Seguro desde el diseño.** La tablet solo muestra páginas. La PC pulsa únicamente las teclas
   que un shard declaró **y** que tú aprobaste, tras una revisión que marca los atajos peligrosos. Los
   shards no pueden llegar a internet, a tus archivos ni a otros shards.
@@ -221,8 +224,9 @@ timeline
         0.4 : Shards sin programar : Editor visual e importación de Stream Deck
         0.5 : Ecosistema de shards : Galería comunitaria y más idiomas
         0.6 : Experiencia en la tablet : Menú mejorado, cambio automático y dirección fija
+        0.7.0 : Shards más potentes : Acciones, macros, Abrir, sonidos y widgets
     section Siguiente
-        0.7 : Shards más potentes : 0.7.0 acciones, macros, Abrir y sonidos : 0.7.1 datos en vivo, deslizadores y ratón
+        0.7.1 : Datos en vivo : Deslizadores, estado en vivo y ratón
     section Después
         0.8 : Conectores : OBS y otras apps, con estado en vivo
         0.9 : Varias PCs : Una tablet para la PC de juego y la de emisión
