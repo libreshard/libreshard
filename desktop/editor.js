@@ -2,6 +2,8 @@
 // window.libreshardEditor (editor-preload.js): the main process validates and installs on "Save".
 // The canvas is an iframe (panel-preview.html) drawn by the tablet's own code; it reports clicks and
 // drags, and this page changes the panel and sends it back. Texts are always set as text.
+// Buttons run the panel's actions (panel format 2, panel-format.js): each new button gets an action
+// of its own, and several buttons can share one. Actions no button uses are dropped on every change.
 const api = window.libreshardEditor;
 const K = window.Keycodes;
 
@@ -18,6 +20,8 @@ const S = {
   imported: null, // { report, marks } after importing a Stream Deck profile, until the first save
   copyOf: null, // { name, version, kind } while editing someone else's panel, until the first save
   capture: null, // { done(combo) } while capturing a key
+  custom: {}, // what the user chose on this PC for this panel's actions: { actionId: value }
+  actionIds: new Set(), // every action id seen in this session (see newAction)
 };
 
 const $ = (id) => document.getElementById(id);
@@ -71,6 +75,45 @@ function freshId(prefix, used) {
 const newButtonId = () => freshId('b', new Set(allButtons().map((b) => b.id)));
 const newPageId = () => freshId('p', new Set(S.panel.pages.map((p) => p.id)));
 
+/* ---------- Actions ---------- */
+
+const actionById = (id) => S.panel.actions.find((a) => a.id === id) || null;
+const actionsOfButton = (b) => (b.action ? [b.action] : b.actions || []);
+// A new action (with `from`'s default, if given) at the end of the list; returns its id. Its id was
+// never used in this session: what the user picked on the PC for a removed action stays with it
+// until the panel is saved (main then forgets it).
+function newAction(from) {
+  for (const x of S.panel.actions) S.actionIds.add(x.id);
+  const a = { id: freshId('a', S.actionIds), default: from ? JSON.parse(JSON.stringify(from.default ?? '')) : '' };
+  S.actionIds.add(a.id);
+  S.panel.actions.push(a);
+  return a.id;
+}
+// Drops the actions no button uses (after deleting a button, or picking another action)
+function pruneActions() {
+  const used = new Set(allButtons().flatMap(actionsOfButton));
+  S.panel.actions = S.panel.actions.filter((a) => used.has(a.id));
+}
+// The buttons that run an action
+const usersOf = (id) => allButtons().filter((b) => actionsOfButton(b).includes(id));
+// An action's name when it has no label of its own: like actionLabels() in panel-format.js, the
+// label of the first button that runs it, else its keys
+function autoName(a) {
+  for (const b of allButtons()) {
+    const i = actionsOfButton(b).indexOf(a.id);
+    if (i < 0) continue;
+    const label = i === 1 ? (b.alt && b.alt.label) || b.label : b.label;
+    if (label) return label.replace(/\s+/g, ' ');
+  }
+  return typeof a.default === 'string' && a.default ? K.label(a.default, init.platform) : '';
+}
+const actionName = (a) => a.label || autoName(a) || t('editor.actionUnnamed');
+// What an action does, short: its keys, "Macro", or ↗ and ♪ for one whose target is picked on the PC
+const actionDoes = (a) => (a.kind === 'open' ? '↗' : a.kind === 'sound' ? '♪'
+  : typeof a.default === 'string' ? (a.default ? K.label(a.default, init.platform) : t('editor.noKey')) : a.default ? 'Macro' : t('editor.noKey'));
+// Whether an action can run: it has keys (or a macro), or opens something or plays a sound
+const ready = (a) => !!a && (a.kind === 'open' || a.kind === 'sound' || !!a.default);
+
 // Whether a rectangle is inside the grid and free on the current page (ignoring button `id`)
 function fits(col, row, w, h, id, p = page()) {
   const { cols, rows } = S.panel.grid;
@@ -79,15 +122,16 @@ function fits(col, row, w, h, id, p = page()) {
 }
 
 // A button that can't do anything yet: saving is refused until it can
-const incomplete = (b) => (KEYED.includes(b.type) && !b.key) ||
-  (b.type === 'toggle' && (!b.keys || !b.keys[0] || !b.keys[1])) ||
+const incomplete = (b) => (KEYED.includes(b.type) && !ready(actionById(b.action))) ||
+  (b.type === 'toggle' && (!b.actions || !b.actions.every((id) => ready(actionById(id))))) ||
   (b.type === 'page' && !b.page);
 
+// Every key the panel's actions press by default (macro steps too)
 function keysInUse() {
   const keys = new Set();
-  for (const b of allButtons()) {
-    if (KEYED.includes(b.type) && b.key) keys.add(b.key);
-    if (b.type === 'toggle') (b.keys || []).filter(Boolean).forEach((k) => keys.add(k));
+  for (const a of S.panel.actions) {
+    if (typeof a.default === 'string' && a.default) keys.add(a.default);
+    else if (a.default && a.default.macro) a.default.macro.forEach((st) => st.keys && keys.add(st.keys));
   }
   return [...keys];
 }
@@ -101,6 +145,7 @@ const snapshot = () => JSON.stringify({ panel: S.panel, meta: S.meta });
 function change(fn, { coalesce = null, props = true, pages = true } = {}) {
   const before = snapshot();
   fn();
+  pruneActions();
   if (snapshot() === before) return;
   if (!coalesce || coalesce !== S.coalesce) {
     S.undo.push(before);
@@ -239,7 +284,7 @@ function deletePage(i) {
 
 function createButton(col, row) {
   change(() => {
-    const b = { id: newButtonId(), col, row, w: 1, h: 1, type: 'press', key: '' };
+    const b = { id: newButtonId(), col, row, w: 1, h: 1, type: 'press', action: newAction() };
     page().buttons.push(b);
     S.sel = b.id;
     S.tab = 'button';
@@ -256,7 +301,8 @@ function deleteButton() {
   });
 }
 
-// A copy in the first free place of the same size, scanning row by row
+// A copy in the first free place of the same size, scanning row by row. The copy gets actions of
+// its own with the same keys: changing one button's keys doesn't change the other's.
 function duplicateButton() {
   const b = selected();
   if (!b) return;
@@ -266,6 +312,8 @@ function duplicateButton() {
       if (!fits(col, row, b.w, b.h, null)) continue;
       change(() => {
         const copy = { ...JSON.parse(JSON.stringify(b)), id: newButtonId(), col, row };
+        if (copy.action) copy.action = newAction(actionById(copy.action));
+        if (copy.actions) copy.actions = copy.actions.map((id) => newAction(actionById(id)));
         page().buttons.push(copy);
         S.sel = copy.id;
       });
@@ -281,17 +329,19 @@ function moveSelected(dc, dr) {
   change(() => { b.col += dc; b.row += dr; }, { coalesce: 'move:' + b.id });
 }
 
+// The button's first action stays across types (a press that becomes a toggle keeps it as the
+// first tap); one it no longer runs is dropped, unless another button runs it too.
 function setType(b, type) {
   change(() => {
-    const key = b.key || (b.keys && b.keys[0]) || '';
+    const first = actionsOfButton(b)[0];
     b.type = type;
-    delete b.key; delete b.keys; delete b.repeat; delete b.page;
+    delete b.action; delete b.actions; delete b.repeat; delete b.page;
     // The note of an imported button says why it had no action: once it has one, it's out of date
     if (type !== 'none') delete b.note;
     if (type !== 'toggle') delete b.alt;
-    if (KEYED.includes(type)) b.key = key;
+    if (KEYED.includes(type)) b.action = first || newAction();
     if (type === 'repeat') b.repeat = 100;
-    if (type === 'toggle') { b.keys = [key, '']; b.alt = {}; }
+    if (type === 'toggle') { b.actions = [first || newAction(), newAction()]; b.alt = {}; }
     if (type === 'page') b.page = S.panel.pages.find((p) => p.id !== page().id)?.id || 'back';
   });
 }
@@ -313,9 +363,10 @@ function setGrid(cols, rows) {
 /* ---------- Choosing keys ---------- */
 
 // A combo: modifiers, then one or more keys pressed in order (Alt + Num 1 + Num 6 + Num 4 is a
-// Windows Alt code). "Choose…" has a select per key plus an empty one to add another.
-function keyField(value, onChange, labelKey) {
-  const capturing = S.capture && S.capture.field === labelKey;
+// Windows Alt code). "Choose…" has a select per key plus an empty one to add another. `slot` tells
+// apart two key fields of one button (a toggle's two actions).
+function keyField(value, onChange, labelKey, slot = labelKey) {
+  const capturing = S.capture && S.capture.field === slot;
   const shown = capturing && S.capture.preview ? S.capture.preview : value;
   const { mods, keys } = K.split(value);
   const checks = K.MODIFIERS.map((m) => h('input', { type: 'checkbox', checked: mods.includes(m), onchange: () => apply() }));
@@ -332,7 +383,7 @@ function keyField(value, onChange, labelKey) {
     if (combo.length > K.MAX_LENGTH) { toast(t('editor.comboTooLong'), true); renderProps(); return; }
     onChange(combo);
   }
-  const where = S.sel + ':' + labelKey; // the chooser stays open while its button is the one shown
+  const where = S.sel + ':' + slot; // the chooser stays open while its button is the one shown
   const open = S.chooser === where;
   return h('div', { class: 'ed-keyfield' },
     h('div', { class: 'label' }, t(labelKey)),
@@ -340,7 +391,7 @@ function keyField(value, onChange, labelKey) {
       h('span', { class: 'key' + (shown ? '' : ' empty') }, shown ? K.label(shown, init.platform) : t('editor.noKey')),
       h('button', {
         class: 'btn small' + (capturing ? ' primary' : ''),
-        onclick: () => (capturing ? stopCapture() : startCapture(labelKey, onChange)),
+        onclick: () => (capturing ? stopCapture() : startCapture(slot, onChange)),
       }, capturing ? t('editor.capturing') : t('editor.capture')),
       h('button', { class: 'btn small' + (open ? ' on' : ''), onclick: () => { S.chooser = open ? null : where; renderProps(); } }, t('editor.chooseKey'))),
     open ? h('div', { class: 'ed-chooser' },
@@ -682,14 +733,16 @@ function renderButtonProps(box) {
       h('h2', null, t('editor.button')),
       h('p', { class: 'hint' }, t('editor.selectHint')),
       h('h2', null, t('editor.keysTitle')),
-      keysSummary());
+      keysSummary(),
+      h('h2', null, t('editor.actionsTitle')),
+      actionsSummary());
     return;
   }
   const typeSelect = h('select', { onchange: (e) => setType(b, e.target.value) },
     (b.type === 'none' ? ['none', ...TYPES] : TYPES).map((ty) => h('option', { value: ty, selected: ty === b.type }, t('editor.type.' + ty))));
   const action = [];
   if (KEYED.includes(b.type)) {
-    action.push(keyField(b.key, (v) => change(() => { b.key = v; }), 'editor.key'));
+    action.push(actionFields(b.action, (id) => { b.action = id; }, 'key'));
     if (b.type === 'repeat') {
       action.push(field('editor.repeatEvery', h('input', {
         type: 'number', class: 'ed-num', min: '50', max: '1000', step: '10', value: String(b.repeat || 100),
@@ -697,9 +750,8 @@ function renderButtonProps(box) {
       })));
     }
   } else if (b.type === 'toggle') {
-    const keys = b.keys || ['', ''];
-    action.push(keyField(keys[0], (v) => change(() => { b.keys = [v, keys[1]]; }), 'editor.toggleKey1'));
-    action.push(keyField(keys[1], (v) => change(() => { b.keys = [keys[0], v]; }), 'editor.toggleKey2'));
+    action.push(h('h3', null, t('editor.toggleKey1')), actionFields(b.actions[0], (id) => { b.actions = [id, b.actions[1]]; }, 'key1'));
+    action.push(h('h3', null, t('editor.toggleKey2')), actionFields(b.actions[1], (id) => { b.actions = [b.actions[0], id]; }, 'key2'));
   } else if (b.type === 'page') {
     action.push(field('editor.pageTarget', h('select', { onchange: (e) => change(() => { b.page = e.target.value; }) },
       h('option', { value: '', selected: !b.page }, '—'),
@@ -734,6 +786,39 @@ function renderButtonProps(box) {
   );
 }
 
+// The action a button runs, as fields: which one (one of the panel's, or a new one), its name in
+// the PC's Actions window, and its keys. `set(id)` points the button at another action; `slot`
+// tells the key fields of a toggle's two actions apart.
+function actionFields(id, set, slot) {
+  const a = actionById(id);
+  if (!a) return null;
+  const others = usersOf(a.id).length - 1;
+  const pick = h('select', {
+    'aria-label': t('editor.action'),
+    onchange: (e) => change(() => set(e.target.value === '' ? newAction() : e.target.value)),
+  },
+  S.panel.actions.map((x) => {
+    const name = actionName(x);
+    const does = actionDoes(x);
+    return h('option', { value: x.id, selected: x.id === a.id }, name === does ? name : `${name} · ${does}`);
+  }),
+  h('option', { value: '' }, t('editor.newAction')));
+  const custom = S.custom[a.id];
+  return h('div', { class: 'ed-action' },
+    field('editor.action', pick, others ? t('editor.actionShared', { count: others }) : null),
+    field('editor.actionName', h('input', {
+      type: 'text', maxlength: '60', value: a.label || '', placeholder: autoName(a) || t('editor.actionUnnamed'),
+      oninput: (e) => change(() => { if (e.target.value.trim()) a.label = e.target.value; else delete a.label; }, { coalesce: 'action-name:' + a.id, props: false }),
+      // Typing doesn't redraw the properties; leaving the field does, so the list shows the new name
+      onchange: (e) => { change(() => { const v = e.target.value.replace(/\s+/g, ' ').trim(); if (v) a.label = v; else delete a.label; }); renderProps(); },
+    }), t('editor.actionNameHint')),
+    typeof a.default === 'string' ? keyField(a.default, (v) => change(() => { a.default = v; }), 'editor.key', slot) : null,
+    custom ? h('div', { class: 'hint small' }, t(custom.none ? 'editor.actionCustomNone' : 'editor.actionCustom', { value: customLabel(custom) })) : null);
+}
+
+// What the user chose on this PC for an action, short
+const customLabel = (v) => (v.keys !== undefined ? K.label(v.keys, init.platform) : v.open ? '↗ ' + v.open : v.sound ? '♪' : v.none ? '' : 'Macro');
+
 function resize(b, w, h2) {
   w = Math.max(1, Math.round(w) || 1);
   h2 = Math.max(1, Math.round(h2) || 1);
@@ -759,6 +844,13 @@ function keysSummary() {
   return h('div', { class: 'keys' }, keys.map((k) => h('span', { class: 'key' + (dangerous.has(k) ? ' danger' : '') }, K.label(k, init.platform))));
 }
 
+// The panel's actions as the PC's Actions window will list them
+function actionsSummary() {
+  if (!S.panel.actions.length) return h('p', { class: 'hint small' }, t('editor.noActionsYet'));
+  return h('ul', { class: 'ed-actions' }, S.panel.actions.map((a) => h('li', null,
+    h('span', null, actionName(a)), ' ', h('span', { class: 'key' + (ready(a) ? '' : ' empty') }, actionDoes(a)))));
+}
+
 function renderWarnings() {
   const out = [];
   if (S.copyOf) out.push(copyNotice());
@@ -774,8 +866,8 @@ function renderWarnings() {
     }
   }
   if (S.check && S.check.unavailable.length) out.push(h('div', { class: 'warnbox warn' }, t('editor.unavailable', { keys: S.check.unavailable.join(', ') })));
-  const keyCount = keysInUse().length;
-  if (keyCount > init.limits.keys) out.push(h('div', { class: 'warnbox danger' }, t('editor.tooManyKeys', { count: keyCount, max: init.limits.keys })));
+  const actionCount = S.panel.actions.length;
+  if (actionCount > init.limits.actions) out.push(h('div', { class: 'warnbox danger' }, t('editor.tooManyActions', { count: actionCount, max: init.limits.actions })));
   const contrast = lowContrast();
   if (contrast) out.push(h('div', { class: 'warnbox warn' }, t('look.contrast', { ratio: contrast.toFixed(1) })));
   if (S.small.length) out.push(h('div', { class: 'warnbox warn' }, t('editor.small', { count: S.small.length })));
@@ -842,6 +934,7 @@ async function save() {
   }
   const r = await api.save(S.panel, S.meta);
   if (!r || r.ok === false) { toast(((r && r.errors) || [t('error.generic')]).join('\n'), true); return; }
+  S.custom = r.custom || {};
   const first = !S.id;
   const copied = r.copied === true && S.copyOf;
   S.id = r.id;
@@ -921,6 +1014,9 @@ async function start() {
   S.loadWarnings = init.warnings || [];
   S.imported = init.imported || null;
   S.copyOf = init.copyOf || null;
+  S.custom = init.custom || {};
+  for (const id of Object.keys(S.custom)) S.actionIds.add(id);
+  if (!Array.isArray(S.panel.actions)) S.panel.actions = [];
   // Every toggle has an object for its second state (an empty one isn't saved by the format)
   for (const b of allButtons()) if (b.type === 'toggle' && !b.alt) b.alt = {};
   // An imported panel isn't saved anywhere yet

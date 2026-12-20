@@ -266,14 +266,14 @@ test("saving someone else's panel creates a copy of the user's own and leaves th
     const dir = path.join(src, built.manifest.id + '-' + built.manifest.version);
     fs.mkdirSync(dir);
     for (const [f, content] of Object.entries(built.files)) fs.writeFileSync(path.join(dir, f), content);
-    const checked = validateManifest(built.manifest, { appVersion: '0.5.1' });
+    const checked = validateManifest(built.manifest, { appVersion: '0.7.0' });
     assert.ok(checked.ok, checked.errors && checked.errors.join());
     s.install(dir, checked.manifest, opts);
     return checked.manifest;
   };
   try {
     const s = t.make({ originalsDir: path.join(t.data, 'panel-originals') });
-    const panel = { format: 1, grid: { cols: 2, rows: 1 }, pages: [{ id: 'p1', name: 'Main', layout: 'grid', buttons: [{ id: 'b', col: 0, row: 0, w: 1, h: 1, type: 'press', key: 'f13' }] }] };
+    const panel = { format: 2, grid: { cols: 2, rows: 1 }, actions: [{ id: 'a1', default: 'f13' }], pages: [{ id: 'p1', name: 'Main', layout: 'grid', buttons: [{ id: 'b', col: 0, row: 0, w: 1, h: 1, type: 'press', action: 'a1' }] }] };
     const meta = { id: 'office', name: 'Office', author: 'Ana', description: 'Shortcuts', license: 'Apache-2.0', url: 'https://ana.example/office', apps: ['winword.exe'] };
     // The original, from the gallery (saving raises 1.1.0 to 1.1.1), with the user's favorite
     const original = save(s, { panel, meta: { ...meta, version: '1.1.0' } }, { source: { kind: 'gallery', id: 'office' } });
@@ -294,7 +294,7 @@ test("saving someone else's panel creates a copy of the user's own and leaves th
     assert.equal(isOwnPanel(s.sourceOf(copy.id)), true);
     assert.deepEqual(s.copiedFromOf(copy.id), { id: 'office', version: '1.1.1' });
     assert.deepEqual(fs.readFileSync(s.originalFile(copy.id)), originalPanel);
-    assert.equal(s.get(copy.id).allowed.has('f13'), true, 'its keys are approved: the user saved them here');
+    assert.deepEqual(s.get(copy.id).actions.map((a) => [a.id, a.binding, a.pending]), [['a1', { keys: 'f13' }, false]], 'its keys are approved: the user saved them here');
 
     // The original: same files, version, source and favorite
     assert.deepEqual(fs.readFileSync(path.join(t.user, 'office', 'panel.json')), originalPanel);

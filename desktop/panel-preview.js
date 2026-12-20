@@ -22,9 +22,14 @@
     draw();
   });
 
-  // A button that can't do anything yet (no key chosen, no page to open)
-  const incomplete = (b) => (['press', 'hold', 'repeat'].includes(b.type) && !b.key) ||
-    (b.type === 'toggle' && (!b.keys || b.keys.length !== 2 || !b.keys[0] || !b.keys[1])) ||
+  // A button that can't do anything yet (an action without keys, no page to open). Actions that
+  // open something or play a sound have no default: what they do is picked on the PC.
+  const ready = (id) => {
+    const a = (last.panel.actions || []).find((x) => x.id === id);
+    return !!a && (a.kind === 'open' || a.kind === 'sound' || !!a.default);
+  };
+  const incomplete = (b) => (['press', 'hold', 'repeat'].includes(b.type) && !ready(b.action)) ||
+    (b.type === 'toggle' && (!b.actions || b.actions.length !== 2 || !b.actions.every(ready))) ||
     (b.type === 'page' && !b.page);
 
   function draw() {

@@ -41,6 +41,11 @@ All notable changes to LibreShard are listed here. The format follows
   If you had picked another key set or system there, set those keys once in **Actions**.
   Discord's setup sheet sends the key you set. A button whose action has no key (such as Show
   desktop on GNOME) looks dimmed and says so; you can give it one.
+- **Shards made in the editor use actions.** Each button runs a named action, so **Actions** on the
+  shard's card changes any button's keys without opening the editor. In the editor, a button's action
+  takes its name from the button's text unless you give it another, and several buttons can share
+  one. A shard made with an earlier version opens as before and is converted when you save it; from
+  then on it needs LibreShard 0.7.0 or newer.
 - For authors: `actions` in the manifest, `data-action` and `data-action-hold` in the HTML, and
   `Shard.action()`, `Shard.actionDown()`, `Shard.actionUp()`, `Shard.actions()` and
   `Shard.onActions()` in JavaScript. See "Actions" in `docs/shards.md`.
