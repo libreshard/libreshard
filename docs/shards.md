@@ -185,6 +185,7 @@ the user decides on the PC which key it presses.
   { "id": "teams-mic", "group": "Microsoft Teams", "label": "Microphone", "default": "ctrl+shift+m" },
   { "id": "boost", "label": "Afterburner" },
   { "id": "music", "label": "Music player", "kind": "open" },
+  { "id": "horn", "label": "Air horn", "kind": "sound" },
   { "id": "sign", "label": "Signature",
     "default": { "macro": [ { "keys": "ctrl+end" }, { "wait": 100 }, { "text": "Regards, Ana" } ] } }
 ]
@@ -199,7 +200,7 @@ the user decides on the PC which key it presses.
 ```js
 Shard.action('mute');                 // press and release
 Shard.actionDown('talk'); Shard.actionUp('talk');
-const keys = await Shard.actions();   // { mute: { keys: 'ctrl+shift+f13' }, sign: { macro: true }, music: { open: 'Spotify' }, boost: null, … }
+const keys = await Shard.actions();   // { mute: { keys: 'ctrl+shift+f13' }, sign: { macro: true }, music: { open: 'Spotify' }, horn: { sound: true }, boost: null, … }
 Shard.onActions((keys) => { /* show the keys on the buttons, dim the ones with none */ });
 ```
 
@@ -224,9 +225,14 @@ Shard.onActions((keys) => { /* show the keys on the buttons, dim the ones with n
   arguments; it works while LibreShard is in front, but not while it's paused or while a shard limited
   to some apps is blocked. The tablet only learns the name (`{ open: 'Spotify' }`); if it's gone, the
   tablet says so.
+- **`"kind": "sound"`** marks an action meant to play a sound on the PC (a soundboard). It can't have
+  a `default` either: the user adds sounds to LibreShard on the PC (mp3, wav or ogg, up to 5 MB and
+  30 s each) and picks one with **Sound…** in the Actions window. Each tap plays it from the start,
+  through the output chosen in the PC's settings; pausing LibreShard silences it. The tablet only
+  learns that the action plays a sound (`{ sound: true }`).
 - **Defaults need approval** like `permissions.keys`: the install review lists every action with the
   key it would press or the steps of its macro, and a new version that changes a default asks again.
-  What the user picks in the Actions window (keys, a macro of their own, or something to open) needs no approval.
+  What the user picks in the Actions window (keys, a macro of their own, something to open or a sound) needs no approval.
 - The user can change, remove or restore each key in **Actions** on the shard's card, which warns
   about two actions on the same key, system shortcuts and, on Windows, keys another program took.
   Changes reach the open shard at once (`Shard.onActions`).

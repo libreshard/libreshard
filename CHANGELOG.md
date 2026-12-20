@@ -26,6 +26,11 @@ All notable changes to LibreShard are listed here. The format follows
   picked on the PC and opens as if you clicked it; the tablet only sees its name, and says so if
   it's no longer there. A shard can mark an action as meant to open something, and the install review
   says you choose what. Importing a backup restores what actions open only if you tick it.
+- **Sounds.** Add sounds in **Settings → Sounds** (mp3, wav or ogg, up to 5 MB and 30 s each, 100 MB in
+  all) and set any action to play one with **Sound…** in the Actions window: a soundboard on the
+  tablet. Choose where they play, such as a virtual audio cable to be heard in a call, and each
+  sound's volume. Tapping again starts a sound over, up to four play at once, and pausing LibreShard
+  silences them. A backup can include the sounds (a box, ticked by default, when you export).
 - **The bundled Discord, Desktop, Video calls and VS Code shards use actions**, so you can change any
   of their keys on the PC: to match the keybinds you already have in Discord, a shortcut you changed
   in VS Code, or a Linux desktop other than GNOME and XFCE. Discord and Desktop no longer have a

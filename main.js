@@ -26,6 +26,8 @@ const i18n = require('./i18n');
 const { labelFor } = require('./shard-settings');
 const { conflicts: actionConflicts, bindingKeys, bindingTypes, currentSystem } = require('./actions');
 const { listApps, openTarget } = require('./open-targets');
+const { SoundLibrary, checkFile: checkSoundFile, cleanName: cleanSoundName, LIMITS: SOUND_LIMITS } = require('./sounds');
+const { createSoundHost } = require('./sound-host');
 const { execFile } = require('child_process');
 const { createHotkeys } = require('./hotkeys');
 const { createLog, nullLog, shortId } = require('./log');
@@ -82,6 +84,9 @@ const SETTINGS = {
   panelAutoSwitch: { default: false, valid: (v) => typeof v === 'boolean' },
   // The daily check for a new version (updates.js): the app's only connection outside the network
   checkUpdates: { default: true, valid: (v) => typeof v === 'boolean' },
+  // Where sounds play: an output's id from the sound window, '' for the system's default. Local:
+  // ids are only good on this PC, so a backup leaves it out
+  soundOutput: { default: '', local: true, valid: (v) => typeof v === 'string' && v.length <= 200 },
   // A new version the user chose to ignore; its notice doesn't come back, a later version's does
   updateDismissed: { default: null, internal: true, valid: (v) => v === null || !!updates.parseVersion(v) },
   // The one-time "support LibreShard" notice: on how many days shards were used (counted on this PC,
@@ -273,6 +278,9 @@ async function start() {
     watch: true,
     log,
   });
+  // Sounds for "sound" actions, played in a hidden window (openSoundWindow, below)
+  const sounds = new SoundLibrary({ dir: dataFile('sounds') });
+  const soundHost = createSoundHost({ open: (h) => openSoundWindow(h), library: sounds, sink: () => cfg.soundOutput, log });
   if (cfg.pcId === null) {
     cfg.pcId = crypto.randomBytes(16).toString('hex');
     saveConfig(cfg);
@@ -329,6 +337,8 @@ async function start() {
       appVersion: app.getVersion(),
       // "Open" actions: what the user picked in this window, checked again right before opening
       opener: (open) => openTarget(open, { shell, execFile }),
+      // "Sound" actions: a library sound, by id; pausing the PC silences them all
+      player: { play: (id) => soundHost.play(id), stopAll: () => soundHost.stopAll() },
       log,
     });
   } catch (e) {
@@ -438,8 +448,9 @@ async function start() {
         port: cfg.port, allowPublicNetworks: cfg.allowPublicNetworks, confirmDevices: cfg.confirmDevices,
         allowAppsFromTablet: cfg.allowAppsFromTablet, language: cfg.language,
         closeToTray: cfg.closeToTray, openAtLogin: cfg.openAtLogin, panelAlwaysOnTop: cfg.panelAlwaysOnTop, panelAutoSwitch: cfg.panelAutoSwitch,
-        checkUpdates: cfg.checkUpdates,
+        checkUpdates: cfg.checkUpdates, soundOutput: cfg.soundOutput,
       },
+      sounds: { list: sounds.list(), total: sounds.totalBytes(), max: SOUND_LIMITS.totalBytes, fileMax: SOUND_LIMITS.fileBytes, seconds: SOUND_LIMITS.seconds },
     };
   }
 
@@ -454,6 +465,7 @@ async function start() {
   store.on('change', push);
   store.on('settings', push);
   store.on('actions', push);
+  sounds.on('change', push);
   devices.on('change', push);
   pairing.on('change', push);
 
@@ -671,6 +683,7 @@ async function start() {
     if (key === 'checkUpdates' && value && !update.checkedAt) checkForUpdates();
     if (key === 'panelAlwaysOnTop' && panel) panel.setAlwaysOnTop(value, PANEL_TOP_LEVEL);
     if (key === 'panelAutoSwitch') server.autoSwitchChanged();
+    if (key === 'soundOutput') soundHost.setSink(value);
     push();
   }
   handle('settings:set', applySetting);
@@ -897,9 +910,11 @@ async function start() {
   // review one after another; their saved state is applied once the user confirms each one.
   const backups = new Map(); // read backups waiting for the user's answer, by a random id
   let restoring = null; // { read, queue } while imported shards wait for their review
-  const settingsForBackup = () => Object.fromEntries(Object.keys(SETTINGS).filter((k) => !SETTINGS[k].internal).map((k) => [k, cfg[k]]));
+  const settingsForBackup = () => Object.fromEntries(Object.keys(SETTINGS).filter((k) => !SETTINGS[k].internal && !SETTINGS[k].local).map((k) => [k, cfg[k]]));
 
-  handle('backup:export', async () => {
+  // opts.sounds: whether the library's sounds go in (the window asks, ticked by default)
+  handle('backup:export', async (opts) => {
+    const withSounds = opts?.sounds === true;
     const day = new Date().toISOString().slice(0, 10);
     const r = await dialog.showSaveDialog(win, {
       title: t('backup.exportTitle'),
@@ -909,9 +924,9 @@ async function start() {
     if (r.canceled || !r.filePath) return { ok: true, saved: false };
     let rules = {};
     try { rules = JSON.parse(fs.readFileSync(rulesFile, 'utf8')) || {}; } catch { /* no valid rules: none saved */ }
-    const zip = backup.createBackup({ appVersion: app.getVersion(), config: settingsForBackup(), rules, bindings: store.allBindings(), state: store.state, shards: store.all(), originalFile: (id) => store.originalFile(id) });
+    const zip = backup.createBackup({ appVersion: app.getVersion(), config: settingsForBackup(), rules, bindings: store.allBindings(), state: store.state, shards: store.all(), originalFile: (id) => store.originalFile(id), sounds: withSounds ? sounds.list().map((e) => ({ ...e, file: sounds.file(e) })) : [] });
     fs.writeFileSync(r.filePath, zip);
-    log.info('backup-exported', { shards: store.all().filter((e) => !e.bundled && !e.linked).length, bytes: zip.length });
+    log.info('backup-exported', { shards: store.all().filter((e) => !e.bundled && !e.linked).length, sounds: withSounds ? sounds.list().length : 0, bytes: zip.length });
     return { ok: true, saved: true };
   });
 
@@ -940,6 +955,8 @@ async function start() {
         actionKeys: actionEntries(d, here).filter((a) => !a.open),
         actionOpens: actionEntries(d, here).filter((a) => a.open),
         riskyActionKeys: classifyKeys(Object.values(d.actionBindings).flatMap((map) => Object.values(map).flatMap(bindingKeys))).dangerous,
+        // Sounds this PC doesn't have yet
+        sounds: d.sounds.filter((x) => !sounds.has(x.id)).map(({ id, name, bytes }) => ({ id, name, bytes })),
       },
     };
   });
@@ -953,7 +970,11 @@ async function start() {
   function actionEntries(d, here) {
     return Object.entries(d.actionBindings).flatMap(([sid, map]) => Object.entries(map).map(([action, b]) => {
       const label = here(sid)?.actionMap.get(action)?.label;
-      return { shard: here(sid)?.manifest.name || sid, action: label ? labelFor(label, locale) : action, keys: b.keys || null, macro: b.macro || null, open: b.open || null };
+      return {
+        shard: here(sid)?.manifest.name || sid, action: label ? labelFor(label, locale) : action,
+        keys: b.keys || null, macro: b.macro || null, open: b.open || null, sound: b.sound || null,
+        soundName: b.sound ? (d.sounds.find((x) => x.id === b.sound) || sounds.get(b.sound))?.name || null : null,
+      };
     }));
   }
   // A backup's bindings for one shard, without what they open unless the user asked for it
@@ -971,11 +992,19 @@ async function start() {
     for (const [sid, st] of Object.entries(d.shards)) {
       if (store.all().some((e) => e.id === sid)) store.restoreState(sid, st);
     }
+    // Sounds first, so the bindings that play them find them; each is decoded again before it joins
+    let soundsAdded = 0;
+    for (const e of d.sounds) {
+      if (sounds.has(e.id)) continue;
+      const buf = read.soundOf(e.id);
+      const res = buf ? await addSound(buf, e.name) : { ok: false, reason: 'format' };
+      if (res.ok) { sounds.setVolume(e.id, e.volume); soundsAdded++; } else log.warn('backup-sound-refused', { reason: res.reason });
+    }
     for (const [sid, map] of Object.entries(d.actionBindings)) {
       if (store.all().some((e) => e.id === sid)) store.restoreBindings(sid, bindingsToRestore(map, opens));
     }
     const queue = d.installed.filter((sid) => !store.all().some((e) => e.id === sid));
-    log.info('backup-imported', { settings: Object.keys(d.config).length, rules: Object.keys(d.appRules).length, toInstall: queue.length, opens });
+    log.info('backup-imported', { settings: Object.keys(d.config).length, rules: Object.keys(d.appRules).length, toInstall: queue.length, opens, sounds: soundsAdded });
     restoring = { read, queue, opens };
     nextBackupReview();
   });
@@ -1046,6 +1075,94 @@ async function start() {
     const base = path.basename(target);
     return { ok: true, open: { kind, target, name: kind === 'app' ? base.replace(/\.(exe|lnk|url)$/i, '') : base } };
   });
+  /* ---------- Sounds ---------- */
+
+  // A file the user picked, or one from a backup: checked, decoded in the sound window (which gives
+  // its length) and copied into the library. { ok, sound, existed } or { ok: false, reason }.
+  async function addSound(buf, name) {
+    const c = checkSoundFile(buf);
+    if (!c.ok) return c;
+    const d = await soundHost.decode(buf);
+    if (!d.ok) return { ok: false, reason: 'format' };
+    return sounds.add(buf, { name, duration: d.duration });
+  }
+  handle('sounds:add', async () => {
+    const r = await dialog.showOpenDialog(win, {
+      title: t('sound.pickTitle'), properties: ['openFile', 'multiSelections'],
+      filters: [{ name: t('sound.filter'), extensions: ['mp3', 'wav', 'ogg', 'oga'] }],
+    });
+    if (r.canceled || !r.filePaths.length) return { ok: true, added: [], refused: [] };
+    const added = [];
+    const refused = [];
+    for (const file of r.filePaths.slice(0, 50)) {
+      const name = cleanSoundName(path.basename(file).replace(/\.[^.]+$/, ''));
+      let res;
+      try {
+        const st = fs.statSync(file);
+        res = st.size > SOUND_LIMITS.fileBytes ? { ok: false, reason: 'too-big' } : await addSound(fs.readFileSync(file), name);
+      } catch { res = { ok: false, reason: 'format' }; }
+      if (res.ok) added.push(res.sound.id);
+      else refused.push({ name, reason: res.reason });
+      log.info('sound-added', { ok: res.ok, reason: res.reason, existed: res.existed });
+    }
+    return { ok: true, added, refused };
+  });
+  handle('sounds:remove', (id) => {
+    if (typeof id !== 'string' || !sounds.has(id)) throw new Error('Unknown sound');
+    soundHost.forget(id);
+    sounds.remove(id);
+    log.info('sound-removed', {});
+  });
+  handle('sounds:volume', (id, volume) => {
+    if (typeof id !== 'string' || !sounds.setVolume(id, volume)) throw new Error('Unknown sound');
+  });
+  // Try it from the PC window: the same window and output the tablets use
+  handle('sounds:play', (id) => (typeof id === 'string' ? soundHost.play(id) : { ok: false }));
+  handle('sounds:stop', () => { soundHost.stopAll(); });
+  handle('sounds:outputs', () => soundHost.outputs());
+
+  // The hidden window that plays sounds: no Node, a preload that only passes messages, its own
+  // session (which may list audio outputs and nothing else), and no navigation.
+  function openSoundWindow({ onMessage, onGone }) {
+    const w = new BrowserWindow({
+      show: false, skipTaskbar: true, focusable: false, width: 200, height: 100,
+      webPreferences: {
+        preload: path.join(__dirname, 'desktop', 'sound-preload.js'),
+        partition: 'persist:sounds',
+        contextIsolation: true,
+        sandbox: true,
+        nodeIntegration: false,
+        autoplayPolicy: 'no-user-gesture-required',
+        backgroundThrottling: false,
+      },
+    });
+    const wc = w.webContents;
+    const ses = wc.session;
+    // Listing outputs with their names needs "media"; choosing one, "speaker-selection"
+    ses.setPermissionCheckHandler((_wc, permission) => ['media', 'speaker-selection'].includes(permission));
+    ses.setPermissionRequestHandler((_wc, permission, cb) => cb(permission === 'speaker-selection'));
+    wc.on('will-navigate', (e) => e.preventDefault());
+    wc.setWindowOpenHandler(() => ({ action: 'deny' }));
+    const reply = (e, msg) => { if (e.sender === wc) onMessage(msg); };
+    ipcMain.on('sound:reply', reply);
+    let ended = false;
+    const end = (reason) => {
+      if (ended) return;
+      ended = true;
+      ipcMain.removeListener('sound:reply', reply);
+      if (reason) log.warn('sound-window-gone', { reason });
+      onGone();
+    };
+    wc.on('render-process-gone', (_e, d) => { end(d.reason); if (!w.isDestroyed()) w.destroy(); });
+    w.on('closed', () => end(null));
+    const loaded = new Promise((resolve) => wc.once('did-finish-load', resolve));
+    w.loadFile(path.join(__dirname, 'desktop', 'sound.html'));
+    return {
+      send: (msg) => loaded.then(() => { if (!w.isDestroyed()) wc.send('sound', msg); }),
+      close: () => { if (!w.isDestroyed()) w.destroy(); },
+    };
+  }
+
   handle('shard:reset-actions', (id) => { store.resetBindings(entry(id).id); log.info('action-keys-reset', { shard: entry(id).id }); });
   // Which of these combos another program took (Windows): { combo: true | false | null }
   handle('actions:taken', (combos) => {
@@ -1624,6 +1741,7 @@ async function start() {
   win.on('closed', () => {
     if (panel) panel.destroy();
     if (editor) editor.destroy();
+    soundHost.close();
   });
   win.loadFile(DESKTOP_PAGE);
 }
