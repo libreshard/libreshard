@@ -126,7 +126,7 @@ function connect(mode) {
     if (m.type === 'switch' && typeof m.shard === 'string') requestSwitch(m.shard);
     if (m.type === 'error') lastError = m;
     if (m.type === 'denied') console.warn(m.action ? 'Action not approved:' : 'Key not allowed by the shard:', m.action || m.keys);
-    if (m.type === 'unbound') showToast(t('viewer.unbound'));
+    if (m.type === 'unbound') showToast(t(m.value ? 'viewer.unboundValue' : 'viewer.unbound'));
     if (m.type === 'blocked' && m.reason === 'self') {
       showToast(t('viewer.blockedSelf'));
       if (navigator.vibrate) navigator.vibrate([30, 60, 30]);

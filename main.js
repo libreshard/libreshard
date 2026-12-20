@@ -1468,7 +1468,8 @@ async function start() {
     if (!id || !store.get(id)) return {};
     const out = {};
     for (const [actionId, b] of Object.entries(store.bindingsOf(id))) {
-      out[actionId] = b.none ? { none: true } : b.keys !== undefined ? { keys: b.keys } : b.open ? { open: b.open.name } : b.sound ? { sound: b.sound } : { macro: true };
+      out[actionId] = b.none ? { none: true } : b.keys !== undefined ? { keys: b.keys } : b.open ? { open: b.open.name } : b.sound ? { sound: b.sound }
+        : b.builtin ? { builtin: b.builtin } : { macro: true };
     }
     return out;
   }

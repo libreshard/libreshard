@@ -149,7 +149,7 @@ test('a half-range action maps its maximum to 100 %', () => {
   }, { targets: { volume: target.fn } });
 });
 
-test('a value out of range or off its steps is ignored; a key action, a pending or unknown one is denied; an unassigned one is unbound', () => {
+test('a value out of range or off its steps is ignored; an unassigned one says so, once a second', () => {
   const target = fakeTarget();
   return withServer(async (s) => {
     const c = await authed(s);
@@ -157,14 +157,29 @@ test('a value out of range or off its steps is ignored; a key action, a pending 
     c.send(set('half', 15));
     for (const v of ['50', null, NaN]) c.send(set('vol', v));
     c.send(set('free', 10));
-    assert.deepEqual(await c.next(), { type: 'unbound', shard: 'mine', action: 'free' });
-    c.send(set('mute', 10));
-    assert.deepEqual(await c.next(), { type: 'denied', shard: 'mine', action: 'mute' });
-    c.send(set('nope', 10));
-    assert.deepEqual(await c.next(), { type: 'denied', shard: 'mine', action: 'nope' });
+    assert.deepEqual(await c.next(), { type: 'unbound', shard: 'mine', action: 'free', value: true });
+    for (const v of [20, 30]) c.send(set('free', v));
+    await sleep(80);
+    assert.equal(c.inbox.length, 0, 'a slider moving on an unassigned action is told once a second');
     assert.deepEqual(target.levels, []);
     assert.equal(s.keyboard.events.length, 0);
   }, { targets: { volume: target.fn } });
+});
+
+test('setting a key action or an unknown one is denied, and nothing is pressed', async () => {
+  for (const action of ['mute', 'nope']) {
+    const target = fakeTarget();
+    await withServer(async (s) => {
+      const c = await authed(s);
+      c.send(set(action, 10));
+      assert.deepEqual(await c.next(), { type: 'denied', shard: 'mine', action });
+      c.send(set(action, 20));
+      await sleep(80);
+      assert.equal(c.inbox.length, 0, 'once a second');
+      assert.deepEqual(target.levels, []);
+      assert.equal(s.keyboard.events.length, 0);
+    }, { targets: { volume: target.fn } });
+  }
 });
 
 test('a value action waiting for approval is denied', () => {

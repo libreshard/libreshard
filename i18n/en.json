@@ -699,6 +699,7 @@
   "about.supportHint": "LibreShard is free and always will be, with nothing locked behind a payment. Donations (Ko-fi or GitHub Sponsors) help keep it going.",
   "about.supportButton": "Support…",
   "viewer.unbound": "This button has no key yet. Pick one on the PC, in the shard's Actions.",
+  "viewer.unboundValue": "This slider doesn't set anything yet. Choose what it sets on the PC, in the shard's Actions.",
   "viewer.busy": "Another macro is still running. Try again when it ends.",
   "viewer.openFailed": "Couldn't open {name} on the PC.",
   "viewer.openMissing": "{name} is no longer on the PC. Pick it again in the shard's Actions.",

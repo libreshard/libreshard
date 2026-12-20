@@ -652,8 +652,8 @@ function startServer({
     // messages behind it.
     const sets = new Map(); // "shard\naction" → the latest value
     let setting = false;
-    // A slider that can't set anything (blocked, no sound device) would say so on every move: the
-    // tablet hears it at most once every SET_NOTICE_MS per shard
+    // A slider that can't set anything (denied, unassigned, blocked, no sound device) would say so on
+    // every move: the tablet hears it at most once every SET_NOTICE_MS per shard
     const setNotices = new Map(); // shard id → when it was last told
     const setNotice = (shardId, msg) => {
       const now = Date.now();
@@ -687,10 +687,11 @@ function startServer({
       if (!shard) return;
       const action = shard.actionMap.get(actionId);
       if (!action || action.pending || action.kind !== 'value') {
-        log.warn('denied', { shard: shardId, device: shortId(c.device.id) });
-        return send({ type: 'denied', shard: shardId, action: actionId });
+        warnOnce('denied', { shard: shardId, device: shortId(c.device.id) });
+        return setNotice(shardId, { type: 'denied', shard: shardId, action: actionId });
       }
-      if (!action.binding || !action.binding.builtin) return send({ type: 'unbound', shard: shardId, action: actionId });
+      // `value`: the tablet says "this slider sets nothing yet", not "has no key"
+      if (!action.binding || !action.binding.builtin) return setNotice(shardId, { type: 'unbound', shard: shardId, action: actionId, value: true });
       if (!valueFits(action, value)) return warnOnce('value-out-of-range', { shard: shardId });
       const target = targets[action.binding.builtin];
       if (typeof target !== 'function') return setNotice(shardId, { type: 'error', code: 'set-failed', reason: 'unavailable' });

@@ -699,6 +699,7 @@
   "about.supportHint": "LibreShard es gratis y lo seguirá siendo, sin nada bloqueado tras un pago. Las donaciones (Ko-fi o GitHub Sponsors) ayudan a mantenerlo.",
   "about.supportButton": "Apoyar…",
   "viewer.unbound": "Este botón aún no tiene tecla. Elige una en la PC, en las Acciones del shard.",
+  "viewer.unboundValue": "Este deslizador aún no controla nada. Elige qué controla en la PC, en las Acciones del shard.",
   "viewer.busy": "Todavía se está ejecutando otra macro. Vuelve a intentarlo cuando termine.",
   "viewer.openFailed": "No se pudo abrir {name} en la PC.",
   "viewer.openMissing": "{name} ya no está en la PC. Vuelve a elegirlo en las Acciones del shard.",
