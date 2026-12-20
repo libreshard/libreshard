@@ -48,7 +48,7 @@ test('the default size leaves the stylesheet alone', () => {
 });
 
 // Loads shard-api.js with document listeners that can be fired, and a parent that records messages
-function loadLive() {
+function loadLive(extra = {}) {
   const posted = [];
   const handlers = {};
   const root = { dataset: {}, lang: '', style: { setProperty() {} } };
@@ -60,6 +60,7 @@ function loadLive() {
   const parent = { postMessage: (m) => posted.push(m) };
   // The context is the page's window, as in a browser: handlers reach Shard as a global
   const context = { document, location: { search: '' }, navigator: { language: 'en' }, parent, URLSearchParams, setTimeout, clearTimeout, setInterval, clearInterval, console };
+  Object.assign(context, extra);
   context.window = context;
   context.addEventListener = (type, fn) => { windowListeners[type] = fn; };
   vm.createContext(context);
@@ -114,4 +115,133 @@ test('Shard.actions() asks the viewer, and onActions hears the PC\'s changes', a
   windowListeners.message({ source: parent, data: { __libreshard: true, t: 'actions', values: { mute: null } } });
   windowListeners.message({ source: {}, data: { __libreshard: true, t: 'actions', values: { evil: true } } });
   assert.deepEqual(heard, [{ mute: null }], 'only messages from the viewer count');
+});
+
+/* ---------- Gestures ---------- */
+
+// Timers that only run when the test moves the clock
+function fakeClock() {
+  let now = 0;
+  let seq = 0;
+  const timers = new Map();
+  return {
+    setTimeout: (fn, ms) => { timers.set(++seq, { fn, at: now + ms }); return seq; },
+    clearTimeout: (id) => timers.delete(id),
+    advance(ms) {
+      const end = now + ms;
+      for (;;) {
+        const next = [...timers.entries()].filter(([, t]) => t.at <= end).sort((a, b) => a[1].at - b[1].at)[0];
+        if (!next) break;
+        timers.delete(next[0]);
+        now = next[1].at;
+        next[1].fn();
+      }
+      now = end;
+    },
+  };
+}
+
+function gestures() {
+  const clock = fakeClock();
+  const warnings = [];
+  const fakeConsole = { ...console, warn: (...a) => warnings.push(a[0]) };
+  const live = loadLive({ setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout, console: fakeConsole });
+  const presses = () => live.posted.filter((m) => m.t === 'press').map(({ action, keys, long }) => (action ? 'a:' + action : 'k:' + keys) + (long ? ' long' : ''));
+  // A whole tap with the primary pointer: down, up after `ms`, then the click
+  const down = (el, extra = {}) => live.fire('pointerdown', { target: el, pointerId: 1, isPrimary: true, clientX: 0, clientY: 0, ...extra });
+  const up = (el, extra = {}) => live.fire('pointerup', { target: el, pointerId: 1, isPrimary: true, clientX: 0, clientY: 0, ...extra });
+  const click = (el) => live.fire('click', { target: el, detail: 1 });
+  const tapOn = (el, ms = 50) => { down(el); clock.advance(ms); up(el); click(el); };
+  return { ...live, clock, warnings, presses, down, up, click, tapOn };
+}
+
+test('a long press fires once the finger has stayed 500 ms, and its tap is not pressed too', () => {
+  const g = gestures();
+  const el = button({ 'data-key': 'f1', 'data-long-key': 'f2' });
+  g.down(el);
+  g.clock.advance(499);
+  assert.deepEqual(g.presses(), []);
+  g.clock.advance(1);
+  assert.deepEqual(g.presses(), ['k:f2 long'], 'while the finger is still down');
+  g.up(el);
+  g.click(el);
+  assert.deepEqual(g.presses(), ['k:f2 long']);
+  g.tapOn(el);
+  assert.deepEqual(g.presses(), ['k:f2 long', 'k:f1'], 'a short tap presses its key at once');
+});
+
+test('a finger that moves is not a long press; one that lifted elsewhere never swallows the next tap', () => {
+  const g = gestures();
+  const el = button({ 'data-action': 'tap', 'data-long-action': 'long' });
+  g.down(el);
+  g.fire('pointermove', { target: el, pointerId: 1, clientX: 30, clientY: 0 });
+  g.clock.advance(800);
+  g.up(el);
+  g.click(el);
+  assert.deepEqual(g.presses(), ['a:tap']);
+  // Long press, then the finger slides off and lifts: no click comes
+  g.down(el);
+  g.clock.advance(600);
+  g.up(el);
+  g.tapOn(el);
+  assert.deepEqual(g.presses(), ['a:tap', 'a:long long', 'a:tap']);
+});
+
+test('a double tap: the single one waits 250 ms; two within it are the double', () => {
+  const g = gestures();
+  const el = button({ 'data-action': 'one', 'data-double-action': 'two' });
+  g.tapOn(el);
+  assert.deepEqual(g.presses(), [], 'waiting for a second tap');
+  g.clock.advance(250);
+  assert.deepEqual(g.presses(), ['a:one']);
+  g.tapOn(el);
+  g.clock.advance(100);
+  g.tapOn(el);
+  g.clock.advance(1000);
+  assert.deepEqual(g.presses(), ['a:one', 'a:two'], 'the double replaces both taps');
+  // A button with only a double tap does nothing on one
+  const only = button({ 'data-double-key': 'f3' });
+  g.tapOn(only);
+  g.clock.advance(1000);
+  assert.deepEqual(g.presses(), ['a:one', 'a:two']);
+  g.tapOn(only);
+  g.tapOn(only);
+  assert.deepEqual(g.presses(), ['a:one', 'a:two', 'k:f3']);
+  // Buttons without gestures don't wait
+  g.tapOn(button({ 'data-key': 'f4' }));
+  assert.deepEqual(g.presses().at(-1), 'k:f4');
+});
+
+test('gestures are ignored on buttons that hold or repeat, with one warning each', () => {
+  const g = gestures();
+  const hold = button({ 'data-hold': 'shift', 'data-long-key': 'f2' });
+  g.down(hold);
+  g.clock.advance(600);
+  g.up(hold);
+  g.down(hold);
+  g.up(hold);
+  assert.deepEqual(g.presses(), []);
+  assert.deepEqual(g.posted.map((m) => m.t), ['down', 'up', 'down', 'up'], 'it still holds');
+  assert.equal(g.warnings.length, 1);
+  const rep = button({ 'data-key': 'volup', 'data-repeat': '', 'data-double-key': 'f2' });
+  g.down(rep);
+  g.up(rep);
+  g.click(rep);
+  g.clock.advance(500);
+  assert.deepEqual(g.presses(), ['k:volup']);
+  assert.equal(g.warnings.length, 2);
+});
+
+test('a second finger gets the gestures too, and the browser menu never opens on a long-press button', () => {
+  const g = gestures();
+  const el = button({ 'data-key': 'f1', 'data-long-key': 'f2' });
+  g.fire('pointerdown', { target: el, pointerId: 7, isPrimary: false, clientX: 0, clientY: 0 });
+  g.clock.advance(500);
+  g.fire('pointerup', { target: el, pointerId: 7, isPrimary: false, clientX: 0, clientY: 0 });
+  assert.deepEqual(g.presses(), ['k:f2 long']);
+  let prevented = 0;
+  const menu = (target) => g.fire('contextmenu', { target, preventDefault: () => prevented++ });
+  menu(el);
+  menu(button({ 'data-key': 'f1' }));
+  assert.equal(prevented, 1);
 });

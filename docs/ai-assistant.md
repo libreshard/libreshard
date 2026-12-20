@@ -80,7 +80,8 @@ Follow these rules from docs/shards.md:
 - List every key combo the shard presses in permissions.keys, using only the key names from the
   "Keys" section, and nothing it doesn't press.
 - Use data-key for a press, data-hold for keys held while the finger is down, and data-repeat for
-  keys that repeat while held.
+  keys that repeat while held. data-long-key (held 500 ms) and data-double-key (two quick taps) add
+  a second or third key to a press button.
 - Nothing from the internet: no CDNs, web fonts, fetch or external images. Everything lives in the
   folder or is embedded.
 - Fill the whole screen with relative units (%, vw, vh, grid, flex) and work upright and sideways.

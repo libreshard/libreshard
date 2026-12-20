@@ -100,16 +100,68 @@
 
   // A button presses keys (data-key) or an action (data-action, which wins if it has both)
   const TAP = '[data-key],[data-action]';
+  const isTap = (el) => el.hasAttribute('data-key') || el.hasAttribute('data-action');
   const tap = (el) => (el.hasAttribute('data-action') ? Shard.action(el.dataset.action) : Shard.press(el.dataset.key));
+
+  // Gestures (0.7.0) on a button that presses, or on one that only has gestures:
+  // data-long-action / data-long-key when the finger stays LONG_MS on it, and data-double-action /
+  // data-double-key for two taps within DOUBLE_MS. A button with a double tap waits DOUBLE_MS before
+  // its single tap; the others don't change. They make no sense where the finger staying down
+  // already means something: on [data-hold], [data-action-hold] and [data-repeat] they are ignored,
+  // with a warning in the console. Each gesture is one press of its keys or action.
+  const LONG_MS = 500;
+  const DOUBLE_MS = 250;
+  const MOVE_PX = 10; // a finger that moves this far is scrolling or swiping, not pressing long
+  const GESTURE = '[data-long-action],[data-long-key],[data-double-action],[data-double-key]';
+  const BUTTON = TAP + ',' + GESTURE;
+  const hasGesture = (el, g) => el.hasAttribute(`data-${g}-action`) || el.hasAttribute(`data-${g}-key`);
+  const warned = new WeakSet();
+  // { long, double } for a button whose gestures apply, or null
+  function gesturesOf(el) {
+    const long = hasGesture(el, 'long');
+    const double = hasGesture(el, 'double');
+    if (!long && !double) return null;
+    if (el.hasAttribute('data-hold') || el.hasAttribute('data-action-hold') || el.hasAttribute('data-repeat')) {
+      if (!warned.has(el)) {
+        warned.add(el);
+        console.warn('LibreShard: long press and double tap are ignored on a button that holds or repeats', el);
+      }
+      return null;
+    }
+    return { long, double };
+  }
+  // One press of a gesture's action or keys (the action wins). A long press says so, so the viewer
+  // can mark it with a longer pulse.
+  function pressGesture(el, g) {
+    const msg = el.hasAttribute(`data-${g}-action`) ? { t: 'press', action: String(el.dataset[g + 'Action']) } : { t: 'press', keys: el.dataset[g + 'Key'] };
+    if (g === 'long') msg.long = true;
+    post(msg);
+  }
+
+  // A tap: pressed at once, or, on a button with a double tap, after DOUBLE_MS unless a second comes
+  const waitingTap = new Map(); // button → timer
+  const longDone = new Set(); // buttons whose long press fired: their next click is part of it
+  function activate(el) {
+    const g = gesturesOf(el);
+    if (!g || !g.double) { if (isTap(el)) tap(el); return; }
+    if (waitingTap.has(el)) {
+      clearTimeout(waitingTap.get(el));
+      waitingTap.delete(el);
+      pressGesture(el, 'double');
+      return;
+    }
+    waitingTap.set(el, setTimeout(() => { waitingTap.delete(el); if (isTap(el)) tap(el); }, DOUBLE_MS));
+  }
 
   translate();
 
   document.addEventListener('click', (e) => {
-    const el = e.target.closest(TAP);
+    const el = e.target.closest(BUTTON);
     if (!el) return;
+    if (longDone.delete(el)) return;
     // A [data-repeat] button already pressed on pointerdown; a click from the keyboard (detail 0) didn't
     if (el.hasAttribute('data-repeat') && e.detail !== 0) return;
-    tap(el);
+    activate(el);
   });
 
   // Browsers only fire click for the primary pointer, so a [data-key] tapped with a second finger
@@ -118,17 +170,50 @@
   const secondary = new Map(); // pointerId → button
   document.addEventListener('pointerdown', (e) => {
     if (e.isPrimary) return;
-    const el = e.target.closest(TAP);
+    const el = e.target.closest(BUTTON);
     if (el && !el.hasAttribute('data-repeat')) secondary.set(e.pointerId, el);
   });
   document.addEventListener('pointerup', (e) => {
     const el = secondary.get(e.pointerId);
     if (!el) return;
     secondary.delete(e.pointerId);
+    if (longDone.delete(el)) return;
     const over = document.elementFromPoint(e.clientX, e.clientY);
-    if (over && el.contains(over)) tap(el);
+    if (over && el.contains(over)) activate(el);
   });
   document.addEventListener('pointercancel', (e) => secondary.delete(e.pointerId));
+
+  // The long press: a timer from pointerdown, dropped if the finger lifts, leaves or moves away first
+  const pressing = new Map(); // pointerId → { el, x, y, timer }
+  const dropLong = (id) => { const p = pressing.get(id); if (p) { clearTimeout(p.timer); pressing.delete(id); } };
+  document.addEventListener('pointerdown', (e) => {
+    const el = e.target.closest(BUTTON);
+    if (!el) return;
+    longDone.delete(el); // a click lost last time (the finger lifted elsewhere) never swallows this one
+    const g = gesturesOf(el);
+    if (!g || !g.long) return;
+    dropLong(e.pointerId);
+    const p = { el, x: e.clientX, y: e.clientY };
+    p.timer = setTimeout(() => {
+      pressing.delete(e.pointerId);
+      longDone.add(el);
+      if (waitingTap.has(el)) { clearTimeout(waitingTap.get(el)); waitingTap.delete(el); }
+      pressGesture(el, 'long');
+    }, LONG_MS);
+    pressing.set(e.pointerId, p);
+  });
+  document.addEventListener('pointermove', (e) => {
+    const p = pressing.get(e.pointerId);
+    if (p && Math.hypot(e.clientX - p.x, e.clientY - p.y) > MOVE_PX) dropLong(e.pointerId);
+  });
+  document.addEventListener('pointerup', (e) => dropLong(e.pointerId));
+  document.addEventListener('pointercancel', (e) => dropLong(e.pointerId));
+  // A finger held down also opens the browser's menu (Android): not on a button with a long press
+  document.addEventListener('contextmenu', (e) => {
+    const el = e.target.closest && e.target.closest(BUTTON);
+    const g = el && gesturesOf(el);
+    if (g && g.long) e.preventDefault();
+  });
 
   // [data-key][data-repeat] (or [data-action][data-repeat]): presses at once and, while the finger stays on it, again every
   // data-repeat ms (100 by default, 50–1000) after a 400 ms pause. Stops on release, on cancel and
@@ -154,7 +239,11 @@
   const endRepeat = (e) => { if (repeat && e.pointerId === repeat.pointer) stopRepeat(); };
   document.addEventListener('pointerup', endRepeat);
   document.addEventListener('pointercancel', endRepeat);
-  document.addEventListener('visibilitychange', () => { if (document.hidden) stopRepeat(); });
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) return;
+    stopRepeat();
+    for (const id of [...pressing.keys()]) dropLong(id);
+  });
   window.addEventListener('blur', stopRepeat);
   // [data-hold] holds keys and [data-action-hold] an action while the finger is on the button
   const HOLD = '[data-hold],[data-action-hold]';

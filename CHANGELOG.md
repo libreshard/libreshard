@@ -31,6 +31,9 @@ All notable changes to LibreShard are listed here. The format follows
   tablet. Choose where they play, such as a virtual audio cable to be heard in a call, and each
   sound's volume. Tapping again starts a sound over, up to four play at once, and pausing LibreShard
   silences them. A backup can include the sounds (a box, ticked by default, when you export).
+- **Long press and double tap.** A shard's button can do something else when held for half a second
+  or tapped twice (`data-long-key`, `data-double-key` and their `-action` forms). The tablet vibrates
+  when a long press is recognized.
 - **The bundled Discord, Desktop, Video calls and VS Code shards use actions**, so you can change any
   of their keys on the PC: to match the keybinds you already have in Discord, a shortcut you changed
   in VS Code, or a Linux desktop other than GNOME and XFCE. Discord and Desktop no longer have a

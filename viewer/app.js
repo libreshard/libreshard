@@ -890,7 +890,8 @@ window.addEventListener('message', (e) => {
   const key = current + (byAction ? '|a|' + d.action : '|k|' + d.keys);
   if (d.t === 'down') held.set(key, { type: 'up', ...msg });
   if (d.t === 'up') held.delete(key);
-  if (d.t !== 'up' && vibrateOnPress()) navigator.vibrate(15);
+  // A long press gets a longer pulse: the finger is still down, waiting to feel it
+  if (d.t !== 'up' && vibrateOnPress()) navigator.vibrate(d.long === true ? 40 : 15);
   send({ type: d.t, ...msg });
 });
 
