@@ -49,9 +49,15 @@ All notable changes to LibreShard are listed here. The format follows
   tap. What an action opens or plays stays on your PC: exporting or sharing the shard never carries
   it. A shard made with an earlier version opens as before and is converted when you save it; from
   then on it needs LibreShard 0.7.0 or newer.
+- **Widgets in the editor:** a clock (24 or 12 hours, with or without seconds), a timer, a
+  stopwatch and a counter. Tap a timer or stopwatch to start or pause it and hold it to reset; at
+  zero a timer vibrates and blinks until you tap it. A counter adds its step on a tap and, on a long
+  press, subtracts one step or resets, as you choose. They work on the tablet alone, need no
+  permission, and each tablet remembers where they were, even after reloading the page.
 - For authors: `actions` in the manifest, `data-action` and `data-action-hold` in the HTML, and
   `Shard.action()`, `Shard.actionDown()`, `Shard.actionUp()`, `Shard.actions()` and
   `Shard.onActions()` in JavaScript. See "Actions" in `docs/shards.md`.
+  `Shard.vibrate()` makes the tablet vibrate for something a shard does on its own, such as an alarm.
 
 ### App
 

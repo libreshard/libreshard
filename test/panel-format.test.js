@@ -47,12 +47,18 @@ const FULL = {
         { id: 'vol', col: 2, row: 0, w: 1, h: 1, type: 'repeat', action: 'vol', repeat: 200, icon: { kind: 'emoji', text: '🔊' } },
         { id: 'mic', col: 3, row: 0, w: 2, h: 2, type: 'toggle', actions: ['mic-on', 'mic-off'], label: 'Mic on', icon: { kind: 'image', file: 'images/0123456789ab.png', imported: 'streamdeck' }, alt: { label: 'Mic off', color: '#7f1d1d' } },
         { id: 'go2', col: 0, row: 1, w: 1, h: 1, type: 'page', page: 'p2', label: 'More' },
+        { id: 'clock', col: 1, row: 1, w: 1, h: 1, type: 'clock', hours: 12, seconds: true },
+        { id: 'count', col: 2, row: 1, w: 1, h: 1, type: 'counter', step: 5, onLong: 'reset', label: 'Kills' },
         { id: 'title', col: 0, row: 2, w: 3, h: 1, type: 'label', label: 'Streaming\ntools' },
         { id: 'web', col: 3, row: 2, w: 1, h: 1, type: 'none', label: 'Website', note: 'Opening websites is not supported' },
         { id: 'ff', col: 4, row: 2, w: 1, h: 1, type: 'press', action: 'browser', icon: { kind: 'emoji', text: '🦊' } },
       ],
     },
-    { id: 'p2', name: 'More', layout: 'grid', buttons: [{ id: 'back', col: 0, row: 0, w: 1, h: 1, type: 'page', page: 'back' }] },
+    { id: 'p2', name: 'More', layout: 'grid', buttons: [
+      { id: 'back', col: 0, row: 0, w: 1, h: 1, type: 'page', page: 'back' },
+      { id: 'tea', col: 1, row: 0, w: 2, h: 1, type: 'timer', duration: 240, label: 'Tea' },
+      { id: 'lap', col: 3, row: 0, w: 1, h: 1, type: 'stopwatch' },
+    ] },
   ],
 };
 
@@ -147,6 +153,34 @@ test('a press button can run other actions on a long press and a double tap; oth
   assert.deepEqual(actionLabels(r.panel, es), { tap: 'Mic', long: 'Mic (pulsación larga)', twice: 'Mic (doble toque)', held: 'SHIFT' });
   const bare = { ...r.panel, pages: [{ ...r.panel.pages[0], buttons: [{ ...a, label: undefined }] }] };
   assert.deepEqual(actionLabels(bare, es), { tap: 'F13', long: 'F14', twice: 'Sonido', held: 'SHIFT' }, 'without text: the key, or what kind of action it is');
+});
+
+test('widgets: clock, timer, stopwatch and counter keep their settings, run no action and get defaults', () => {
+  const r = validatePanel({
+    format: 2, grid: { cols: 4, rows: 2 },
+    actions: [{ id: 'x', default: 'f13' }],
+    pages: [{ id: 'p1', buttons: [
+      { id: 'c1', col: 0, row: 0, type: 'clock', hours: 24, seconds: 'yes', action: 'x' },
+      { id: 't1', col: 1, row: 0, type: 'timer', duration: 0 },
+      { id: 't2', col: 2, row: 0, type: 'timer', duration: 90, longAction: 'x' },
+      { id: 's1', col: 3, row: 0, type: 'stopwatch', step: 3 },
+      { id: 'n1', col: 0, row: 1, type: 'counter', step: 5000, onLong: 'zero' },
+      { id: 'n2', col: 1, row: 1, type: 'counter', step: 10, onLong: 'reset' },
+      { id: 't3', col: 2, row: 1, type: 'timer', duration: 24 * 3600 + 1 },
+    ] }],
+  });
+  assert.ok(r.ok, r.errors.join('\n'));
+  assert.deepEqual(r.warnings, []);
+  const by = Object.fromEntries(r.panel.pages[0].buttons.map((b) => [b.id, b]));
+  assert.deepEqual(by.c1, { id: 'c1', col: 0, row: 0, w: 1, h: 1, type: 'clock' }, '24 hours and no seconds are the defaults; no action');
+  assert.equal(by.t1.duration, 300, 'a timer needs at least one second');
+  assert.deepEqual(by.t2, { id: 't2', col: 2, row: 0, w: 1, h: 1, type: 'timer', duration: 90 });
+  assert.deepEqual(by.s1, { id: 's1', col: 3, row: 0, w: 1, h: 1, type: 'stopwatch' });
+  assert.deepEqual([by.n1.step, by.n1.onLong], [1, undefined], 'the step is at most 1000; a long press subtracts unless it resets');
+  assert.deepEqual([by.n2.step, by.n2.onLong], [10, 'reset']);
+  assert.equal(by.t3.duration, 300, 'at most 24 hours');
+  assert.deepEqual(r.panel.actions, [], 'widgets run no action, so the unused one is dropped');
+  assert.deepEqual(keysOf(r.panel), []);
 });
 
 test('problems with the panel as a whole make it invalid', () => {

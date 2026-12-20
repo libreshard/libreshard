@@ -96,6 +96,11 @@
     // that presses nothing (unassigned, or waiting for approval). onActions(cb) calls cb when they change.
     actions: () => ask({ t: 'actions' }, {}, (v) => v || {}),
     onActions: (cb) => { if (typeof cb === 'function') listeners.actions.push(cb); },
+    // A pulse on the tablet (the shard's frame can't vibrate it itself). vibrate() is a press's
+    // short one and vibrate('long') a long press's: both follow the user's "vibrate on press".
+    // vibrate('alarm') is for something that ended on its own, such as a timer: the viewer gives at
+    // most one every few seconds.
+    vibrate: (kind) => post({ t: 'vibrate', kind: kind === 'alarm' || kind === 'long' ? kind : 'tap' }),
   };
 
   // A button presses keys (data-key) or an action (data-action, which wins if it has both)

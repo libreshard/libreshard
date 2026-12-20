@@ -139,6 +139,10 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   // The corner the floating button covers on this tablet, and how much room to leave there
   console.log(Shard.corner, Shard.cornerSize); // 'tl', 'tr', 'bl' or 'br'; 64 (76 if it's large)
+
+  // A pulse on the tablet, for something your shard does on its own (since 0.7.0): a tap's, a long
+  // press's (both only if the user leaves "Vibrate on press" on), or an alarm (at most one every 3 s)
+  Shard.vibrate();              // or Shard.vibrate('long'), Shard.vibrate('alarm')
 });
 ```
 
@@ -389,6 +393,12 @@ page, or plays a sound, picked as in **Actions**; a **Tap** button can also run 
 long press and a double tap. What an action opens or plays is kept on your PC only: whoever
 installs a shard you share picks their own. If you change an action in the editor, saving uses
 that, even if you had picked something else for it in **Actions**.
+
+The editor also has **widgets**, buttons that work on the tablet alone and send nothing to the PC:
+a **clock** (24 or 12 hours, with or without seconds), a **timer** (tap to start or pause, hold to
+reset; at zero it vibrates and blinks until tapped), a **stopwatch** (tap to start or pause, hold
+to reset) and a **counter** (tap to add its step, hold to subtract one or to reset). Each tablet
+remembers where its timers, stopwatches and counters were, even if the page reloads.
 
 **Edit** on its card opens it again. A shard made in the editor that you got from someone else (from
 the gallery, a web address or a file) says **Edit a copy** instead: saving it creates a new shard of

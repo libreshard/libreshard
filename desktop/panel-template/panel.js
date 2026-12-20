@@ -6,7 +6,10 @@
 // A button with no text or icon shows what its action does: its default in the editor's preview,
 // and on the tablet whatever the user chose for it on the PC. Texts always go in with textContent, never as HTML.
 // window.Shard is injected after this script and doesn't exist in the editor's preview, so drawing
-// never needs it: only tapping a toggle and remembering its state do.
+// never needs it: only tapping a toggle or a widget and remembering their state do.
+// Widgets (clock, timer, stopwatch, counter) work here alone: they send nothing to the PC. A tap
+// starts, pauses or counts; a long press resets (or, on a counter, subtracts). Their state is saved
+// on the tablet with the toggles', so a running stopwatch or timer keeps going across reloads.
 (() => {
   const FONTS = { mono: 'var(--ls-mono)', serif: 'Georgia, Cambria, "Times New Roman", serif' };
   const SCALE = { s: '0.85', l: '1.2' };
@@ -120,6 +123,62 @@
   let onActions = () => {};
   let listening = false;
 
+  /* ---------- Widgets ---------- */
+  const WIDGETS = new Set(['clock', 'timer', 'stopwatch', 'counter']);
+  const LONG_MS = 500; // as shard-api.js's long press
+  const MOVE_PX = 10;
+  const COUNT_MAX = 999999;
+  let ticker = null; // the next repaint of the widgets of the panel drawn last
+
+  // 75000 → "1:15"; 3 723 000 → "1:02:03"; with tenths under an hour: "1:15.3"
+  function clockTime(ms, tenths) {
+    const all = Math.floor(ms / 1000);
+    const h = Math.floor(all / 3600);
+    const m = Math.floor((all % 3600) / 60);
+    const sec = String(all % 60).padStart(2, '0');
+    if (h) return `${h}:${String(m).padStart(2, '0')}:${sec}`;
+    return `${m}:${sec}` + (tenths ? '.' + Math.floor((ms % 1000) / 100) : '');
+  }
+
+  // The time of day in the tablet's language, with the hours the panel chose: [time, "PM" or ""]
+  const clockFormats = new Map();
+  function timeOfDay(b, date) {
+    const key = (b.hours === 12 ? 'h12' : 'h23') + (b.seconds ? 's' : '');
+    if (!clockFormats.has(key)) {
+      const lang = (window.Shard && Shard.lang) || navigator.language || 'en';
+      const opts = { hour: 'numeric', minute: '2-digit', second: b.seconds ? '2-digit' : undefined, hourCycle: b.hours === 12 ? 'h12' : 'h23' };
+      let f;
+      try { f = new Intl.DateTimeFormat(lang, opts); } catch { f = new Intl.DateTimeFormat('en', opts); }
+      clockFormats.set(key, f);
+    }
+    const parts = clockFormats.get(key).formatToParts(date);
+    const time = parts.filter((p) => p.type !== 'dayPeriod').map((p) => p.value).join('').trim();
+    return [time, parts.filter((p) => p.type === 'dayPeriod').map((p) => p.value).join('')];
+  }
+
+  // A widget's saved state, as it came from Shard.load(), checked against its button: or undefined
+  function cleanWidget(b, w) {
+    if (!w || typeof w !== 'object') return undefined;
+    const num = (v, min, max) => (typeof v === 'number' && Number.isFinite(v) && v >= min && v <= max ? v : undefined);
+    if (b.type === 'counter') { const n = num(w.n, -COUNT_MAX, COUNT_MAX); return n === undefined ? undefined : { n: Math.round(n) }; }
+    const now = Date.now();
+    if (b.type === 'stopwatch') {
+      const ms = num(w.ms, 0, 1e12);
+      if (ms === undefined) return undefined;
+      const since = num(w.since, 0, now);
+      return since === undefined ? { ms } : { ms, since };
+    }
+    if (b.type === 'timer') {
+      if (w.done === true) return { left: 0, done: true };
+      const full = (b.duration || 300) * 1000;
+      const end = num(w.end, 0, now + full);
+      if (end !== undefined) return { end };
+      const left = num(w.left, 0, full);
+      return left === undefined ? undefined : { left };
+    }
+    return undefined;
+  }
+
   // A finished touch as a page step: 1 next, -1 previous, 0 none. dx and dy in px (where the finger
   // lifted minus where it touched), ms how long it took, width the panel's. Mostly sideways, and
   // either far enough or quick (a flick).
@@ -187,7 +246,7 @@
     // What each action does on this PC, once the viewer says (null: not known yet)
     let values = null;
     panelStyle = {};
-    const saved = { toggles: {}, page: null };
+    const saved = { toggles: {}, page: null, widgets: {} };
     const history = [];
     let current = 0;
 
@@ -223,6 +282,113 @@
 
     const remember = () => { if (window.Shard) Shard.save(saved); };
 
+    // Widgets: what each one shows now, its taps, and one timer that repaints the ones on screen
+    const widgetButtons = pages.flatMap((p) => p.buttons.filter((b) => WIDGETS.has(b.type)));
+    const shown = new Map(); // widget element on screen → its button
+    const stateOf = (b) => saved.widgets[b.id] || {};
+    const timerLeft = (b) => {
+      const w = stateOf(b);
+      return w.end ? Math.max(0, w.end - Date.now()) : w.left ?? (b.duration || 300) * 1000;
+    };
+    function paint(el, b) {
+      const w = stateOf(b);
+      let text = '';
+      let small = '';
+      if (b.type === 'clock') [text, small] = timeOfDay(b, new Date());
+      else if (b.type === 'counter') text = String(w.n || 0);
+      else if (b.type === 'stopwatch') text = clockTime((w.ms || 0) + (w.since ? Date.now() - w.since : 0), true);
+      else if (b.type === 'timer') text = clockTime(Math.ceil(timerLeft(b) / 1000) * 1000, false);
+      const value = el.querySelector('.lsp-value');
+      if (value.dataset.text !== text + small) {
+        value.dataset.text = text + small;
+        value.firstChild.textContent = text;
+        value.lastChild.textContent = small;
+        // The digits shrink to fit the button: by how many characters there are
+        value.style.setProperty('--lsp-chars', String(Math.max(3, [...text].length + (small ? 1.5 : 0))));
+      }
+      // Paused with some time on it: the time shows dimmed
+      const paused = (b.type === 'stopwatch' && !w.since && w.ms > 0) || (b.type === 'timer' && !w.end && !w.done && w.left !== undefined);
+      el.classList.toggle('lsp-paused', paused);
+      el.classList.toggle('lsp-done', b.type === 'timer' && !!w.done);
+    }
+    // Repaints the widgets on screen, ends timers that ran out (on any page), and waits until the
+    // next change: the next second of a clock, tenth of a running stopwatch or second of a timer
+    function tick() {
+      clearTimeout(ticker);
+      ticker = null;
+      const now = Date.now();
+      for (const b of widgetButtons) {
+        const w = saved.widgets[b.id];
+        if (b.type !== 'timer' || !w || !w.end || w.end > now) continue;
+        saved.widgets[b.id] = { left: 0, done: true };
+        remember();
+        if (window.Shard && Shard.vibrate) Shard.vibrate('alarm');
+      }
+      let wait = Infinity;
+      for (const [el, b] of shown) {
+        paint(el, b);
+        const w = stateOf(b);
+        if (b.type === 'clock') wait = Math.min(wait, 1000 - (now % 1000));
+        else if (b.type === 'stopwatch' && w.since) wait = Math.min(wait, 100 - ((now - w.since) % 100));
+      }
+      for (const b of widgetButtons) {
+        const w = saved.widgets[b.id];
+        if (b.type === 'timer' && w && w.end) wait = Math.min(wait, ((w.end - now) % 1000) || 1000);
+      }
+      if (wait < Infinity) ticker = setTimeout(tick, Math.max(16, wait + 5));
+    }
+    function widgetTap(b) {
+      const w = stateOf(b);
+      const now = Date.now();
+      if (b.type === 'counter') saved.widgets[b.id] = { n: Math.min(COUNT_MAX, (w.n || 0) + (b.step || 1)) };
+      else if (b.type === 'stopwatch') saved.widgets[b.id] = w.since ? { ms: (w.ms || 0) + now - w.since } : { ms: w.ms || 0, since: now };
+      else if (b.type === 'timer') {
+        // A tap on a finished timer sets it back to its full time, ready to start again
+        if (w.done) delete saved.widgets[b.id];
+        else saved.widgets[b.id] = w.end ? { left: Math.max(0, w.end - now) } : { end: now + timerLeft(b) };
+      }
+    }
+    function widgetLong(b) {
+      const w = stateOf(b);
+      if (b.type === 'counter' && b.onLong !== 'reset') saved.widgets[b.id] = { n: Math.max(-COUNT_MAX, (w.n || 0) - (b.step || 1)) };
+      else delete saved.widgets[b.id];
+    }
+    // A tap or a long press on a widget (the clock has neither). Only on the tablet: in the editor's
+    // preview a click selects the button.
+    function widgetInput(el, b) {
+      if (!window.Shard || b.type === 'clock') return;
+      let press = null; // { id, x, y, timer }
+      let longDone = false;
+      const drop = () => { if (press) { clearTimeout(press.timer); press = null; } };
+      const done = () => { remember(); tick(); };
+      el.addEventListener('pointerdown', (e) => {
+        longDone = false;
+        drop();
+        if (!e.isPrimary) return;
+        press = { id: e.pointerId, x: e.clientX, y: e.clientY };
+        press.timer = setTimeout(() => {
+          press = null;
+          longDone = true;
+          if (Shard.vibrate) Shard.vibrate('long');
+          widgetLong(b);
+          done();
+        }, LONG_MS);
+      });
+      el.addEventListener('pointermove', (e) => {
+        if (press && e.pointerId === press.id && Math.hypot(e.clientX - press.x, e.clientY - press.y) > MOVE_PX) drop();
+      });
+      for (const type of ['pointerup', 'pointercancel', 'pointerleave']) el.addEventListener(type, drop);
+      // A finger held down also opens the browser's menu (Android)
+      el.addEventListener('contextmenu', (e) => e.preventDefault());
+      el.addEventListener('click', (e) => {
+        if (afterSwipe(e)) return;
+        if (longDone) { longDone = false; return; }
+        if (Shard.vibrate) Shard.vibrate();
+        widgetTap(b);
+        done();
+      });
+    }
+
     function button(b) {
       let look = b.type === 'toggle' && saved.toggles[b.id] && b.alt ? { ...b, ...b.alt } : b;
       // The action this button runs now (a toggle's depends on its state)
@@ -233,8 +399,10 @@
         const target = { back: '↩', next: '→', prev: '←' }[b.page] || '→ ' + (pages.find((p) => p.id === b.page)?.name || '');
         look = { ...look, label: target };
       }
-      const tag = b.type === 'label' || b.type === 'none' ? 'div' : 'button';
-      const el = make(tag, 'ls-btn lsp-btn' + (b.type === 'label' ? ' lsp-label' : b.type === 'none' ? ' lsp-none' : ''));
+      const widget = WIDGETS.has(b.type);
+      const tag = b.type === 'label' || b.type === 'none' || b.type === 'clock' ? 'div' : 'button';
+      const el = make(tag, 'ls-btn lsp-btn' + (b.type === 'label' ? ' lsp-label' : b.type === 'none' ? ' lsp-none' : '') +
+        (widget ? ' lsp-widget lsp-' + b.type : ''));
       el.dataset.id = b.id;
       el.style.gridColumn = `${b.col + 1} / span ${b.w}`;
       el.style.gridRow = `${b.row + 1} / span ${b.h}`;
@@ -250,7 +418,17 @@
       else if (b.type === 'toggle') el.dataset.actionLabel = action;
       else if (b.type === 'none') el.setAttribute('aria-disabled', 'true');
       content(el, look, imageUrl);
-      if (!look.label && tag === 'button') {
+      if (widget) {
+        // The time or count, under the label (over it when the label goes at the bottom)
+        const value = make('span', 'lsp-value');
+        value.append(make('span'), make('span', 'lsp-ampm'));
+        const label = el.querySelector('.lsp-text');
+        if (label && look.labelPos === 'bottom') label.before(value); else el.append(value);
+        shown.set(el, b);
+        paint(el, b);
+        widgetInput(el, b);
+      }
+      if (!look.label && tag === 'button' && !widget) {
         const what = action ? actions.get(action)?.label || look.does : b.type === 'page' ? b.page : '';
         if (what) el.setAttribute('aria-label', what);
       }
@@ -281,7 +459,9 @@
     const showActions = () => { if (values && window.LS && LS.showActions) LS.showActions(values, '—'); };
 
     function draw() {
+      shown.clear();
       grid.replaceChildren(...pages[current].buttons.map(button));
+      tick();
       showActions();
       for (const [i, tab] of [...tabs.children].entries()) tab.setAttribute('aria-pressed', String(i === current));
     }
@@ -327,6 +507,12 @@
         if (d.toggles && typeof d.toggles === 'object') {
           for (const p of pages) for (const b of p.buttons) if (b.type === 'toggle' && d.toggles[b.id] === 1) saved.toggles[b.id] = 1;
         }
+        if (d.widgets && typeof d.widgets === 'object') {
+          for (const b of widgetButtons) {
+            const w = cleanWidget(b, d.widgets[b.id]);
+            if (w) saved.widgets[b.id] = w;
+          }
+        }
         const i = pages.findIndex((p) => p.id === d.page);
         if (i >= 0 && opts.page === undefined) { current = i; saved.page = d.page; }
         draw();
@@ -336,7 +522,7 @@
     return { showPage: (id) => { const i = pages.findIndex((p) => p.id === id); if (i >= 0) { current = i; draw(); } } };
   }
 
-  window.LibrePanel = { render, swipeStep };
+  window.LibrePanel = { render, swipeStep, clockTime, cleanWidget };
 
   if (window.LS_PANEL) {
     const start = () => render(window.LS_PANEL, document.getElementById('panel'), { name: window.LS_PANEL_NAME });

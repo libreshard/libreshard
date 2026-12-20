@@ -19,18 +19,26 @@
 //
 // An action's "label" is optional: without one the manifest gets the label of the first button
 // that uses it (actionLabels). "kind" is "open" or "sound" for an action whose target the user
-// picks on the PC; those have no default. Format 1 (0.4–0.6) panels, with "key" and "keys" on the
-// buttons, are read as format 2 (upgradePanel) and saved as format 2.
+// picks on the PC; those have no default.
+//
+// Widgets are buttons that work on the tablet alone and run no action: "clock" (hours 12 or 24,
+// seconds true or not), "timer" (duration in seconds), "stopwatch" and "counter" (step, and onLong
+// "reset" to reset instead of subtracting one step). panel.js keeps their state on the tablet.
+//
+// Format 1 (0.4–0.6) panels, with "key" and "keys" on the buttons, are read as format 2
+// (upgradePanel) and saved as format 2.
 const crypto = require('crypto');
 const { parse, normalize } = require('./keys');
 const { cleanMacro, ID: ACTION_ID, MAX_ACTIONS } = require('./actions');
 
 const FORMAT = 2;
 const MIN_APP_VERSION = '0.7.0';
-const LIMITS = { grid: 24, pages: 50, text: 60, note: 120, actions: MAX_ACTIONS, combo: 64, image: 288, buttonImage: 640, background: 1920, repeat: [50, 1000] };
+const LIMITS = { grid: 24, pages: 50, text: 60, note: 120, actions: MAX_ACTIONS, combo: 64, image: 288, buttonImage: 640, background: 1920, repeat: [50, 1000], duration: [1, 24 * 3600], step: [1, 1000] };
 const ACTION_KINDS = ['keys', 'open', 'sound'];
+// Widgets work on the tablet alone: they send nothing to the PC and need no permission
+const WIDGETS = ['clock', 'timer', 'stopwatch', 'counter'];
 
-const TYPES = ['press', 'hold', 'repeat', 'toggle', 'page', 'label', 'none'];
+const TYPES = ['press', 'hold', 'repeat', 'toggle', 'page', 'label', 'none', ...WIDGETS];
 const KEYED = new Set(['press', 'hold', 'repeat']);
 const PAGE_TARGETS = ['back', 'next', 'prev'];
 const LABEL_POS = ['top', 'middle', 'bottom'];
@@ -222,6 +230,16 @@ function cleanButton(raw, ctx) {
   } else if (type === 'page') {
     if (PAGE_TARGETS.includes(raw.page) || (typeof raw.page === 'string' && ctx.pageIds.has(raw.page))) b.page = raw.page;
     else { warn(`${where}: the page it opens doesn't exist`); b.type = 'none'; }
+  } else if (type === 'clock') {
+    // 24-hour clock without seconds unless chosen otherwise
+    if (raw.hours === 12) b.hours = 12;
+    if (raw.seconds === true) b.seconds = true;
+  } else if (type === 'timer') {
+    b.duration = intIn(raw.duration, ...LIMITS.duration) ?? 300;
+  } else if (type === 'counter') {
+    // A long press subtracts one step unless it resets the count
+    b.step = intIn(raw.step, ...LIMITS.step) ?? 1;
+    if (raw.onLong === 'reset') b.onLong = 'reset';
   }
 
   Object.assign(b, cleanLook(raw, files));
@@ -520,4 +538,4 @@ function buildShard({ panel, meta = {}, template = {}, names }) {
   };
 }
 
-module.exports = { validatePanel, upgradePanel, keysOf, actionLabels, actionsOfButton, usesOf, imagesOf, importedImages, imageFile, buildShard, panelId, nextVersion, isOwnPanel, copyName, copyOfPanel, FORMAT, LIMITS, MIN_APP_VERSION };
+module.exports = { WIDGETS, validatePanel, upgradePanel, keysOf, actionLabels, actionsOfButton, usesOf, imagesOf, importedImages, imageFile, buildShard, panelId, nextVersion, isOwnPanel, copyName, copyOfPanel, FORMAT, LIMITS, MIN_APP_VERSION };
