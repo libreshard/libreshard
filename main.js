@@ -1042,7 +1042,9 @@ async function start() {
     if (r.canceled || !r.filePaths[0]) return { ok: true };
     const target = r.filePaths[0];
     pickedTargets.add(pickKey({ kind, target }));
-    return { ok: true, open: { kind, target, name: path.basename(target).replace(kind === 'app' ? /\.(exe|lnk|url)$/i : /$^/, '') } };
+    // A program is named without its extension; a file keeps it
+    const base = path.basename(target);
+    return { ok: true, open: { kind, target, name: kind === 'app' ? base.replace(/\.(exe|lnk|url)$/i, '') : base } };
   });
   handle('shard:reset-actions', (id) => { store.resetBindings(entry(id).id); log.info('action-keys-reset', { shard: entry(id).id }); });
   // Which of these combos another program took (Windows): { combo: true | false | null }
