@@ -6,6 +6,11 @@ All notable changes to LibreShard are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.7.2] - 2026-12-20
+
+Shards can follow and adjust the PC: show its volume, what's playing and more, set the volume
+with a slider, and move the mouse. Each press can also make a short sound.
+
 ### Shards
 
 - **Sound on tap.** Each press can make a short sound to confirm it: on the PC, on the tablet or
@@ -474,7 +479,8 @@ First public release.
 - Linux `.deb` (with an AppArmor profile for Ubuntu 24.04 and newer) and AppImage.
 - Electron Fuses: no `ELECTRON_RUN_AS_NODE`, no inspector flags, and `app.asar` integrity checks.
 
-[Unreleased]: https://github.com/libreshard/libreshard/compare/v0.7.1...HEAD
+[Unreleased]: https://github.com/libreshard/libreshard/compare/v0.7.2...HEAD
+[0.7.2]: https://github.com/libreshard/libreshard/compare/v0.7.1...v0.7.2
 [0.7.1]: https://github.com/libreshard/libreshard/compare/v0.7.0...v0.7.1
 [0.7.0]: https://github.com/libreshard/libreshard/compare/v0.6.3...v0.7.0
 [0.6.3]: https://github.com/libreshard/libreshard/compare/v0.6.2...v0.6.3
