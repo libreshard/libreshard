@@ -76,6 +76,7 @@ and use the developer tools on the shard's iframe.
 | `permissions.keys` | yes, unless the shard only uses `actions` | The closed list of combos the shard may press (up to 300). Nothing else is ever typed. |
 | `actions` | no | Named actions whose key the user picks on the PC (see [below](#actions-keys-the-user-picks)). Needs LibreShard 0.7. |
 | `permissions.state` | no | Live data the shard may read: `volume`, `media`, `system`, `app` (see [below](#live-data-from-the-pc)). Needs LibreShard 0.7.2. |
+| `permissions.pointer` | no | `true` to move the PC's mouse, click and scroll (see [below](#mouse-and-scroll)). Needs LibreShard 0.7.2. |
 | `author` | no | Shown on the menu card. |
 | `version` | no | Informational; shown when the user updates the shard. |
 | `icon` | no | An emoji or a letter. Without it, the name's initial is used. |
@@ -385,6 +386,44 @@ document.addEventListener('DOMContentLoaded', async () => {
   `typeof Shard.state === 'function'`, or set `minAppVersion` to `"0.7.2"`.
 - Showing data is all a shard does with it: there's no way to send it anywhere (no network).
 
+## Mouse and scroll
+
+Since LibreShard 0.7.2 a shard can move the PC's mouse, click and turn the wheel: a touchpad, a
+scroll strip, a "click here" button for a game. Ask for it in the manifest:
+
+```json
+"permissions": { "pointer": true }
+```
+
+```js
+Shard.pointer.move(12, -3);     // px, relative to where the pointer is
+Shard.pointer.scroll(0, 1.5);   // wheel notches: positive y scrolls down, positive x right
+Shard.pointer.click();          // 'left' (default), 'right' or 'middle'
+Shard.pointer.down('left');     // hold a button (to drag)...
+Shard.pointer.up('left');       // ...and let it go
+```
+
+Or with no JavaScript, a strip that scrolls the PC when a finger drags inside it:
+
+```html
+<div data-scroll="30">Scroll</div>
+```
+
+- Call `move` and `scroll` as often as you like (on every `pointermove`): they add up and go to the
+  PC at most every 16 ms, moves in whole pixels and scrolls in notches with fractions. A click first
+  sends what was waiting, so it lands where the pointer went.
+- `data-scroll` scrolls like a page on the tablet: dragging up scrolls down. Its value is how many
+  px of finger make one notch (40 if empty); a negative value turns it around.
+- A held button is let go when the shard closes, the tablet hides it or the PC pauses, like a held key.
+- The install review shows that the shard can use the mouse, and the user approves it like keys. A
+  version that adds it waits until they approve it again.
+- A click never reaches LibreShard itself: while the pointer is over one of its windows, or one of
+  its dialogs is open, the tablet gets a notice instead. Moves still go anywhere.
+- With `apps` in the manifest, the mouse only works while one of those apps is in front.
+- Older versions of LibreShard ignore `permissions.pointer` and have no `Shard.pointer`: set
+  `minAppVersion` to `"0.7.2"`.
+- The bundled Touchpad shard ([shards/touchpad](../shards/touchpad)) uses all of it.
+
 ## What a shard can't do
 
 Every shard file is served with this Content Security Policy:
@@ -401,6 +440,7 @@ So a shard:
 - runs in a sandboxed iframe: it can't read the viewer, other shards or the tablet's storage;
 - can only ask the viewer to press keys from its own manifest, and the PC checks that again;
 - only gets the live data the user approved for it, and never a window's title;
+- can only use the mouse if the user approved it, and can't click on LibreShard's own windows;
 - can't run programs or commands on the PC, and a value action only sends a number to a target the
   user approved or chose on the PC.
 

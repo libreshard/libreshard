@@ -10,6 +10,7 @@ const { hostAllowed, isLoopback, isPrivateAddress } = require('./net');
 const { Pairing, Devices, RateLimiter, cleanName, safeEqual } = require('./pairing');
 const { ShardStore } = require('./shard-store');
 const { ID: ACTION_ID, valueFits, toPercent } = require('./actions');
+const BUTTONS = ['left', 'right', 'middle']; // mouse buttons, as pointer.js names them
 const { appLabel, appMatches, exeKey, isSelfApp } = require('./focus/apps');
 const i18n = require('./i18n');
 const { nullLog, once, shortId } = require('./log');
@@ -38,7 +39,16 @@ const TAP_WHERE = ['none', 'pc', 'tablet']; // where the sound on tap plays
 const ALLOW_WINDOW_MS = 60000; // how long after a block the tablet may answer "allow here too"
 const FOCUS_POLL_MS = 500; // how often the foreground app is checked while a restricted shard is open or a tablet auto-switches
 const STATE_EVERY_MS = 250; // live data goes to a tablet at most 4 times a second (the latest values win)
-const SET_NOTICE_MS = 1000; // at most one "blocked" or "set-failed" notice a second per shard for value actions
+const SET_NOTICE_MS = 1000; // at most one notice a second per shard for value actions and the mouse
+// The mouse (0.7.2): its messages have their own, higher rate (a finger moving sends many), and each
+// one moves or scrolls a bounded amount. Moves and scrolls waiting their turn are added together.
+const POINTER_TYPES = new Set(['pointer', 'scroll', 'click']);
+const POINTER_RATE = 240; // mouse messages per second per connection (a button's 'up' is never dropped)
+const MAX_MOVE = 1000; // px per message, each axis
+const MAX_SCROLL = 20; // wheel notches per message, each axis
+const MAX_POINTER_QUEUE = 64; // mouse steps waiting per connection
+const CLICK_MS = 30; // how long a click holds the button down
+const POINTER_APPS_MS = 250; // how long a move or scroll trusts the last check of the shard's apps
 // HTTP requests per minute per address. A shard loads all its files at once and a tablet may open
 // several in a row, so this is far above normal use; it only stops floods that would keep the
 // file system busy.
@@ -167,6 +177,12 @@ function cleanCarry(carry) {
 //   server.tapSoundChanged(), in a 'tap-sound' message; played here when it's 'pc'.
 // - liveData: live/index.js createLiveData(), for shards with permissions.state ({ watch, values,
 //   cover }). Without one, 'watch' is ignored and shards get no live data.
+// - pointer: the mouse for shards with permissions.pointer ({ supported, move(dx, dy), scroll(dx, dy),
+//   button(name, down) }, each → { ok } or { ok: false, reason }; pointer.js). By default pointer.js,
+//   or none when a keyboard is passed (tests pass a fake). Without one, the mouse fails.
+// - isOverSelf(): whether the pointer is over one of LibreShard's own windows, or one of its dialogs
+//   is open (main.js). A click or a button press then is blocked: a shard must never click "Allow" or
+//   "Approve". By default false.
 // - targets: the PC's own targets for value actions, { volume: async (level 0–100) → { ok } or
 //   { ok: false, reason } } (main.js: live/volume-*.js). Without one, setting it fails.
 // - log: where events and errors go (log.js); by default nowhere. Never device names, IPs or keys typed.
@@ -179,7 +195,7 @@ function startServer({
   fixedUrl = () => null, moveTtlMs = MOVE_TTL_MS, pcId = null,
   confirmTimeoutMs = CONFIRM_TIMEOUT_MS, onShardOpened, layoutModifiers, textInput, opener = async () => ({ ok: false, reason: 'failed' }),
   player = { play: async () => ({ ok: false, reason: 'failed' }), stopAll: () => {} },
-  tapSound = () => null, liveData = null, targets = {},
+  tapSound = () => null, liveData = null, targets = {}, pointer, isOverSelf = () => false,
 }) {
   const warnOnce = once(log);
   // The sound on tap as tablets get it: they only play built-in sounds, so a library one is "tap" there
@@ -194,6 +210,7 @@ function startServer({
   const canAllow = () => (typeof allowAppsFromTablet === 'function' ? allowAppsFromTablet() : allowAppsFromTablet) === true;
   // Text of macros: text-input.js, unless a test passes its own keyboard (and no text input)
   if (textInput === undefined) textInput = keyboard ? null : require('./text-input');
+  if (pointer === undefined) pointer = keyboard ? null : require('./pointer');
   const typer = makeTyper(keyboard || nutKeyboard(), textInput);
   // The modifiers the keyboard layout needs for digits and symbols (layout.js). Only with the real
   // keyboard, unless a test passes its own.
@@ -499,7 +516,7 @@ function startServer({
     // held: combo → the keys pressed for it, released exactly so even if the layout changes meanwhile.
     // A held action is kept as "<shard>\n<action>", so its 'up' releases what its 'down' pressed even
     // if the user picked another key in between.
-    const c = { ws, ip: remoteIp(req), shardOrigin: localOrigin(req.socket), authed: false, device: null, held: new Map(), pending: 0, tokens: RATE, last: Date.now() };
+    const c = { ws, ip: remoteIp(req), shardOrigin: localOrigin(req.socket), authed: false, device: null, held: new Map(), pending: 0, tokens: RATE, ptokens: POINTER_RATE, last: Date.now(), buttons: new Set() };
     conns.add(c);
     const authTimer = setTimeout(() => { if (!c.authed) ws.close(CLOSE.authTimeout, 'Authentication timeout'); }, AUTH_TIMEOUT_MS);
     const send = (obj) => ws.readyState === ws.OPEN && ws.send(JSON.stringify(obj));
@@ -515,11 +532,18 @@ function startServer({
       try { msg = JSON.parse(raw); } catch { return; }
       if (!msg || typeof msg !== 'object') return;
 
-      // Token bucket: excess key messages are dropped, except 'up', which must always get through
+      // Token buckets, one for keys and one for the mouse: excess messages are dropped, except
+      // releases ('up', a button's 'up'), which must always get through
       const now = Date.now();
       c.tokens = Math.min(RATE, c.tokens + ((now - c.last) * RATE) / 1000);
+      c.ptokens = Math.min(POINTER_RATE, c.ptokens + ((now - c.last) * POINTER_RATE) / 1000);
       c.last = now;
-      if (msg.type !== 'up') {
+      if (POINTER_TYPES.has(msg.type)) {
+        if (!(msg.type === 'click' && msg.phase === 'up')) {
+          if (c.ptokens < 1) return;
+          c.ptokens--;
+        }
+      } else if (msg.type !== 'up') {
         if (c.tokens < 1) return;
         c.tokens--;
       }
@@ -540,6 +564,7 @@ function startServer({
       queue = queue.then(async () => {
         for (const keys of c.held.values()) await typer.up(keys).catch((e) => log.error('release-failed', { error: e }));
         c.held.clear();
+        releaseButtons(c);
         conns.delete(c);
         updateFocusPolling();
       });
@@ -549,13 +574,19 @@ function startServer({
     // `keys` is only echoed back to the tablet ('' for a macro). `appsOnly`: only the shard's own
     // apps limit, for what types nothing ("open"), which LibreShard or an elevated app in front
     // can't receive.
-    async function frontBlock(shard, keys, { appsOnly = false } = {}) {
+    async function frontBlock(shard, keys, { appsOnly = false, overSelf = false } = {}) {
       const front = appsOnly ? null : await focus.active();
+      // A click (`overSelf`) is checked against the windows under the pointer, not the app in front:
+      // clicking another app while LibreShard is in front is fine, clicking LibreShard never is
+      if (overSelf && isOverSelf()) {
+        log.info('blocked', { shard: shard.id, device: shortId(c.device.id), reason: 'self' });
+        return { type: 'blocked', shard: shard.id, keys, apps: [], active: '', reason: 'self', pointer: true };
+      }
       // Never type into LibreShard itself, from any device: its keys would land in the app (reload,
       // developer tools…), and a tablet with tab and enter approved could answer one of its dialogs
       // ("Allow" a new device, confirm an uninstall). A failed detection doesn't block here; the app
       // check below still fails closed.
-      if (!appsOnly && isSelf(front)) {
+      if (!appsOnly && !overSelf && isSelf(front)) {
         log.info('blocked', { shard: shard.id, device: shortId(c.device.id), reason: 'self' });
         return { type: 'blocked', shard: shard.id, keys, apps: [], active: '', reason: 'self' };
       }
@@ -652,13 +683,14 @@ function startServer({
     // messages behind it.
     const sets = new Map(); // "shard\naction" → the latest value
     let setting = false;
-    // A slider that can't set anything (denied, unassigned, blocked, no sound device) would say so on
-    // every move: the tablet hears it at most once every SET_NOTICE_MS per shard
-    const setNotices = new Map(); // shard id → when it was last told
-    const setNotice = (shardId, msg) => {
+    // A slider or a finger on a touchpad that can't do anything (denied, unassigned, blocked, no
+    // sound device) would say so on every move: the tablet hears it at most once every SET_NOTICE_MS
+    // per shard
+    const notices = new Map(); // shard id → when it was last told
+    const notice = (shardId, msg) => {
       const now = Date.now();
-      if (now - (setNotices.get(shardId) || 0) < SET_NOTICE_MS) return;
-      setNotices.set(shardId, now);
+      if (now - (notices.get(shardId) || 0) < SET_NOTICE_MS) return;
+      notices.set(shardId, now);
       send(msg);
     };
     function queueSet(msg) {
@@ -688,15 +720,15 @@ function startServer({
       const action = shard.actionMap.get(actionId);
       if (!action || action.pending || action.kind !== 'value') {
         warnOnce('denied', { shard: shardId, device: shortId(c.device.id) });
-        return setNotice(shardId, { type: 'denied', shard: shardId, action: actionId });
+        return notice(shardId, { type: 'denied', shard: shardId, action: actionId });
       }
       // `value`: the tablet says "this slider sets nothing yet", not "has no key"
-      if (!action.binding || !action.binding.builtin) return setNotice(shardId, { type: 'unbound', shard: shardId, action: actionId, value: true });
+      if (!action.binding || !action.binding.builtin) return notice(shardId, { type: 'unbound', shard: shardId, action: actionId, value: true });
       if (!valueFits(action, value)) return warnOnce('value-out-of-range', { shard: shardId });
       const target = targets[action.binding.builtin];
-      if (typeof target !== 'function') return setNotice(shardId, { type: 'error', code: 'set-failed', reason: 'unavailable' });
+      if (typeof target !== 'function') return notice(shardId, { type: 'error', code: 'set-failed', reason: 'unavailable' });
       const block = await frontBlock(shard, '', { appsOnly: true });
-      if (block) return setNotice(shardId, block);
+      if (block) return notice(shardId, block);
       let r;
       try { r = await target(toPercent(action, value)); } catch (e) {
         log.error('set-failed', { shard: shardId, error: e });
@@ -705,7 +737,89 @@ function startServer({
       if (r && r.ok) return liveData?.refresh?.(action.binding.builtin);
       const reason = (r && r.reason) || 'failed';
       warnOnce('set-failed', { shard: shardId, reason });
-      setNotice(shardId, { type: 'error', code: 'set-failed', reason });
+      notice(shardId, { type: 'error', code: 'set-failed', reason });
+    }
+
+    // The mouse (0.7.2): steps run in order, one at a time beside the message queue; a move or scroll
+    // waiting behind another of the same kind and shard is added to it, so a burst of small moves
+    // becomes one. A button's 'up' always runs, so none stays pressed.
+    const pointerOps = [];
+    let pointing = false;
+    let appsCheck = null; // { shard, at, block }: the last check of a shard's apps for moves and scrolls
+    const num = (v, max) => typeof v === 'number' && Number.isFinite(v) && Math.abs(v) <= max;
+    function queuePointer(msg) {
+      if (!validField(msg.shard)) return;
+      let op;
+      if (msg.type === 'click') {
+        if (!BUTTONS.includes(msg.button) || ![undefined, 'down', 'up'].includes(msg.phase)) return;
+        op = { kind: msg.phase || 'click', shard: msg.shard, button: msg.button };
+      } else {
+        const max = msg.type === 'pointer' ? MAX_MOVE : MAX_SCROLL;
+        if (!num(msg.dx, max) || !num(msg.dy, max) || (!msg.dx && !msg.dy)) return;
+        op = { kind: msg.type, shard: msg.shard, dx: msg.dx, dy: msg.dy };
+      }
+      const last = pointerOps[pointerOps.length - 1];
+      if (last && (op.kind === 'pointer' || op.kind === 'scroll') && last.kind === op.kind && last.shard === op.shard) {
+        last.dx += op.dx;
+        last.dy += op.dy;
+      } else if (pointerOps.length < MAX_POINTER_QUEUE || op.kind === 'up') pointerOps.push(op);
+      else return;
+      if (!pointing) runPointer();
+    }
+    async function runPointer() {
+      pointing = true;
+      try {
+        while (pointerOps.length && !c.closed) {
+          const op = pointerOps.shift();
+          await applyPointer(op).catch((e) => log.error('pointer-failed', { shard: op.shard, error: e }));
+        }
+      } finally { pointing = false; }
+    }
+    async function applyPointer(op) {
+      if (op.kind === 'up') {
+        if (c.buttons.delete(op.button) && pointer) pointer.button(op.button, false);
+        return;
+      }
+      if (paused || stopping) return;
+      const shard = store.get(op.shard);
+      if (!shard) return;
+      if (!shard.pointer) {
+        warnOnce('denied', { shard: shard.id, device: shortId(c.device.id) });
+        return notice(shard.id, { type: 'denied', shard: shard.id, pointer: true });
+      }
+      if (!pointer || !pointer.supported) return notice(shard.id, { type: 'error', code: 'pointer-failed', reason: 'unavailable' });
+      let block;
+      if (op.kind === 'pointer' || op.kind === 'scroll') {
+        // Moving and scrolling act on no window in particular: only the shard's apps limit them,
+        // checked at most every POINTER_APPS_MS while the finger moves
+        if (!shard.apps.length) block = null;
+        else if (appsCheck && appsCheck.shard === shard.id && Date.now() - appsCheck.at < POINTER_APPS_MS) block = appsCheck.block;
+        else {
+          block = await frontBlock(shard, '', { appsOnly: true });
+          appsCheck = { shard: shard.id, at: Date.now(), block };
+        }
+      } else block = await frontBlock(shard, '', { overSelf: true });
+      if (block) return notice(shard.id, block);
+      let r;
+      // What waited is added up, within four messages' worth
+      const clamp = (v, max) => Math.max(-4 * max, Math.min(4 * max, v));
+      if (op.kind === 'pointer') r = pointer.move(clamp(op.dx, MAX_MOVE), clamp(op.dy, MAX_MOVE));
+      else if (op.kind === 'scroll') r = pointer.scroll(clamp(op.dx, MAX_SCROLL), clamp(op.dy, MAX_SCROLL));
+      else if (op.kind === 'down') {
+        if (c.buttons.has(op.button)) return;
+        r = pointer.button(op.button, true);
+        if (r.ok) c.buttons.add(op.button);
+      } else {
+        r = pointer.button(op.button, true);
+        if (r.ok) {
+          await sleep(CLICK_MS);
+          r = pointer.button(op.button, false);
+        }
+      }
+      if (!r.ok) {
+        warnOnce('pointer-failed', { shard: shard.id, reason: r.reason });
+        notice(shard.id, { type: 'error', code: 'pointer-failed', reason: r.reason });
+      }
     }
 
     // Before each step: stopped if the PC was paused, the app is quitting, the tablet left or the
@@ -894,6 +1008,7 @@ function startServer({
       }
 
       if (msg.type === 'set') return queueSet(msg);
+      if (POINTER_TYPES.has(msg.type)) return queuePointer(msg);
 
       if (stopping || !['press', 'down', 'up'].includes(msg.type)) return;
       // A key message names keys, or one of the shard's actions (the PC decides its keys)
@@ -979,10 +1094,20 @@ function startServer({
     }
   });
 
+  // The mouse buttons a connection holds down (a drag), let go
+  function releaseButtons(c) {
+    for (const b of c.buttons) {
+      const r = pointer ? pointer.button(b, false) : { ok: true };
+      if (!r.ok) log.error('release-failed', { reason: r.reason });
+    }
+    c.buttons.clear();
+  }
+
   const releaseHeld = async () => {
     for (const c of conns) {
       for (const keys of c.held.values()) await typer.up(keys).catch((e) => log.error('release-failed', { error: e }));
       c.held.clear();
+      releaseButtons(c);
     }
   };
 

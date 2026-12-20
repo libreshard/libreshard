@@ -13,7 +13,7 @@ const { stale } = require('../tools/build-shard-base');
 
 const root = path.join(__dirname, '..');
 const shardsDir = path.join(root, 'shards');
-const EXPECTED = ['desarrollo', 'discord-basico', 'escritorio', 'multimedia', 'teclado-numerico', 'videollamadas'];
+const EXPECTED = ['desarrollo', 'discord-basico', 'escritorio', 'multimedia', 'teclado-numerico', 'touchpad', 'videollamadas'];
 
 function store() {
   const data = fs.mkdtempSync(path.join(os.tmpdir(), 'libreshard-bundled-'));
@@ -35,10 +35,11 @@ test('every bundled shard loads, none is rejected, and every key parses', () => 
     assert.deepEqual(s.rejected, [], 'rejected: ' + JSON.stringify(s.rejected));
     assert.deepEqual(s.all().map((e) => e.id).sort(), EXPECTED);
     for (const e of s.all()) {
-      assert.ok(e.manifest.keys.length + e.manifest.actions.length > 0, `${e.id} declares keys or actions`);
+      assert.ok(e.manifest.keys.length + e.manifest.actions.length > 0 || e.manifest.pointer, `${e.id} declares keys, actions or the mouse`);
       for (const k of e.manifest.keys) assert.doesNotThrow(() => parse(k), `${e.id}: ${k}`);
       assert.equal(e.pendingKeys.length, 0, `${e.id} is approved as bundled`);
       assert.equal(e.pendingActions.length, 0, `${e.id}: its actions are approved as bundled`);
+      assert.equal(e.pendingPointer, false, `${e.id}: the mouse is approved as bundled`);
     }
   } finally { cleanup(); }
 });
@@ -131,7 +132,11 @@ test('their other languages (translated by AI, see i18n/README.md) are complete 
       ...(manifest.settings || []).flatMap((s) => [s.label, ...(s.options || []).map((o) => o.label)]),
       ...(manifest.actions || []).flatMap((a) => [a.label, a.group]),
     ].filter((l) => l && typeof l === 'object');
-    for (const l of labels) assert.deepEqual(Object.keys(l).sort(), ['en', 'es', 'fr', 'pt'], `${id}: ${l.en}`);
+    for (const l of labels) {
+      assert.deepEqual(Object.keys(l).sort(), ['en', 'es', 'fr', 'pt'], `${id}: ${l.en}`);
+      // Settings cut a label at 60 characters (shard-settings.js)
+      for (const text of Object.values(l)) assert.ok(text.length <= 60, `${id}: "${text}" is over 60 characters`);
+    }
   }
 });
 

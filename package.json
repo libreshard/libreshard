@@ -76,6 +76,7 @@
       "keys.js",
       "layout.js",
       "text-input.js",
+      "pointer.js",
       "log.js",
       "diagnostics.js",
       "updates.js",

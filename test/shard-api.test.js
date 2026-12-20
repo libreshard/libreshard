@@ -344,3 +344,48 @@ test('moving an <input data-action-value> sets its action', () => {
   fire('input', { target: button({ 'data-action': 'mute' }) });
   assert.deepEqual(posted.filter((m) => m.t === 'set').map(({ action, value }) => [action, value]), [['vol', 42]]);
 });
+
+/* ---------- The mouse ---------- */
+
+test('Shard.pointer adds moves up and sends whole pixels at most every 16 ms; a click sends what waited first', () => {
+  const clock = fakeClock();
+  clock.advance(1000);
+  const { Shard, posted } = loadLive({ setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout, Date: { now: clock.now } });
+  const sent = () => posted.filter((m) => ['pointer', 'scroll', 'click'].includes(m.t)).map(({ t, dx, dy, button, phase }) => [t, dx ?? button, dy ?? phase]);
+  Shard.pointer.move(2.5, 1);
+  assert.deepEqual(sent(), [['pointer', 2, 1]], 'the first goes at once; half a pixel waits');
+  Shard.pointer.move(3, -1);
+  Shard.pointer.move(4, 0);
+  clock.advance(15);
+  assert.equal(sent().length, 1);
+  clock.advance(1);
+  assert.deepEqual(sent().at(-1), ['pointer', 7, -1], 'the rest, with the half pixel that waited');
+  Shard.pointer.move(5000, 0);
+  Shard.pointer.scroll(0, 0.25);
+  Shard.pointer.click();
+  const last = sent().slice(-3);
+  assert.deepEqual(last.at(-1), ['click', 'left', undefined], 'the click goes last');
+  assert.deepEqual(last.slice(0, 2).sort(), [['pointer', 1000, 0], ['scroll', 0, 0.25]], 'what waited goes first, at most 1000 px a message');
+  clock.advance(100);
+  assert.equal(sent().filter((m) => m[0] === 'pointer').reduce((n, m) => n + m[1], 0), 2 + 7 + 5000.5 - 0.5, 'the rest of a big move follows');
+  Shard.pointer.down('right');
+  Shard.pointer.up('right');
+  Shard.pointer.move('x', 1);
+  assert.deepEqual(sent().slice(-2), [['click', 'right', 'down'], ['click', 'right', 'up']]);
+});
+
+test('dragging a finger in a [data-scroll] zone scrolls like a page: up scrolls down; a negative value turns it', () => {
+  const clock = fakeClock();
+  clock.advance(1000);
+  const { posted, fire } = loadLive({ setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout, Date: { now: clock.now } });
+  const zone = button({ 'data-scroll': '20' });
+  fire('pointerdown', { target: zone, pointerId: 1, clientX: 100, clientY: 100 });
+  fire('pointermove', { target: zone, pointerId: 1, clientX: 100, clientY: 60 });
+  fire('pointerup', { target: zone, pointerId: 1 });
+  fire('pointermove', { target: zone, pointerId: 1, clientX: 100, clientY: 0 });
+  const reversed = button({ 'data-scroll': '-20' });
+  fire('pointerdown', { target: reversed, pointerId: 2, clientX: 0, clientY: 0 });
+  fire('pointermove', { target: reversed, pointerId: 2, clientX: 0, clientY: -40 });
+  clock.advance(16);
+  assert.deepEqual(posted.filter((m) => m.t === 'scroll').map(({ dx, dy }) => [dx, dy]), [[0, 2], [0, -2]]);
+});

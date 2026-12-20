@@ -147,6 +147,7 @@ function describe(sourceDir, { appVersion, existing: findExisting, limits = LIMI
       addedKeys: manifest.keys.filter((k) => !existing.manifest.keys.includes(k)),
       removedKeys: existing.manifest.keys.filter((k) => !manifest.keys.includes(k)),
       addedState: manifest.state.filter((k) => !(existing.manifest.state || []).includes(k)),
+      addedPointer: manifest.pointer === true && existing.manifest.pointer !== true,
       changedActions: actions.filter((a) => !before.has(a.id) || before.get(a.id) !== bindingKey(a.default)).map((a) => a.id),
       removedActions: [...before.keys()].filter((id) => !actions.some((a) => a.id === id)),
     };

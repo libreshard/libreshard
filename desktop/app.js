@@ -7,7 +7,7 @@ let clockOffset = 0; // main process clock minus ours, for the code countdown
 
 const $ = (id) => document.getElementById(id);
 // Something of the shard waits for the user's approval: keys, or actions' default keys
-const isPending = (s) => s.pendingKeys.length > 0 || s.pendingActions.length > 0 || s.pendingState.length > 0;
+const isPending = (s) => s.pendingKeys.length > 0 || s.pendingActions.length > 0 || s.pendingState.length > 0 || s.pendingPointer;
 
 function t(key, vars = {}) {
   const s = (state && state.strings[key]) || key;
@@ -285,13 +285,14 @@ function shardCard(s) {
 }
 
 const approvalView = (s) => ({
-  manifest: { id: s.id, name: s.name, author: s.author, version: s.version, icon: s.icon, description: s.description, apps: s.apps, keys: s.keys, state: s.state, license: s.license, url: s.url },
+  manifest: { id: s.id, name: s.name, author: s.author, version: s.version, icon: s.icon, description: s.description, apps: s.apps, keys: s.keys, state: s.state, pointer: s.pointer, license: s.license, url: s.url },
   // What each action presses now: the user's key, or its default (which approving approves)
   actions: s.actions.map((a) => ({ id: a.id, label: a.label, group: a.group, kind: a.kind, default: a.binding })),
   risk: s.risk,
   newKeys: s.pendingKeys,
   newActions: s.pendingActions,
   newState: s.pendingState,
+  newPointer: s.pendingPointer,
   linked: s.linked,
 });
 
@@ -495,7 +496,7 @@ function review(data, mode) {
     if (data.risk.canType) warnings.push(h('div', { class: 'warnbox warn' }, t('risk.canType')));
   }
   // Where it acts only matters to a shard that presses something
-  if ((!m.apps || !m.apps.length) && (m.keys.length || actions.length)) warnings.push(h('div', { class: 'hint small' }, t('risk.noApps')));
+  if ((!m.apps || !m.apps.length) && (m.keys.length || actions.length || m.pointer)) warnings.push(h('div', { class: 'hint small' }, t('risk.noApps')));
 
   const cancel = () => { if (mode === 'install') api.cancelInstall(data.id); closeModal(); };
   const confirm = async () => {
@@ -526,16 +527,18 @@ function review(data, mode) {
       data.update.addedKeys.length ? h('div', null, t('review.addedKeys', { keys: data.update.addedKeys.join(', ') })) : null,
       data.update.removedKeys.length ? h('div', null, t('review.removedKeys', { keys: data.update.removedKeys.join(', ') })) : null,
       data.update.changedActions && data.update.changedActions.length ? h('div', null, t('review.changedActions', { count: data.update.changedActions.length })) : null,
-      data.update.addedState && data.update.addedState.length ? h('div', null, t('review.addedState', { list: stateNames(data.update.addedState) })) : null) : null,
+      data.update.addedState && data.update.addedState.length ? h('div', null, t('review.addedState', { list: stateNames(data.update.addedState) })) : null,
+      data.update.addedPointer ? h('div', null, t('review.addedPointer')) : null) : null,
     mode === 'approve' && data.newKeys.length ? h('div', { class: 'warnbox warn' }, t('review.pendingKeys', { count: data.newKeys.length })) : null,
     mode === 'approve' && data.newActions && data.newActions.length ? h('div', { class: 'warnbox warn' }, t('review.pendingActions', { count: data.newActions.length })) : null,
     mode === 'approve' && data.newState && data.newState.length ? h('div', { class: 'warnbox warn' }, t('review.pendingState', { list: stateNames(data.newState) })) : null,
+    mode === 'approve' && data.newPointer ? h('div', { class: 'warnbox warn' }, t('review.pendingPointer')) : null,
     ...warnings,
     actions.length ? h('div', { class: 'section' },
       h('div', { class: 'label' }, t('review.actions', { count: actions.length })),
       h('div', { class: 'hint small' }, t('review.actionsHint')),
       h('div', { class: 'action-review-list' }, actions.map(actionRow))) : null,
-    m.keys.length || (!actions.length && !liveKinds.length) ? h('div', { class: 'section' },
+    m.keys.length || (!actions.length && !liveKinds.length && !m.pointer) ? h('div', { class: 'section' },
       h('div', { class: 'label' }, t('review.keys', { count: m.keys.length })),
       m.keys.length ? h('div', { class: 'keys' },
         data.risk.dangerous.filter((k) => m.keys.includes(k)).map((k) => keyChip(k, true)),
@@ -544,6 +547,11 @@ function review(data, mode) {
       h('div', { class: 'label' }, t('review.state')),
       h('div', { class: 'hint small' }, t('review.stateHint')),
       h('div', { class: 'keys' }, liveKinds.map((k) => h('span', { class: 'key text' + (newState.includes(k) && mode !== 'view' ? ' new' : '') }, t('state.' + k))))) : null,
+    // The mouse (permissions.pointer): anywhere on the PC, except over LibreShard's own windows
+    m.pointer ? h('div', { class: 'section' },
+      h('div', { class: 'label' }, t('review.pointer')),
+      h('div', { class: 'keys' }, h('span', { class: 'key text' + ((data.newPointer || data.update?.addedPointer) && mode !== 'view' ? ' new' : '') }, t('review.pointerChip'))),
+      h('div', { class: 'hint small' }, t('review.pointerHint'))) : null,
     h('div', { class: 'section' },
       h('div', { class: 'label' }, t('review.apps')),
       h('div', null, m.apps && m.apps.length ? m.apps.join(', ') : t('shards.anyApp'))),

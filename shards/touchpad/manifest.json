@@ -1,0 +1,28 @@
+{
+  "id": "touchpad",
+  "name": "Touchpad",
+  "author": "LibreShard",
+  "version": "1.0.0",
+  "icon": "🖱️",
+  "description": "Move the PC's mouse, click and scroll with your fingers, like a laptop's touchpad",
+  "license": "Apache-2.0",
+  "url": "https://github.com/libreshard/libreshard/tree/main/shards/touchpad",
+  "tags": ["desktop", "accessibility"],
+  "minAppVersion": "0.7.2",
+  "permissions": { "pointer": true },
+  "settings": [
+    {
+      "id": "speed", "type": "select", "default": "normal",
+      "label": { "en": "Pointer speed", "es": "Velocidad del puntero", "fr": "Vitesse du pointeur", "pt": "Velocidade do ponteiro" },
+      "options": [
+        { "value": "slow", "label": { "en": "Slow", "es": "Lenta", "fr": "Lente", "pt": "Lenta" } },
+        { "value": "normal", "label": { "en": "Normal", "es": "Normal", "fr": "Normale", "pt": "Normal" } },
+        { "value": "fast", "label": { "en": "Fast", "es": "Rápida", "fr": "Rapide", "pt": "Rápida" } }
+      ]
+    },
+    {
+      "id": "natural", "type": "toggle", "default": true,
+      "label": { "en": "Scroll like on a phone (drag up to go down)", "es": "Desplazar como en el móvil (arrastrar hacia arriba baja)", "fr": "Défiler comme sur un téléphone", "pt": "Rolar como no celular (arrastar para cima desce)" }
+    }
+  ]
+}
