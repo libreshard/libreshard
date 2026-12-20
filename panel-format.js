@@ -13,6 +13,10 @@
 //               { "id": "a2", "default": { "macro": [{ "keys": "ctrl+a" }, { "text": "Hi" }] } }]
 //   buttons: { "type": "press", "action": "a1" } · { "type": "toggle", "actions": ["a1", "a2"] }
 //
+// A press button may also run an action on a long press ("longAction") and on a double tap
+// ("doubleAction"): shard-api.js ignores gestures where the finger staying down already means
+// something (hold, repeat), and a toggle changes state on its own click.
+//
 // An action's "label" is optional: without one the manifest gets the label of the first button
 // that uses it (actionLabels). "kind" is "open" or "sound" for an action whose target the user
 // picks on the PC; those have no default. Format 1 (0.4–0.6) panels, with "key" and "keys" on the
@@ -205,6 +209,12 @@ function cleanButton(raw, ctx) {
     else {
       b.action = raw.action;
       if (type === 'repeat') b.repeat = intIn(raw.repeat, ...LIMITS.repeat) ?? 100;
+      if (type === 'press') {
+        for (const g of ['longAction', 'doubleAction']) {
+          if (raw[g] === undefined) continue;
+          if (known(raw[g])) b[g] = raw[g]; else warn(`${where}: unknown action for ${g === 'longAction' ? 'the long press' : 'the double tap'}`);
+        }
+      }
     }
   } else if (type === 'toggle') {
     if (!Array.isArray(raw.actions) || raw.actions.length !== 2 || !raw.actions.every(known)) { warn(`${where}: a toggle needs two known actions`); b.type = 'none'; }
@@ -358,8 +368,17 @@ function validatePanel(raw, { files } = {}) {
   return { ok: errors.length === 0, errors, warnings, panel: errors.length ? null : panel };
 }
 
-// The actions one button presses
-const actionsOfButton = (b) => (b.action ? [b.action] : b.actions || []);
+// The actions one button runs, with what runs each: [{ id, role }], role "tap", "second" (a
+// toggle's second tap), "long" or "double"
+function usesOf(b) {
+  const out = [];
+  if (b.action) out.push({ id: b.action, role: 'tap' });
+  if (b.actions) b.actions.forEach((id, i) => out.push({ id, role: i ? 'second' : 'tap' }));
+  if (b.longAction) out.push({ id: b.longAction, role: 'long' });
+  if (b.doubleAction) out.push({ id: b.doubleAction, role: 'double' });
+  return out;
+}
+const actionsOfButton = (b) => usesOf(b).map((u) => u.id);
 
 // Every key the actions of a (validated) panel press by default, without repeats (macro steps too)
 function keysOf(panel) {
@@ -371,23 +390,31 @@ function keysOf(panel) {
   return [...keys];
 }
 
-// The name of each action in the PC's Actions window: { id: label }. Its own label, else the label
-// of the first button that uses it (a toggle's second action, the second state's label), else its
-// key as keyLabel(combo) writes it, else "Macro" (the editor shows the same names).
-function actionLabels(panel, keyLabel = (combo) => combo) {
+// How actions without a name of their own are named; main passes the user's language
+const NAMES = {
+  key: (combo) => combo, macro: 'Macro', open: 'Open', sound: 'Sound',
+  long: (label) => `${label} (long press)`, double: (label) => `${label} (double tap)`,
+};
+
+// The name of each action in the PC's Actions window: { id: label }. Its own label, else the text
+// of the first button that runs it (a toggle's second action takes the second state's text; a long
+// press or double tap, names.long() or names.double() of it), else its key as names.key() writes
+// it, else names.macro, names.open or names.sound (the editor shows the same names).
+function actionLabels(panel, names = {}) {
+  const n = { ...NAMES, ...names };
   const out = {};
   for (const p of panel.pages) {
     for (const b of p.buttons) {
-      actionsOfButton(b).forEach((id, i) => {
-        if (out[id]) return;
-        const label = i === 1 ? b.alt?.label || b.label : b.label;
-        if (label) out[id] = label.replace(/\s+/g, ' ');
-      });
+      for (const { id, role } of usesOf(b)) {
+        if (out[id]) continue;
+        const label = (role === 'second' ? b.alt?.label || b.label : b.label)?.replace(/\s+/g, ' ');
+        if (label) out[id] = role === 'long' ? n.long(label) : role === 'double' ? n.double(label) : label;
+      }
     }
   }
   for (const a of panel.actions) {
     if (a.label) out[a.id] = a.label;
-    else if (!out[a.id]) out[a.id] = typeof a.default === 'string' ? keyLabel(a.default) : a.default ? 'Macro' : a.id;
+    else if (!out[a.id]) out[a.id] = typeof a.default === 'string' ? n.key(a.default) : a.default ? n.macro : a.kind === 'open' ? n.open : a.kind === 'sound' ? n.sound : a.id;
   }
   return out;
 }
@@ -459,13 +486,13 @@ function copyOfPanel({ id, meta, format }) {
 }
 
 // The manifest's "actions": every action with a label (actionLabels) and its default
-function manifestActions(panel, keyLabel) {
-  const labels = actionLabels(panel, keyLabel);
+function manifestActions(panel, names) {
+  const labels = actionLabels(panel, names);
   return panel.actions.map((a) => compact({ id: a.id, label: labels[a.id], kind: a.kind, default: a.default }));
 }
 
-// `keyLabel(combo)` names an action that has nothing else to be called by ("Ctrl+M")
-function buildShard({ panel, meta = {}, template = {}, keyLabel }) {
+// `names` (see actionLabels) names the actions that have no name of their own
+function buildShard({ panel, meta = {}, template = {}, names }) {
   const manifest = compact({
     id: meta.id || panelId(meta.name),
     name: text(meta.name) || 'Panel',
@@ -478,7 +505,7 @@ function buildShard({ panel, meta = {}, template = {}, keyLabel }) {
     minAppVersion: MIN_APP_VERSION,
     apps: Array.isArray(meta.apps) && meta.apps.length ? meta.apps : undefined,
     tags: Array.isArray(meta.tags) && meta.tags.length ? meta.tags : undefined,
-    actions: manifestActions(panel, keyLabel),
+    actions: manifestActions(panel, names),
   });
   const layout = '// Generated by LibreShard from panel.json: edit the panel in the editor instead.\n' +
     `window.LS_PANEL = ${scriptJson(panel)};\nwindow.LS_PANEL_NAME = ${scriptJson(manifest.name)};\n`;
@@ -493,4 +520,4 @@ function buildShard({ panel, meta = {}, template = {}, keyLabel }) {
   };
 }
 
-module.exports = { validatePanel, upgradePanel, keysOf, actionLabels, actionsOfButton, imagesOf, importedImages, imageFile, buildShard, panelId, nextVersion, isOwnPanel, copyName, copyOfPanel, FORMAT, LIMITS, MIN_APP_VERSION };
+module.exports = { validatePanel, upgradePanel, keysOf, actionLabels, actionsOfButton, usesOf, imagesOf, importedImages, imageFile, buildShard, panelId, nextVersion, isOwnPanel, copyName, copyOfPanel, FORMAT, LIMITS, MIN_APP_VERSION };

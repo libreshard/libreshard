@@ -126,6 +126,29 @@ test('actions: ids, kinds and defaults are checked; actions no button uses are d
   assert.equal(validatePanel({ ...panel([], []), actions: 'x' }).ok, false);
 });
 
+test('a press button can run other actions on a long press and a double tap; other buttons can\'t', () => {
+  const r = validatePanel({
+    format: 2, grid: { cols: 4, rows: 1 },
+    actions: [{ id: 'tap', default: 'f13' }, { id: 'long', default: 'f14' }, { id: 'twice', kind: 'sound' }, { id: 'held', default: 'shift' }],
+    pages: [{ id: 'p1', buttons: [
+      { id: 'a', col: 0, row: 0, type: 'press', action: 'tap', label: 'Mic', longAction: 'long', doubleAction: 'twice' },
+      { id: 'b', col: 1, row: 0, type: 'press', action: 'tap', longAction: 'nope' },
+      { id: 'c', col: 2, row: 0, type: 'hold', action: 'held', longAction: 'long', doubleAction: 'twice' },
+    ] }],
+  });
+  const [a, b, c] = r.panel.pages[0].buttons;
+  assert.deepEqual([a.longAction, a.doubleAction], ['long', 'twice']);
+  assert.equal(b.longAction, undefined);
+  assert.deepEqual([c.longAction, c.doubleAction], [undefined, undefined], 'shard-api.js ignores gestures on a held button');
+  assert.equal(r.warnings.length, 1, r.warnings.join('\n'));
+  assert.deepEqual(r.panel.actions.map((x) => x.id), ['tap', 'long', 'twice', 'held']);
+  assert.deepEqual(actionLabels(r.panel), { tap: 'Mic', long: 'Mic (long press)', twice: 'Mic (double tap)', held: 'shift' });
+  const es = { long: (l) => `${l} (pulsación larga)`, double: (l) => `${l} (doble toque)`, sound: 'Sonido', key: (k) => k.toUpperCase() };
+  assert.deepEqual(actionLabels(r.panel, es), { tap: 'Mic', long: 'Mic (pulsación larga)', twice: 'Mic (doble toque)', held: 'SHIFT' });
+  const bare = { ...r.panel, pages: [{ ...r.panel.pages[0], buttons: [{ ...a, label: undefined }] }] };
+  assert.deepEqual(actionLabels(bare, es), { tap: 'F13', long: 'F14', twice: 'Sonido', held: 'SHIFT' }, 'without text: the key, or what kind of action it is');
+});
+
 test('problems with the panel as a whole make it invalid', () => {
   const bad = (raw, re) => {
     const r = validatePanel(raw);
@@ -349,8 +372,8 @@ test('buildShard writes a valid manifest and a layout.js that cannot break out o
 });
 
 test('the manifest lists every action with a name, its kind and its default', () => {
-  const keyLabel = (combo) => combo.toUpperCase();
-  const { manifest } = buildShard({ panel: validatePanel(FULL).panel, meta: { name: 'Stream' }, keyLabel });
+  const names = { key: (combo) => combo.toUpperCase() };
+  const { manifest } = buildShard({ panel: validatePanel(FULL).panel, meta: { name: 'Stream' }, names });
   assert.deepEqual(manifest.actions, [
     { id: 'copy', label: 'Copy to clipboard', default: 'ctrl+c' },
     { id: 'alt', label: 'ALT', default: 'alt' },

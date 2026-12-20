@@ -384,8 +384,11 @@ pick its categories.
 Saving installs it like any other shard, ready on the tablet; its card shows an "Editor" badge.
 Each button runs an action, named after its text unless you give it another name, so **Actions**
 on its card lets you change any button's keys later without opening the editor. Several buttons
-can share one action. If you change an action's keys in the editor, saving uses them, even if you
-had picked others for it in **Actions**.
+can share one action. An action presses keys, runs a macro, opens a program, file, folder or web
+page, or plays a sound, picked as in **Actions**; a **Tap** button can also run other actions on a
+long press and a double tap. What an action opens or plays is kept on your PC only: whoever
+installs a shard you share picks their own. If you change an action in the editor, saving uses
+that, even if you had picked something else for it in **Actions**.
 
 **Edit** on its card opens it again. A shard made in the editor that you got from someone else (from
 the gallery, a web address or a file) says **Edit a copy** instead: saving it creates a new shard of

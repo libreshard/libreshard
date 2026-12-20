@@ -44,7 +44,10 @@ All notable changes to LibreShard are listed here. The format follows
 - **Shards made in the editor use actions.** Each button runs a named action, so **Actions** on the
   shard's card changes any button's keys without opening the editor. In the editor, a button's action
   takes its name from the button's text unless you give it another, and several buttons can share
-  one. A shard made with an earlier version opens as before and is converted when you save it; from
+  one. An action can press keys, run a macro, open something or play a sound, with the same pickers
+  as the Actions window, and a **Tap** button can run other actions on a long press and a double
+  tap. What an action opens or plays stays on your PC: exporting or sharing the shard never carries
+  it. A shard made with an earlier version opens as before and is converted when you save it; from
   then on it needs LibreShard 0.7.0 or newer.
 - For authors: `actions` in the manifest, `data-action` and `data-action-hold` in the HTML, and
   `Shard.action()`, `Shard.actionDown()`, `Shard.actionUp()`, `Shard.actions()` and

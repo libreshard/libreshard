@@ -6,6 +6,8 @@
 // of its own, and several buttons can share one. Actions no button uses are dropped on every change.
 const api = window.libreshardEditor;
 const K = window.Keycodes;
+const M = window.Macro;
+const P = window.Pickers;
 
 const SIZES = { landscape: [1280, 800], portrait: [800, 1280], phone: [390, 844] };
 const TYPES = ['press', 'hold', 'repeat', 'toggle', 'page', 'label'];
@@ -22,6 +24,11 @@ const S = {
   capture: null, // { done(combo) } while capturing a key
   custom: {}, // what the user chose on this PC for this panel's actions: { actionId: value }
   actionIds: new Set(), // every action id seen in this session (see newAction)
+  // What "open" and "sound" actions were set to in this session: { actionId: { open } | { sound } }.
+  // Part of the undo history; saved to the PC's action-bindings.json with the panel, never in it.
+  targets: {},
+  picker: null, // { action, kind: 'macro' | 'open' | 'sound', macro?, opener? }: the one open
+  sounds: [], // the PC's sounds: [{ id, name, duration }]
 };
 
 const $ = (id) => document.getElementById(id);
@@ -78,13 +85,26 @@ const newPageId = () => freshId('p', new Set(S.panel.pages.map((p) => p.id)));
 /* ---------- Actions ---------- */
 
 const actionById = (id) => S.panel.actions.find((a) => a.id === id) || null;
-const actionsOfButton = (b) => (b.action ? [b.action] : b.actions || []);
-// A new action (with `from`'s default, if given) at the end of the list; returns its id. Its id was
-// never used in this session: what the user picked on the PC for a removed action stays with it
+// The actions a button runs and what runs each, as panel-format.js usesOf(): role "tap", "second"
+// (a toggle's second tap), "long" or "double"
+function usesOf(b) {
+  const out = [];
+  if (b.action) out.push({ id: b.action, role: 'tap' });
+  if (b.actions) b.actions.forEach((id, i) => out.push({ id, role: i ? 'second' : 'tap' }));
+  if (b.longAction) out.push({ id: b.longAction, role: 'long' });
+  if (b.doubleAction) out.push({ id: b.doubleAction, role: 'double' });
+  return out;
+}
+const actionsOfButton = (b) => usesOf(b).map((u) => u.id);
+// A new action (doing what `from` does, if given) at the end of the list; returns its id. Its id
+// was never used in this session: what the user picked on the PC for a removed action stays with it
 // until the panel is saved (main then forgets it).
 function newAction(from) {
   for (const x of S.panel.actions) S.actionIds.add(x.id);
-  const a = { id: freshId('a', S.actionIds), default: from ? JSON.parse(JSON.stringify(from.default ?? '')) : '' };
+  const a = { id: freshId('a', S.actionIds), default: '' };
+  if (from && from.kind) { a.kind = from.kind; delete a.default; }
+  else if (from) a.default = JSON.parse(JSON.stringify(from.default ?? ''));
+  if (from && S.targets[from.id]) S.targets[a.id] = JSON.parse(JSON.stringify(S.targets[from.id]));
   S.actionIds.add(a.id);
   S.panel.actions.push(a);
   return a.id;
@@ -97,22 +117,47 @@ function pruneActions() {
 // The buttons that run an action
 const usersOf = (id) => allButtons().filter((b) => actionsOfButton(b).includes(id));
 // An action's name when it has no label of its own: like actionLabels() in panel-format.js, the
-// label of the first button that runs it, else its keys
+// text of the first button that runs it, else its keys, else what kind of action it is
 function autoName(a) {
   for (const b of allButtons()) {
-    const i = actionsOfButton(b).indexOf(a.id);
-    if (i < 0) continue;
-    const label = i === 1 ? (b.alt && b.alt.label) || b.label : b.label;
-    if (label) return label.replace(/\s+/g, ' ');
+    const use = usesOf(b).find((u) => u.id === a.id);
+    if (!use) continue;
+    const label = (use.role === 'second' ? (b.alt && b.alt.label) || b.label : b.label || '').replace(/\s+/g, ' ');
+    if (!label) continue;
+    return use.role === 'long' ? t('editor.nameLong', { label }) : use.role === 'double' ? t('editor.nameDouble', { label }) : label;
   }
-  return typeof a.default === 'string' && a.default ? K.label(a.default, init.platform) : '';
+  if (typeof a.default === 'string') return a.default ? K.label(a.default, init.platform) : '';
+  return a.default ? 'Macro' : a.kind ? t('editor.kind.' + a.kind) : '';
 }
 const actionName = (a) => a.label || autoName(a) || t('editor.actionUnnamed');
-// What an action does, short: its keys, "Macro", or ↗ and ♪ for one whose target is picked on the PC
-const actionDoes = (a) => (a.kind === 'open' ? '↗' : a.kind === 'sound' ? '♪'
-  : typeof a.default === 'string' ? (a.default ? K.label(a.default, init.platform) : t('editor.noKey')) : a.default ? 'Macro' : t('editor.noKey'));
-// Whether an action can run: it has keys (or a macro), or opens something or plays a sound
-const ready = (a) => !!a && (a.kind === 'open' || a.kind === 'sound' || !!a.default);
+// What an action is set to: keys, a macro, or (for "open" and "sound") what it opens or plays,
+// picked in this session or before on this PC (`custom`)
+const kindOf = (a) => (a.kind === 'open' || a.kind === 'sound' ? a.kind : a.default && a.default.macro ? 'macro' : 'keys');
+const soundName = (id) => (S.sounds.find((x) => x.id === id) || {}).name || '';
+function targetOf(a) {
+  const picked = S.targets[a.id];
+  const custom = S.custom[a.id];
+  if (a.kind === 'open') {
+    if (picked && picked.open) return { name: picked.open.name || picked.open.target, detail: picked.open.target };
+    if (custom && custom.open) return { name: custom.open };
+  }
+  if (a.kind === 'sound') {
+    const id = (picked && picked.sound) || (custom && custom.sound);
+    if (id) return { name: soundName(id) || t('sound.missing'), id };
+  }
+  return null;
+}
+// What an action does, short: its keys, "Macro", ↗ and what it opens, ♪ and the sound
+function actionDoes(a) {
+  if (a.kind === 'open' || a.kind === 'sound') {
+    const target = targetOf(a);
+    return (a.kind === 'open' ? '↗' : '♪') + (target ? ' ' + target.name : '');
+  }
+  if (a.default && a.default.macro) return t('macro.chip', { count: a.default.macro.length });
+  return a.default ? K.label(a.default, init.platform) : t('editor.noKey');
+}
+// Whether an action can run: it has keys or a macro, or something to open or play
+const ready = (a) => !!a && (a.kind === 'open' || a.kind === 'sound' ? !!targetOf(a) : !!a.default);
 
 // Whether a rectangle is inside the grid and free on the current page (ignoring button `id`)
 function fits(col, row, w, h, id, p = page()) {
@@ -122,8 +167,8 @@ function fits(col, row, w, h, id, p = page()) {
 }
 
 // A button that can't do anything yet: saving is refused until it can
-const incomplete = (b) => (KEYED.includes(b.type) && !ready(actionById(b.action))) ||
-  (b.type === 'toggle' && (!b.actions || !b.actions.every((id) => ready(actionById(id))))) ||
+const incomplete = (b) => ((KEYED.includes(b.type) || b.type === 'toggle') && !actionsOfButton(b).every((id) => ready(actionById(id)))) ||
+  (b.type === 'toggle' && (!b.actions || b.actions.length !== 2)) ||
   (b.type === 'page' && !b.page);
 
 // Every key the panel's actions press by default (macro steps too)
@@ -138,7 +183,7 @@ function keysInUse() {
 
 /* ---------- Changes, undo and redo ---------- */
 
-const snapshot = () => JSON.stringify({ panel: S.panel, meta: S.meta });
+const snapshot = () => JSON.stringify({ panel: S.panel, meta: S.meta, targets: S.targets });
 
 // Applies fn to the panel as one undo step. Edits with the same `coalesce` key in a row (typing in
 // one field) make a single step.
@@ -160,6 +205,8 @@ function restore(snap) {
   const s = JSON.parse(snap);
   S.panel = s.panel;
   S.meta = s.meta;
+  S.targets = s.targets || {};
+  S.picker = null;
   S.page = Math.min(S.page, S.panel.pages.length - 1);
   if (!selected()) S.sel = null;
   S.coalesce = null;
@@ -213,6 +260,8 @@ function sendPreview() {
   if (!frame.contentWindow || !S.previewReady || !S.panel) return;
   frame.contentWindow.postMessage({
     t: 'render', panel: S.panel, name: S.meta.name, images: S.images, page: page().id, selected: S.sel, marks: importMarks(),
+    // "Open" and "sound" actions with nothing picked yet: their buttons are marked like a missing key
+    unready: S.panel.actions.filter((a) => (a.kind === 'open' || a.kind === 'sound') && !ready(a)).map((a) => a.id),
   }, '*');
 }
 
@@ -314,6 +363,8 @@ function duplicateButton() {
         const copy = { ...JSON.parse(JSON.stringify(b)), id: newButtonId(), col, row };
         if (copy.action) copy.action = newAction(actionById(copy.action));
         if (copy.actions) copy.actions = copy.actions.map((id) => newAction(actionById(id)));
+        if (copy.longAction) copy.longAction = newAction(actionById(copy.longAction));
+        if (copy.doubleAction) copy.doubleAction = newAction(actionById(copy.doubleAction));
         page().buttons.push(copy);
         S.sel = copy.id;
       });
@@ -333,15 +384,18 @@ function moveSelected(dc, dr) {
 // first tap); one it no longer runs is dropped, unless another button runs it too.
 function setType(b, type) {
   change(() => {
+    // Hold and repeat buttons only press keys: an action that does something else stays with the
+    // other buttons that run it, and this one gets a new one
     const first = actionsOfButton(b)[0];
+    const keeps = first && (!['hold', 'repeat'].includes(type) || kindOf(actionById(first)) === 'keys');
     b.type = type;
-    delete b.action; delete b.actions; delete b.repeat; delete b.page;
+    delete b.action; delete b.actions; delete b.repeat; delete b.page; delete b.longAction; delete b.doubleAction;
     // The note of an imported button says why it had no action: once it has one, it's out of date
     if (type !== 'none') delete b.note;
     if (type !== 'toggle') delete b.alt;
-    if (KEYED.includes(type)) b.action = first || newAction();
+    if (KEYED.includes(type)) b.action = keeps ? first : newAction();
     if (type === 'repeat') b.repeat = 100;
-    if (type === 'toggle') { b.actions = [first || newAction(), newAction()]; b.alt = {}; }
+    if (type === 'toggle') { b.actions = [keeps ? first : newAction(), newAction()]; b.alt = {}; }
     if (type === 'page') b.page = S.panel.pages.find((p) => p.id !== page().id)?.id || 'back';
   });
 }
@@ -728,6 +782,8 @@ function renderProps() {
 
 function renderButtonProps(box) {
   const b = selected();
+  // A macro editor or picker stays open only while its action's button is the one shown
+  if (S.picker && !(b && actionsOfButton(b).includes(S.picker.action))) { S.picker = null; stopCaptureIfMacro(); }
   if (!b) {
     fill(box,
       h('h2', null, t('editor.button')),
@@ -742,7 +798,12 @@ function renderButtonProps(box) {
     (b.type === 'none' ? ['none', ...TYPES] : TYPES).map((ty) => h('option', { value: ty, selected: ty === b.type }, t('editor.type.' + ty))));
   const action = [];
   if (KEYED.includes(b.type)) {
-    action.push(actionFields(b.action, (id) => { b.action = id; }, 'key'));
+    action.push(actionFields(b.action, (id) => { b.action = id; }, 'key', false, b.type !== 'press'));
+    if (b.type === 'press') {
+      action.push(h('h3', null, t('editor.gestures')), h('div', { class: 'hint small' }, t('editor.gesturesHint')));
+      action.push(h('h3', null, t('editor.longPress')), actionFields(b.longAction, (id) => { if (id) b.longAction = id; else delete b.longAction; }, 'long', true));
+      action.push(h('h3', null, t('editor.doubleTap')), actionFields(b.doubleAction, (id) => { if (id) b.doubleAction = id; else delete b.doubleAction; }, 'double', true));
+    }
     if (b.type === 'repeat') {
       action.push(field('editor.repeatEvery', h('input', {
         type: 'number', class: 'ed-num', min: '50', max: '1000', step: '10', value: String(b.repeat || 100),
@@ -787,23 +848,38 @@ function renderButtonProps(box) {
 }
 
 // The action a button runs, as fields: which one (one of the panel's, or a new one), its name in
-// the PC's Actions window, and its keys. `set(id)` points the button at another action; `slot`
-// tells the key fields of a toggle's two actions apart.
-function actionFields(id, set, slot) {
-  const a = actionById(id);
-  if (!a) return null;
-  const others = usersOf(a.id).length - 1;
+// the PC's Actions window, and what it does: keys, a macro, something to open or a sound. `set(id)`
+// points the button at another action (null: none, for an `optional` one, a gesture); `slot` tells
+// apart the key fields of one button's actions.
+// `keysOnly`: hold and repeat buttons, where only keys make sense (a held or repeated app or sound
+// doesn't), offer only actions that press keys.
+function actionFields(id, set, slot, optional = false, keysOnly = false) {
+  const a = id ? actionById(id) : null;
+  if (!a && !optional) return null;
+  const others = a ? usersOf(a.id).length - 1 : 0;
   const pick = h('select', {
     'aria-label': t('editor.action'),
-    onchange: (e) => change(() => set(e.target.value === '' ? newAction() : e.target.value)),
+    onchange: (e) => change(() => set(e.target.value === '-' ? null : e.target.value === '' ? newAction() : e.target.value)),
   },
-  S.panel.actions.map((x) => {
+  optional ? h('option', { value: '-', selected: !a }, t('editor.noAction')) : null,
+  S.panel.actions.filter((x) => !keysOnly || kindOf(x) === 'keys' || (a && x.id === a.id)).map((x) => {
     const name = actionName(x);
     const does = actionDoes(x);
-    return h('option', { value: x.id, selected: x.id === a.id }, name === does ? name : `${name} · ${does}`);
+    return h('option', { value: x.id, selected: !!a && x.id === a.id }, name === does ? name : `${name} · ${does}`);
   }),
   h('option', { value: '' }, t('editor.newAction')));
+  if (!a) return h('div', { class: 'ed-action off' }, field('editor.action', pick));
   const custom = S.custom[a.id];
+  const kind = kindOf(a);
+  const picking = S.picker && S.picker.action === a.id ? S.picker : null;
+  const kinds = h('div', { class: 'ed-seg', role: 'group', 'aria-label': t('editor.actionKind') }, ['keys', 'macro', 'open', 'sound'].map((k) => h('button', {
+    class: 'btn small' + ((picking ? picking.kind : kind) === k ? ' on' : ''), 'aria-pressed': String((picking ? picking.kind : kind) === k),
+    onclick: () => setKind(a, k),
+  }, t('editor.kind.' + k))));
+  // A choice made on the PC (Actions window) that no longer matches what the action is set to here
+  // goes when saving; one that still matches is what the action does
+  const customNote = custom && !(kind === 'open' && custom.open) && !(kind === 'sound' && custom.sound)
+    ? h('div', { class: 'hint small' }, t(custom.none ? 'editor.actionCustomNone' : 'editor.actionCustom', { value: customLabel(custom) })) : null;
   return h('div', { class: 'ed-action' },
     field('editor.action', pick, others ? t('editor.actionShared', { count: others }) : null),
     field('editor.actionName', h('input', {
@@ -812,12 +888,122 @@ function actionFields(id, set, slot) {
       // Typing doesn't redraw the properties; leaving the field does, so the list shows the new name
       onchange: (e) => { change(() => { const v = e.target.value.replace(/\s+/g, ' ').trim(); if (v) a.label = v; else delete a.label; }); renderProps(); },
     }), t('editor.actionNameHint')),
-    typeof a.default === 'string' ? keyField(a.default, (v) => change(() => { a.default = v; }), 'editor.key', slot) : null,
-    custom ? h('div', { class: 'hint small' }, t(custom.none ? 'editor.actionCustomNone' : 'editor.actionCustom', { value: customLabel(custom) })) : null);
+    keysOnly ? null : field('editor.actionKind', kinds),
+    actionBody(a, kind, picking, slot),
+    customNote);
+}
+
+// What an action does, by kind: the key field, the macro (its summary, or the shared macro editor),
+// or what it opens or plays (with the shared pickers)
+function actionBody(a, kind, picking, slot) {
+  const ui = { h, t, platform: init.platform, locale: init.locale, keyLabel: (c) => K.label(c, init.platform), redraw: renderProps };
+  const close = () => { S.picker = null; stopCaptureIfMacro(); renderProps(); };
+  if (picking && picking.kind === 'macro') {
+    return P.macroEditor(ui, picking.macro, {
+      danger: (combo) => !!S.check && S.check.risk.dangerous.includes(combo),
+      capture: {
+        on: (i) => !!S.capture && S.capture.field === 'macro:' + i,
+        preview: () => S.capture && S.capture.preview,
+        start: (i) => startCapture('macro:' + i, (combo) => { if (picking.macro.steps[i]) picking.macro.steps[i].keys = combo; }),
+        stop: stopCapture,
+      },
+      save: (steps) => { S.picker = null; change(() => { delete a.kind; a.default = { macro: steps }; }); },
+      cancel: close,
+    });
+  }
+  if (kind === 'keys') return keyField(typeof a.default === 'string' ? a.default : '', (v) => change(() => { a.default = v; }), 'editor.key', slot);
+  if (kind === 'macro') {
+    return h('div', { class: 'ed-prop' },
+      h('div', { class: 'hint small macro-sum' }, M.summary(a.default.macro, t, ui.keyLabel)),
+      h('div', { class: 'row' }, h('button', { class: 'btn small', onclick: () => openPicker(a, 'macro') }, t('editor.editMacro'))));
+  }
+  if (picking && picking.kind === 'open') {
+    return P.opener(ui, picking.opener, {
+      loadApps: () => loadApps(picking),
+      pick: async (k) => { const r = await api.openPick(k); return r && r.ok ? r.open || null : null; },
+      use: (open) => { S.picker = null; change(() => { S.targets[a.id] = { open }; }); },
+      cancel: close,
+    });
+  }
+  if (picking && picking.kind === 'sound') {
+    const target = targetOf(a);
+    return P.soundPicker(ui, {
+      list: S.sounds,
+      current: target && target.id,
+      play: async (soundId) => { const r = await api.playSound(soundId).catch(() => null); if (!r || !r.ok) toast(t(r && r.reason === 'missing' ? 'sound.missing' : 'sound.playFailed'), true); },
+      add: async () => {
+        const r = await api.addSounds();
+        if (!r || r.ok === false) return null;
+        if (r.refused.length) toast(r.refused.map((x) => t('sound.refused.' + x.reason, { name: x.name })).join('\n'), true);
+        await loadSounds();
+        return r.added.length === 1 ? r.added[0] : null;
+      },
+      use: (soundId) => { S.picker = null; change(() => { S.targets[a.id] = { sound: soundId }; }); },
+      cancel: close,
+    });
+  }
+  const target = targetOf(a);
+  return h('div', { class: 'ed-prop' },
+    h('div', { class: 'ed-keyrow' },
+      h('span', { class: 'key' + (target ? '' : ' empty') }, target ? (kind === 'open' ? '↗ ' : '♪ ') + target.name : t('actions.noneOpen')),
+      h('button', { class: 'btn small', onclick: () => openPicker(a, kind) }, t(kind === 'open' ? 'actions.open' : 'actions.sound'))),
+    target && target.detail ? h('div', { class: 'hint small macro-sum' }, target.detail) : null,
+    h('div', { class: 'hint small' }, t('editor.targetHint')));
+}
+
+// Switches what an action does. Keys and "open" or "sound" change the action at once; a macro
+// opens the macro editor (starting from its keys) and changes it only when saved there.
+function setKind(a, kind) {
+  if (kind === kindOf(a) && kind !== 'macro') { if (kind === 'open' || kind === 'sound') openPicker(a, kind); return; }
+  if (kind === 'macro') { openPicker(a, 'macro'); return; }
+  S.picker = null;
+  stopCaptureIfMacro();
+  if (kind === 'keys') {
+    const first = a.default && a.default.macro ? (a.default.macro.find((st) => st.keys) || {}).keys : '';
+    change(() => { delete a.kind; a.default = typeof a.default === 'string' ? a.default : first || ''; });
+    return;
+  }
+  // "open" and "sound": nothing picked yet, so the picker opens right away
+  S.picker = pickerFor(a, kind);
+  change(() => { a.kind = kind; delete a.default; });
+  if (kind === 'open') loadApps(S.picker);
+}
+function pickerFor(a, kind) {
+  if (kind === 'macro') {
+    const steps = a.default && a.default.macro ? a.default.macro.map((st) => ({ ...st })) : [{ keys: typeof a.default === 'string' ? a.default : '' }];
+    return { action: a.id, kind, macro: { steps, chooser: null } };
+  }
+  if (kind === 'open') {
+    const picked = S.targets[a.id] && S.targets[a.id].open;
+    return { action: a.id, kind, opener: P.openerState(picked) };
+  }
+  return { action: a.id, kind };
+}
+function openPicker(a, kind) {
+  S.picker = pickerFor(a, kind);
+  stopCaptureIfMacro();
+  renderProps();
+  if (kind === 'open') loadApps(S.picker);
+}
+// A capture for a macro step ends with its editor
+function stopCaptureIfMacro() { if (S.capture && String(S.capture.field).startsWith('macro:')) S.capture = null; }
+// Read each time the list is shown: it takes a moment, so the picker draws first
+async function loadApps(picker) {
+  const o = picker && picker.opener;
+  if (!o || o.apps !== null || o.loading) return;
+  o.loading = true;
+  const r = await api.openApps().catch(() => null);
+  o.loading = false;
+  o.apps = r && r.ok ? r.apps : [];
+  if (S.picker === picker) renderProps();
+}
+async function loadSounds() {
+  const r = await api.sounds().catch(() => null);
+  if (r && r.ok) S.sounds = r.list;
 }
 
 // What the user chose on this PC for an action, short
-const customLabel = (v) => (v.keys !== undefined ? K.label(v.keys, init.platform) : v.open ? '↗ ' + v.open : v.sound ? '♪' : v.none ? '' : 'Macro');
+const customLabel = (v) => (v.keys !== undefined ? K.label(v.keys, init.platform) : v.open ? '↗ ' + v.open : v.sound ? '♪ ' + (soundName(v.sound) || '') : v.none ? '' : 'Macro');
 
 function resize(b, w, h2) {
   w = Math.max(1, Math.round(w) || 1);
@@ -832,7 +1018,7 @@ let checkTimer = null;
 function scheduleCheck() {
   clearTimeout(checkTimer);
   checkTimer = setTimeout(async () => {
-    const r = await api.check(keysInUse());
+    const r = await api.check(keysInUse(), S.panel.actions.some((a) => a.default && a.default.macro && a.default.macro.some((st) => st.text !== undefined)));
     if (r && r.ok) { S.check = r; renderWarnings(); if (!selected()) renderProps(); }
   }, 150);
 }
@@ -932,9 +1118,16 @@ async function save() {
       return;
     }
   }
-  const r = await api.save(S.panel, S.meta);
+  // What "open" and "sound" actions were set to here, for actions still of that kind
+  const targets = {};
+  for (const a of S.panel.actions) {
+    const b = S.targets[a.id];
+    if (b && ((a.kind === 'open' && b.open) || (a.kind === 'sound' && b.sound))) targets[a.id] = b;
+  }
+  const r = await api.save(S.panel, S.meta, targets);
   if (!r || r.ok === false) { toast(((r && r.errors) || [t('error.generic')]).join('\n'), true); return; }
   S.custom = r.custom || {};
+  S.targets = {};
   const first = !S.id;
   const copied = r.copied === true && S.copyOf;
   S.id = r.id;
@@ -1037,6 +1230,7 @@ async function start() {
   document.addEventListener('focusout', () => { S.coalesce = null; });
 
   refreshLayout();
+  await loadSounds();
   new ResizeObserver(layoutPreview).observe($('stage'));
   layoutPreview();
   render();

@@ -24,11 +24,13 @@
 
   // A button that can't do anything yet (an action without keys, no page to open). Actions that
   // open something or play a sound have no default: what they do is picked on the PC.
+  // The editor says which "open" and "sound" actions have nothing picked yet (`unready`).
   const ready = (id) => {
     const a = (last.panel.actions || []).find((x) => x.id === id);
-    return !!a && (a.kind === 'open' || a.kind === 'sound' || !!a.default);
+    return !!a && (a.kind === 'open' || a.kind === 'sound' ? !(last.unready || []).includes(id) : !!a.default);
   };
-  const incomplete = (b) => (['press', 'hold', 'repeat'].includes(b.type) && !ready(b.action)) ||
+  const gestures = (b) => [b.longAction, b.doubleAction].filter(Boolean);
+  const incomplete = (b) => (['press', 'hold', 'repeat'].includes(b.type) && (!ready(b.action) || !gestures(b).every(ready))) ||
     (b.type === 'toggle' && (!b.actions || b.actions.length !== 2 || !b.actions.every(ready))) ||
     (b.type === 'page' && !b.page);
 
