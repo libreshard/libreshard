@@ -19,6 +19,8 @@ const { extractZip } = require('./installer');
 const { createZip, filesUnder } = require('./zip');
 const { cleanRule, cleanSource, cleanCopiedFrom } = require('./shard-store');
 const { cleanBinding, ID: ACTION_ID } = require('./actions');
+const { cleanEntry: cleanSound, soundFormat, soundId, LIMITS: SOUND_LIMITS } = require('./sounds');
+const MAX_SOUNDS = 2000;
 const MAX_BINDINGS = 300; // per shard, as many as a shard can declare actions
 
 const FORMAT = 1;
@@ -53,7 +55,8 @@ function shardOrigin(st = {}) {
 // bindings: the keys picked for actions, { shardId: { actionId: binding } }.
 // state: shards-state.json. shards: the store's entries. originalFile(id): where the store keeps a
 // copy's original panel.json (ShardStore.originalFile). Returns the zip as a Buffer.
-function createBackup({ appVersion, config, rules, bindings = {}, state, shards, originalFile = () => null, now = new Date() }) {
+// sounds: the library's sounds to include, each { id, name, ext, bytes, duration, volume, file }
+function createBackup({ appVersion, config, rules, bindings = {}, state, shards, originalFile = () => null, sounds = [], now = new Date() }) {
   const installed = shards.filter((e) => !e.bundled && !e.linked);
   const data = {
     format: FORMAT,
@@ -67,6 +70,8 @@ function createBackup({ appVersion, config, rules, bindings = {}, state, shards,
     shards: Object.fromEntries(shards.map((e) => [e.id, shardState(state[e.id])]).filter(([, s]) => Object.keys(s).length)),
     installed: installed.map((e) => e.id),
     origins: Object.fromEntries(installed.map((e) => [e.id, shardOrigin(state[e.id])]).filter(([, o]) => Object.keys(o).length)),
+    // Optional too: the sounds in sounds/, by hash, with their names and volumes
+    sounds: sounds.map(({ id, name, ext, bytes, duration, volume }) => ({ id, name, ext, bytes, duration, volume })),
   };
   const entries = [{ name: 'backup.json', data: Buffer.from(JSON.stringify(data, null, 2) + '\n') }];
   for (const e of installed) {
@@ -74,6 +79,7 @@ function createBackup({ appVersion, config, rules, bindings = {}, state, shards,
     const original = data.origins[e.id]?.copiedFrom && originalFile(e.id);
     if (original && fs.existsSync(original)) entries.push({ name: `originals/${e.id}.json`, data: fs.readFileSync(original) });
   }
+  for (const s of sounds) entries.push({ name: `sounds/${s.id}.${s.ext}`, data: fs.readFileSync(s.file) });
   return createZip(entries);
 }
 
@@ -88,7 +94,7 @@ function checkBackup(raw, settings) {
   if (raw.format > FORMAT) return { ok: false, errors: ['This backup comes from a newer LibreShard; update this one first'] };
   const config = {};
   for (const [k, v] of Object.entries(plainObject(raw.config) ? raw.config : {})) {
-    if (Object.hasOwn(settings, k) && !settings[k].internal && settings[k].valid(v)) config[k] = v;
+    if (Object.hasOwn(settings, k) && !settings[k].internal && !settings[k].local && settings[k].valid(v)) config[k] = v;
   }
   const appRules = {};
   for (const [id, v] of Object.entries(plainObject(raw.appRules) ? raw.appRules : {})) {
@@ -122,20 +128,29 @@ function checkBackup(raw, settings) {
     const o = ID.test(id) && plainObject(v) ? shardOrigin(v) : {};
     if (Object.keys(o).length) origins[id] = o;
   }
+  // Each sound's entry checked like the library's index; the file itself when it's read
+  const sounds = [];
+  for (const v of Array.isArray(raw.sounds) ? raw.sounds.slice(0, MAX_SOUNDS) : []) {
+    const e = cleanSound(v);
+    if (e && !sounds.some((x) => x.id === e.id)) sounds.push(e);
+  }
   return {
     ok: true,
     errors: [],
     data: {
       appVersion: typeof raw.appVersion === 'string' ? raw.appVersion.slice(0, 40) : '',
       createdAt: typeof raw.createdAt === 'string' && !Number.isNaN(Date.parse(raw.createdAt)) ? raw.createdAt : null,
-      config, appRules, actionBindings, shards, installed, origins,
+      config, appRules, actionBindings, shards, installed, origins, sounds,
     },
   };
 }
 
 // Extracts a backup into a temporary folder and checks it. Resolves with
-// { ok, errors, data, dir, shardDir(id), originalOf(id), cleanup() }; shards listed as installed but
-// missing from the zip are left out. originalOf(id): the copy's original panel.json (a Buffer), or null.
+// { ok, errors, data, dir, shardDir(id), originalOf(id), soundOf(id), cleanup() }; shards listed as
+// installed but missing from the zip are left out. originalOf(id): the copy's original panel.json (a
+// Buffer), or null. soundOf(id): a sound's file (a Buffer) if it's there, of its size and format, and
+// its hash is its name; sounds without such a file are left out of data.sounds. The player window
+// still decodes each one before it joins the library.
 async function readBackup(file, { settings, limits = LIMITS }) {
   const dir = await extractZip(file, limits);
   const cleanup = () => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
@@ -158,7 +173,19 @@ async function readBackup(file, { settings, limits = LIMITS }) {
       return st.isFile() && st.size > 0 && st.size <= MAX_ORIGINAL ? fs.readFileSync(file) : null;
     } catch { return null; }
   };
-  return { ...r, dir, shardDir, originalOf, cleanup };
+  const soundOf = (id) => {
+    const e = r.data.sounds.find((x) => x.id === id);
+    if (!e) return null;
+    const file = path.join(dir, 'sounds', `${e.id}.${e.ext}`);
+    try {
+      const st = fs.lstatSync(file);
+      if (!st.isFile() || st.size !== e.bytes || st.size > SOUND_LIMITS.fileBytes) return null;
+      const buf = fs.readFileSync(file);
+      return soundId(buf) === e.id && soundFormat(buf) === e.ext ? buf : null;
+    } catch { return null; }
+  };
+  r.data.sounds = r.data.sounds.filter((e) => soundOf(e.id));
+  return { ...r, dir, shardDir, originalOf, soundOf, cleanup };
 }
 
 module.exports = { createBackup, readBackup, checkBackup, FORMAT, LIMITS };

@@ -237,3 +237,18 @@ test('an "open" action has no default: what it opens is only picked on the PC', 
   assert.match(r.errors[0], /open/);
   assert.equal(validateActions([{ id: 'web', label: 'Web', kind: 'open' }]).actions[0].kind, 'open');
 });
+
+test('"sound": a library sound by its hash; a sound action has no default, and the tablet only learns it is a sound', () => {
+  const id = '0123456789abcdef';
+  assert.deepEqual(cleanBinding({ sound: id }), { sound: id });
+  for (const bad of [{ sound: '../x.wav' }, { sound: 'C:\\sounds\\horn.mp3' }, { sound: id.toUpperCase() }, { sound: id, keys: 'f1' }, { sound: 42 }]) {
+    assert.equal(cleanBinding(bad), null, JSON.stringify(bad));
+  }
+  assert.equal(bindingKey({ sound: id }), 'sound:' + id);
+  assert.deepEqual(bindingKeys({ sound: id }), []);
+  const actions = resolveActions([{ id: 'horn', label: 'Horn', kind: 'sound' }], { system: WINDOWS, bindings: new Map([['horn', { sound: id }]]) });
+  assert.deepEqual(publicActions(actions), { horn: { sound: true } });
+  const r = validateActions([{ id: 'horn', label: 'Horn', kind: 'sound', default: { sound: id } }]);
+  assert.equal(r.actions.length, 0);
+  assert.match(r.errors[0], /sound/);
+});

@@ -16,14 +16,14 @@
 //
 // A macro is a list of steps: { "keys": "ctrl+a" }, { "wait": 100 } (ms) or { "text": "Hello" }.
 //
-// "kind" (optional) says what the action is meant for: "keys" (the default) or "open". It only
-// guides the PC window; the user can bind any action to anything. An "open" action has no default:
-// what it opens is only ever chosen on the PC.
+// "kind" (optional) says what the action is meant for: "keys" (the default), "open" or "sound". It
+// only guides the PC window; the user can bind any action to anything. "open" and "sound" actions
+// have no default: what they open or play is only ever chosen on the PC.
 //
 // The user's choices live in <userData>/action-bindings.json: { "shard-id": { "action-id": binding } },
 // where a binding is { "keys": "ctrl+f13" }, { "macro": [steps] }, { "open": { kind, target, name } }
-// (an app, file, folder or web page the user picked on the PC) or { "none": true } (left unassigned
-// on purpose).
+// (an app, file, folder or web page the user picked on the PC), { "sound": id } (a sound of the PC's
+// library, by its hash: sounds.js) or { "none": true } (left unassigned on purpose).
 const fs = require('fs');
 const path = require('path');
 const { parse, normalize } = require('./keys');
@@ -38,7 +38,9 @@ const MAX_COMBO = 64; // the server refuses longer combos
 const MACRO = { steps: 50, waitMin: 10, waitMax: 5000, waitTotal: 10000, text: 500 };
 // Text steps are one line of printable text: no control characters (Enter is a keys step)
 const CONTROL = /[\u0000-\u001f\u007f-\u009f]/;
-const KINDS = ['keys', 'open'];
+const KINDS = ['keys', 'open', 'sound'];
+// A sound of the library: the first 16 hex characters of its sha256 (sounds.js)
+const SOUND_ID = /^[0-9a-f]{16}$/;
 // "Open": what it opens and the name the tablet sees ("Firefox", "report.pdf")
 const OPEN_KINDS = ['app', 'file', 'folder', 'url'];
 const MAX_TARGET = 1024;
@@ -139,6 +141,7 @@ function validateActions(list) {
     const kind = raw.kind === undefined ? 'keys' : raw.kind;
     if (!KINDS.includes(kind)) { errors.push(`action "${raw.id}": "kind" must be one of ${KINDS.join(', ')}`); continue; }
     if (kind === 'open' && raw.default !== undefined) { errors.push(`action "${raw.id}": an "open" action can't have a default (the user picks what it opens)`); continue; }
+    if (kind === 'sound' && raw.default !== undefined) { errors.push(`action "${raw.id}": a "sound" action can't have a default (the user picks the sound)`); continue; }
     const def = cleanDefault(raw.default);
     if (def.error) { errors.push(`action "${raw.id}": ${def.error}`); continue; }
     const action = { id: raw.id, label, kind };
@@ -203,13 +206,15 @@ function cleanBinding(v) {
     const open = cleanOpen(v.open);
     return open ? { open } : null;
   }
+  if (Object.keys(v).length === 1 && 'sound' in v) return typeof v.sound === 'string' && SOUND_ID.test(v.sound) ? { sound: v.sound } : null;
   const r = cleanAssignment(v);
   return r.error ? null : r.value;
 }
 
 // A binding as one string, to compare and to keep as approved: the combo itself for keys (so what
 // was approved before macros existed still matches), "macro:" and its steps for a macro
-const bindingKey = (b) => (!b ? null : b.keys !== undefined ? b.keys : b.open ? 'open:' + JSON.stringify(b.open) : 'macro:' + JSON.stringify(b.macro));
+const bindingKey = (b) => (!b ? null : b.keys !== undefined ? b.keys : b.open ? 'open:' + JSON.stringify(b.open)
+  : b.sound ? 'sound:' + b.sound : 'macro:' + JSON.stringify(b.macro));
 
 // Every combo a binding presses, and whether it types text
 const bindingKeys = (b) => (!b ? [] : b.keys !== undefined ? [b.keys] : (b.macro || []).filter((st) => st.keys).map((st) => st.keys));
@@ -269,7 +274,7 @@ function resolveActions(actions, { system, bindings = new Map(), approved = {}, 
 // the action can't run now (unassigned, or its default still waits for approval). A macro's steps and
 // what an action opens (its path or address) stay on the PC: the tablet only gets a name to show.
 function publicActions(resolved) {
-  const pub = (b) => (b.keys !== undefined ? { keys: b.keys } : b.open ? { open: b.open.name } : { macro: true });
+  const pub = (b) => (b.keys !== undefined ? { keys: b.keys } : b.open ? { open: b.open.name } : b.sound ? { sound: true } : { macro: true });
   return Object.fromEntries(resolved.map((a) => [a.id, a.binding && !a.pending ? pub(a.binding) : null]));
 }
 
@@ -288,5 +293,5 @@ function conflicts(resolved) {
 module.exports = {
   validateActions, currentSystem, resolveDefault, cleanBinding, cleanCombo, cleanMacro, cleanOpen, loadBindings, saveBindings,
   resolveActions, publicActions, conflicts, bindingKey, bindingKeys, bindingTypes, isOpen,
-  ID, MAX_ACTIONS, MACRO, OPEN_KINDS, SYSTEMS, DESKTOPS,
+  ID, MAX_ACTIONS, MACRO, OPEN_KINDS, SOUND_ID, SYSTEMS, DESKTOPS,
 };

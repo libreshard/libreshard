@@ -481,7 +481,7 @@ function review(data, mode) {
     h('span', null, a.group ? a.group + ' · ' + a.label : a.label),
     a.default
       ? h('span', { class: 'key' + (riskyIn(a.default, data.risk) ? ' danger' : '') }, bindingLabel(a.default))
-      : h('span', { class: 'hint small' }, t(a.kind === 'open' ? 'review.opensChoice' : 'review.noActionKey')),
+      : h('span', { class: 'hint small' }, t({ open: 'review.opensChoice', sound: 'review.soundChoice' }[a.kind] || 'review.noActionKey')),
     a.default && a.default.macro ? h('div', { class: 'macro-sum' }, M.summary(a.default.macro, t, keyLabel)) : null);
   const warnings = [];
   if (data.risk.warning) warnings.push(h('div', { class: 'warnbox danger' }, t('risk.warning')));
@@ -608,7 +608,13 @@ const M = window.Macro;
 const keyLabel = (combo) => K.label(combo, state.platform);
 // A binding ({ keys } or { macro }) as a chip shows it, the combos it presses, and whether one of
 // them is a system shortcut
-const bindingLabel = (b) => (!b ? '' : b.keys !== undefined ? keyLabel(b.keys) : b.open ? t('open.chip', { name: b.open.name }) : t('macro.chip', { count: b.macro.length }));
+const soundOf = (id) => (state.sounds?.list || []).find((x) => x.id === id) || null;
+const bindingLabel = (b) => (!b ? '' : b.keys !== undefined ? keyLabel(b.keys) : b.open ? t('open.chip', { name: b.open.name })
+  : b.sound ? (soundOf(b.sound) ? t('sound.chip', { name: soundOf(b.sound).name }) : t('sound.missing')) : t('macro.chip', { count: b.macro.length }));
+// What an action of kind "open" or "sound" says while nothing is picked
+const pickKind = (a) => (a.kind === 'open' || a.kind === 'sound' ? a.kind : null);
+// One decimal for seconds, in the page's language
+const fmtSeconds = (s) => t('sound.seconds', { n: (Math.round(s * 10) / 10).toLocaleString(state.locale) });
 const bindingCombos = (b) => (!b ? [] : b.keys !== undefined ? [b.keys] : b.macro ? b.macro.filter((st) => st.keys).map((st) => st.keys) : []);
 const riskyIn = (b, risk) => bindingCombos(b).some((k) => risk.dangerous.includes(k));
 // Text for searching: lowercase, without accents
@@ -617,10 +623,11 @@ const fold = (v) => String(v || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toL
 // While the window is open: { id, query, filter, open (groups the user opened), capture, chooser, macro, taken }
 // macro: the macro being edited, { action, steps, chooser (a step's index) }; nothing is saved until "Save macro"
 // opener: the "Open" picker, { action, tab, apps (null while loading), url, name }
+// soundPick: the action whose "Sound" picker is open
 let actionsView = null;
 
 function actionsEditor(shard) {
-  actionsView = { id: shard.id, query: '', filter: 'all', open: new Set(), closed: new Set(), capture: null, chooser: null, macro: null, opener: null, taken: {} };
+  actionsView = { id: shard.id, query: '', filter: 'all', open: new Set(), closed: new Set(), capture: null, chooser: null, macro: null, opener: null, soundPick: null, taken: {} };
   drawActions();
   checkTaken();
   $('modal').hidden = false;
@@ -674,29 +681,37 @@ function drawActions() {
     const choosing = v.chooser === a.id;
     const editing = v.macro && v.macro.action === a.id;
     const opening = v.opener && v.opener.action === a.id;
+    const picking = v.soundPick === a.id;
+    const lostSound = !!(a.binding && a.binding.sound && !soundOf(a.binding.sound));
     const conflict = conflictOf(a);
     const risky = riskyIn(a.binding, shard.risk);
     const warnings = [
       conflict ? h('div', { class: 'hint small warn-text' }, t('actions.conflict', { actions: conflict.actions.filter((id) => id !== a.id).map(labelOf).join(', ') })) : null,
       risky ? h('div', { class: 'hint small warn-text' }, t('actions.system')) : null,
       keys && v.taken[keys] === true ? h('div', { class: 'hint small warn-text' }, t('actions.taken')) : null,
+      lostSound ? h('div', { class: 'hint small warn-text' }, t('sound.missingHint')) : null,
     ];
     const shown = capturing && v.capture.preview ? { keys: v.capture.preview } : a.binding;
     return h('div', { class: 'action-row' + (capturing ? ' capturing' : '') },
       h('div', { class: 'action-head' },
         h('div', { class: 'grow' },
           h('div', { class: 'name' }, a.label, a.pending ? h('span', { class: 'badge warn' }, t('actions.pendingBadge')) : null),
-          h('div', { class: 'meta' }, !a.custom ? (a.default ? t('actions.byDefault') : t(a.kind === 'open' ? 'actions.openChoose' : 'actions.noDefault'))
+          h('div', { class: 'meta' }, !a.custom ? (a.default ? t('actions.byDefault') : t({ open: 'actions.openChoose', sound: 'actions.soundChoose' }[a.kind] || 'actions.noDefault'))
             : !a.binding ? t('actions.cleared')
               : a.default ? t('actions.customOf', { keys: bindingLabel(a.default) }) : t('actions.customNoDefault'))),
-        h('span', { class: 'key' + (shown ? '' : ' empty') + (risky ? ' danger' : '') },
-          shown ? bindingLabel(shown) : t(a.kind === 'open' ? 'actions.noneOpen' : 'actions.none')),
+        h('span', { class: 'key' + (shown ? '' : ' empty') + (risky || lostSound ? ' danger' : '') },
+          shown ? bindingLabel(shown) : t(pickKind(a) ? 'actions.noneOpen' : 'actions.none')),
         h('div', { class: 'action-buttons' },
         h('button', { class: 'btn small' + (capturing ? ' primary' : ''), onclick: () => (capturing ? stopActionCapture() : startActionCapture(a.id)) },
           capturing ? t('editor.capturing') : t('actions.change')),
-        h('button', { class: 'btn small' + (choosing ? ' on' : ''), onclick: () => { v.chooser = choosing ? null : a.id; v.macro = null; v.opener = null; drawActions(); } }, t('editor.chooseKey')),
+        h('button', { class: 'btn small' + (choosing ? ' on' : ''), onclick: () => { v.chooser = choosing ? null : a.id; v.macro = null; v.opener = null; v.soundPick = null; drawActions(); } }, t('editor.chooseKey')),
         h('button', { class: 'btn small' + (editing ? ' on' : ''), onclick: () => (editing ? closeMacro() : openMacro(a)) }, t('actions.macro')),
         h('button', { class: 'btn small' + (opening ? ' on' : ''), onclick: () => (opening ? closeOpener() : openOpener(a)) }, t('actions.open')),
+        h('button', { class: 'btn small' + (picking ? ' on' : ''), onclick: () => {
+          v.soundPick = picking ? null : a.id;
+          v.chooser = null; v.macro = null; v.opener = null; v.capture = null;
+          drawActions();
+        } }, t('actions.sound')),
         // Without a default, removing it is going back to how the shard left it
         a.binding ? h('button', { class: 'btn small', onclick: () => setActionKey(a.id, a.default ? { none: true } : null) }, t('actions.clear')) : null,
         a.custom && a.default ? h('button', { class: 'btn small', onclick: () => setActionKey(a.id, null) }, t('actions.restore')) : null)),
@@ -706,7 +721,29 @@ function drawActions() {
       capturing ? h('div', { class: 'hint small' }, t('editor.captureHint')) : null,
       choosing ? chooser(keys || '', (combo) => { v.chooser = null; setActionKey(a.id, { keys: combo }); }) : null,
       editing ? macroEditor(a) : null,
-      opening ? opener(a) : null);
+      opening ? opener(a) : null,
+      picking ? soundPicker(a) : null);
+  }
+
+  // "Sound": one of the PC's sounds (Ajustes → Sounds), each with ▶ to hear it first, or a new one
+  // added from here. The tablet only learns that the action plays a sound.
+  function soundPicker(a) {
+    const list = state.sounds?.list || [];
+    const use = (id) => { v.soundPick = null; setActionKey(a.id, { sound: id }); };
+    const add = async () => {
+      const r = await addSoundsFromDialog();
+      if (r && r.added.length === 1) use(r.added[0]);
+    };
+    return h('div', { class: 'ed-chooser sound-picker' },
+      h('div', { class: 'hint small' }, t('sound.pickHint')),
+      list.length ? h('div', { class: 'sound-list' }, list.map((s) => h('div', { class: 'sound-item' + (a.binding && a.binding.sound === s.id ? ' current' : '') },
+        h('button', { class: 'btn small', 'aria-label': t('sound.play', { name: s.name }), title: t('sound.play', { name: s.name }), onclick: () => previewSound(s.id) }, '▶'),
+        h('span', { class: 'grow' }, s.name),
+        h('span', { class: 'hint small' }, fmtSeconds(s.duration)),
+        h('button', { class: 'btn small primary', onclick: () => use(s.id) }, t('actions.use'))))) : h('div', { class: 'hint small' }, t('sound.none')),
+      h('div', { class: 'row' },
+        h('button', { class: 'btn small', onclick: add }, t('sound.add')),
+        h('button', { class: 'btn small', onclick: () => { v.soundPick = null; drawActions(); } }, t('action.cancel'))));
   }
 
   // "Open": an installed program (with a search), another program, a file or a folder from a
@@ -903,6 +940,7 @@ function startActionCapture(actionId, step) {
   actionsView.capture = { action: actionId, step, mods: [], keys: [], down: new Set(), preview: '' };
   actionsView.chooser = null;
   actionsView.opener = null;
+  actionsView.soundPick = null;
   if (actionsView.macro) actionsView.macro.chooser = null;
   refreshLayout();
   drawActions();
@@ -915,6 +953,7 @@ function openMacro(a) {
   actionsView.macro = { action: a.id, steps, chooser: null };
   actionsView.chooser = null;
   actionsView.opener = null;
+  actionsView.soundPick = null;
   actionsView.capture = null;
   drawActions();
 }
@@ -931,6 +970,7 @@ function openOpener(a) {
   actionsView.macro = null;
   actionsView.chooser = null;
   actionsView.capture = null;
+  actionsView.soundPick = null;
   drawActions();
   if (actionsView.opener.tab === 'app') loadApps();
 }
@@ -1124,6 +1164,7 @@ function renderSettings() {
     state.platform === 'linux' ? null : toggle('panelAlwaysOnTop', t('settings.panelAlwaysOnTop'), t('settings.panelAlwaysOnTopHint')),
     toggle('panelAutoSwitch', t('settings.panelAutoSwitch'), t('settings.panelAutoSwitchHint')),
     toggle('allowPublicNetworks', t('settings.publicNetworks'), t('settings.publicNetworksHint')),
+    renderSounds(),
     h('h2', null, t('settings.folders')),
     h('div', { class: 'row' },
       h('button', { class: 'btn small', onclick: () => api.openPath('shards') }, t('shards.openShardsFolder')),
@@ -1137,10 +1178,84 @@ function renderSettings() {
   );
 }
 
+/* ---------- Sounds ---------- */
+
+// The audio outputs, asked of the sound window once the list is first shown: null until then
+let soundOutputs = null;
+let soundOutputsLoading = false;
+async function loadSoundOutputs() {
+  if (soundOutputsLoading) return;
+  soundOutputsLoading = true;
+  const r = await api.soundOutputs().catch(() => []);
+  soundOutputsLoading = false;
+  soundOutputs = Array.isArray(r) ? r : [];
+  if (tab === 'settings') renderSettings();
+}
+
+async function previewSound(id) {
+  const r = await api.playSound(id).catch(() => null);
+  if (!r || !r.ok) toast(t(r && r.reason === 'missing' ? 'sound.missing' : 'sound.playFailed'), true);
+}
+
+// The file dialog, then what came in and what didn't: { added: [id], refused: [{ name, reason }] }
+async function addSoundsFromDialog() {
+  const r = await call(api.addSounds);
+  if (!r || !r.ok) return null;
+  if (r.refused.length) toast(r.refused.map((x) => t('sound.refused.' + x.reason, { name: x.name })).join('\n'), true);
+  else if (r.added.length) toast(t('sound.added', { count: r.added.length }));
+  return r;
+}
+
+// Ajustes → Sounds: where they play, the list (try, volume, remove) and how much room is left
+function renderSounds() {
+  const S = state.sounds || { list: [], total: 0, max: 0 };
+  if (soundOutputs === null && S.list.length) loadSoundOutputs();
+  const current = state.settings.soundOutput || '';
+  const outs = soundOutputs || [];
+  const unknown = current && soundOutputs !== null && !outs.some((o) => o.id === current);
+  const output = h('select', { id: 'set-soundOutput', onchange: (e) => call(api.setSetting, 'soundOutput', e.target.value) },
+    h('option', { value: '', selected: !current }, t('sound.outputDefault')),
+    outs.map((o, i) => h('option', { value: o.id, selected: o.id === current }, o.label || t('sound.outputN', { n: i + 1 }))),
+    unknown ? h('option', { value: current, selected: true }, t('sound.outputGone')) : null);
+  return [
+    h('h2', null, t('sound.title')),
+    h('p', { class: 'hint small' }, t('sound.hint', { size: fmtSize(state.sounds?.fileMax || 0), seconds: state.sounds?.seconds || 0, total: fmtSize(S.max) })),
+    h('div', { class: 'setting' },
+      h('div', { class: 'grow' }, h('label', { for: 'set-soundOutput' }, t('sound.output')), h('div', { class: 'hint small' }, t('sound.outputHint'))),
+      output),
+    S.list.length ? h('div', { class: 'sound-list' }, S.list.map((s) => h('div', { class: 'sound-item' },
+      h('button', { class: 'btn small', 'aria-label': t('sound.play', { name: s.name }), title: t('sound.play', { name: s.name }), onclick: () => previewSound(s.id) }, '▶'),
+      h('div', { class: 'grow' }, h('div', null, s.name), h('div', { class: 'hint small' }, fmtSeconds(s.duration) + ' · ' + fmtSize(s.bytes))),
+      h('label', { class: 'sound-volume' }, t('sound.volume'),
+        h('input', { type: 'range', min: '0', max: '100', step: '5', value: String(Math.round(s.volume * 100)), 'aria-label': t('sound.volumeOf', { name: s.name }),
+          onchange: (e) => call(api.setSoundVolume, s.id, Number(e.target.value) / 100) })),
+      h('button', { class: 'btn small', onclick: () => call(api.removeSound, s.id) }, t('actions.clear'))))) : h('p', { class: 'hint small' }, t('sound.none')),
+    h('div', { class: 'row' },
+      h('button', { class: 'btn small', onclick: addSoundsFromDialog }, t('sound.add')),
+      S.list.length ? h('button', { class: 'btn small', onclick: () => api.stopSounds() }, t('sound.stop')) : null,
+      h('span', { class: 'hint small' }, t('sound.used', { used: fmtSize(S.total || 0), max: fmtSize(S.max) }))),
+  ];
+}
+
 /* ---------- Backups ---------- */
 
+// With sounds in the library, first ask whether they go in (ticked by default; they can be large)
 async function exportBackup() {
-  const r = await call(api.exportBackup);
+  const S = state.sounds || { list: [], total: 0 };
+  if (!S.list.length) return saveBackup({ sounds: false });
+  const box = h('input', { type: 'checkbox', checked: true });
+  fill($('dialog'),
+    h('div', { class: 'label' }, t('backup.exportTitle')),
+    h('label', { class: 'ed-check' }, box, ' ', t('backup.withSounds', { size: fmtSize(S.total) })),
+    h('div', { class: 'hint small' }, t('backup.withSoundsHint')),
+    h('div', { class: 'buttons' },
+      h('button', { class: 'btn', onclick: closeModal }, t('action.cancel')),
+      h('button', { class: 'btn primary', onclick: () => { const sounds = box.checked; closeModal(); saveBackup({ sounds }); } }, t('backup.export'))));
+  $('modal').hidden = false;
+  $('modal').onclick = (e) => { if (e.target === $('modal')) closeModal(); };
+}
+async function saveBackup(opts) {
+  const r = await call(api.exportBackup, opts);
   if (r && r.ok && r.saved) toast(t('backup.saved'));
 }
 
@@ -1169,7 +1284,7 @@ async function importBackup() {
     if (res && res.ok && !s.install.length) toast(t('backup.done'));
   };
   const risky = s.settings.some((x) => SECURITY_SETTINGS.includes(x.key));
-  const nothing = !s.settings.length && !s.rules && !s.install.length && !s.states && !s.actionKeys.length && !s.actionOpens.length;
+  const nothing = !s.settings.length && !s.rules && !s.install.length && !s.states && !s.actionKeys.length && !s.actionOpens.length && !s.sounds.length;
   fill($('dialog'),
     h('div', { class: 'label' }, t('backup.summaryTitle')),
     h('div', { class: 'meta' }, t('backup.from', { version: s.appVersion || '?', date: s.createdAt ? fmtDate(s.createdAt) : '?' })),
@@ -1185,10 +1300,12 @@ async function importBackup() {
       h('div', { class: 'label' }, t('backup.actionKeys', { count: s.actionKeys.length })),
       s.riskyActionKeys.length ? h('div', { class: 'warnbox warn' }, t('backup.actionKeysRisky')) : null,
       h('div', { class: 'action-review-list' }, s.actionKeys.map((a) => {
-        const b = a.keys ? { keys: a.keys } : a.macro ? { macro: a.macro } : null;
+        const b = a.keys ? { keys: a.keys } : a.macro ? { macro: a.macro } : a.sound ? { sound: a.sound } : null;
+        // A sound named as the backup names it: it may not be in this PC's library yet
+        const label = a.sound ? (a.soundName ? t('sound.chip', { name: a.soundName }) : t('sound.missing')) : bindingLabel(b);
         return h('div', { class: 'action-review' },
           h('span', null, a.shard + ' · ' + a.action),
-          b ? h('span', { class: 'key' + (riskyIn(b, { dangerous: s.riskyActionKeys }) ? ' danger' : '') }, bindingLabel(b)) : h('span', { class: 'hint small' }, t('review.noActionKey')),
+          b ? h('span', { class: 'key' + (riskyIn(b, { dangerous: s.riskyActionKeys }) ? ' danger' : '') }, label) : h('span', { class: 'hint small' }, t('review.noActionKey')),
           b && b.macro ? h('div', { class: 'macro-sum' }, M.summary(b.macro, t, keyLabel)) : null);
       }))) : null,
     s.actionOpens.length ? h('div', { class: 'section' },
@@ -1198,6 +1315,9 @@ async function importBackup() {
         h('span', { class: 'key' }, bindingLabel({ open: a.open })),
         h('div', { class: 'macro-sum' }, a.open.target)))),
       h('label', { class: 'ed-check' }, opens, ' ', t('backup.restoreOpens'))) : null,
+    s.sounds.length ? h('div', { class: 'section' },
+      h('div', { class: 'label' }, t('backup.sounds', { count: s.sounds.length, size: fmtSize(s.sounds.reduce((n, x) => n + x.bytes, 0)) })),
+      h('div', { class: 'hint small' }, s.sounds.map((x) => x.name).join(', '))) : null,
     s.install.length ? h('div', { class: 'section' },
       h('div', { class: 'label' }, t('backup.install', { count: s.install.length })),
       h('div', { class: 'hint small' }, t('backup.installHint')),

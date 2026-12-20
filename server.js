@@ -149,6 +149,9 @@ function cleanCarry(carry) {
 // - opener(open): opens what an "open" action's binding names ({ kind, target, name }) and resolves
 //   { ok } or { ok: false, reason } (main.js: open-targets.js with Electron's shell). Without one,
 //   "open" actions fail.
+// - player: { play(id), stopAll() } for "sound" actions: play resolves { ok } or { ok: false, reason }
+//   ('missing' when the sound left the library); stopAll() when the PC is paused. Without one,
+//   "sound" actions fail.
 // - log: where events and errors go (log.js); by default nowhere. Never device names, IPs or keys typed.
 // The returned server also has releaseAll(), setPaused(on) and isPaused().
 function startServer({
@@ -158,6 +161,7 @@ function startServer({
   platform = shardPlatform(process.platform), isSelf = isSelfApp, isElevated, httpRate = HTTP_RATE, sessionGraceMs = SESSION_GRACE_MS, focusPollMs = FOCUS_POLL_MS, log = nullLog,
   fixedUrl = () => null, moveTtlMs = MOVE_TTL_MS, pcId = null,
   confirmTimeoutMs = CONFIRM_TIMEOUT_MS, onShardOpened, layoutModifiers, opener = async () => ({ ok: false, reason: 'failed' }),
+  player = { play: async () => ({ ok: false, reason: 'failed' }), stopAll: () => {} },
 }) {
   const warnOnce = once(log);
   const canAllow = () => (typeof allowAppsFromTablet === 'function' ? allowAppsFromTablet() : allowAppsFromTablet) === true;
@@ -523,6 +527,19 @@ function startServer({
       }).catch((e) => log.error('open-failed', { shard: shard.id, error: e }));
     }
 
+    // A sound: the same checks as "open" (no key reaches the window in front). Tapping again while it
+    // plays starts it over, in the player; the message rate limit is the only limit needed here.
+    async function startSound(shard, id) {
+      const block = await frontBlock(shard, '', { appsOnly: true });
+      if (block) return send(block);
+      Promise.resolve(player.play(id)).then((r) => {
+        if (!r || !r.ok) {
+          log.info('sound-failed', { shard: shard.id, reason: (r && r.reason) || 'failed' });
+          send({ type: 'error', code: 'sound-failed', reason: (r && r.reason) || 'failed' });
+        }
+      }).catch((e) => log.error('sound-failed', { shard: shard.id, error: e }));
+    }
+
     // Before each step: stopped if the PC was paused, the app is quitting, the tablet left or the
     // shard is gone, and the app in front checked again (it may have changed during a wait). Each
     // keys step comes up before the next one, so a macro cut short leaves nothing pressed.
@@ -723,6 +740,7 @@ function startServer({
         // A macro or an "open" runs once, on 'press' or 'down' (its 'up' has nothing to release)
         if (action.binding.macro) return startMacro(shard, action.binding.macro);
         if (action.binding.open) return startOpen(shard, msg.action, action.binding.open);
+        if (action.binding.sound) return startSound(shard, action.binding.sound);
         combo = action.binding.keys;
       } else {
         combo = normalize(msg.keys);
@@ -794,7 +812,10 @@ function startServer({
     paused = !!on;
     if (paused) pauseCount++;
     log.info('paused', { on: paused });
-    if (paused) await releaseHeld();
+    if (paused) {
+      try { player.stopAll(); } catch (e) { log.error('sound-stop-failed', { error: e }); }
+      await releaseHeld();
+    }
     broadcast({ type: 'paused', value: paused });
   };
   server.isPaused = () => paused;

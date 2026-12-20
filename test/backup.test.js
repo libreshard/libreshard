@@ -9,6 +9,7 @@ const { createBackup, readBackup, checkBackup } = require('../backup');
 const { createZip: writeZip } = require('../zip');
 const { makeShardDir } = require('./helpers');
 const { makeZip } = require('./zip');
+const { soundId } = require('../sounds');
 
 // The app's settings as main.js declares them, enough for the checks
 const SETTINGS = {
@@ -16,6 +17,7 @@ const SETTINGS = {
   confirmDevices: { valid: (v) => typeof v === 'boolean' },
   language: { valid: (v) => ['auto', 'es', 'en'].includes(v) },
   panelBounds: { internal: true, valid: () => true },
+  soundOutput: { local: true, valid: (v) => typeof v === 'string' },
 };
 
 const schema = [{ id: 'mode', type: 'select', label: 'Mode', options: ['a', 'b'] }, { id: 'on', type: 'toggle', label: 'On', default: true }];
@@ -201,4 +203,45 @@ test('restoring a shard state drops settings its manifest does not accept, and n
   } finally {
     a.cleanup();
   }
+});
+
+// A file that starts like a WAV
+const wavBytes = (fill) => Buffer.concat([Buffer.from('RIFF'), Buffer.alloc(4), Buffer.from('WAVE'), Buffer.alloc(60, fill)]);
+
+test('sounds go in when asked, by hash, and come back only if each file is still the one named', async () => {
+  const a = pc();
+  try {
+    const files = [wavBytes(1), wavBytes(2)].map((buf, i) => {
+      const id = soundId(buf);
+      const file = path.join(a.data, `${id}.wav`);
+      fs.writeFileSync(file, buf);
+      return { id, name: 'Sound ' + i, ext: 'wav', bytes: buf.length, duration: 1.5, volume: 0.4, file };
+    });
+    const zip = createBackup({ appVersion: '0.7.0', config: {}, state: a.store.state, shards: a.store.all(), sounds: files });
+    const file = path.join(a.data, 'with-sounds.zip');
+    fs.writeFileSync(file, zip);
+    const r = await readBackup(file, { settings: SETTINGS });
+    try {
+      assert.deepEqual(r.data.sounds.map((s) => [s.id, s.name, s.volume]), files.map((s) => [s.id, s.name, 0.4]));
+      assert.ok(r.soundOf(files[0].id).equals(wavBytes(1)));
+      // Another file under a sound's name is refused
+      fs.writeFileSync(path.join(r.dir, 'sounds', `${files[1].id}.wav`), wavBytes(9));
+      assert.equal(r.soundOf(files[1].id), null);
+      assert.equal(r.soundOf('../../etc/passwd'), null);
+    } finally { r.cleanup(); }
+
+    const none = path.join(a.data, 'no-sounds.zip');
+    fs.writeFileSync(none, createBackup({ appVersion: '0.7.0', config: {}, state: a.store.state, shards: a.store.all() }));
+    const r2 = await readBackup(none, { settings: SETTINGS });
+    try { assert.deepEqual(r2.data.sounds, []); } finally { r2.cleanup(); }
+  } finally { a.cleanup(); }
+});
+
+test('a sound listed without its file is left out, and the sound output stays on its own PC', () => {
+  const r = checkBackup({
+    app: 'LibreShard', format: 1, config: { soundOutput: 'device-id', language: 'es' },
+    sounds: [{ id: '0123456789abcdef', name: 'Horn', ext: 'wav', bytes: 64, duration: 1, volume: 2 }, { id: 'nope', ext: 'exe' }],
+  }, SETTINGS);
+  assert.deepEqual(r.data.config, { language: 'es' });
+  assert.deepEqual(r.data.sounds, [{ id: '0123456789abcdef', name: 'Horn', ext: 'wav', bytes: 64, duration: 1, volume: 1 }], 'checked like the library index');
 });

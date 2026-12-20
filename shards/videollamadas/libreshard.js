@@ -42,7 +42,7 @@
   }
 
   // The keys of the shard's actions now and whenever the user changes them on the PC:
-  // apply({ actionId: { keys } | { macro: true } | { open: name } | null })
+  // apply({ actionId: { keys } | { macro: true } | { open: name } | { sound: true } | null })
   function actions(apply) {
     Shard.actions().then(apply);
     Shard.onActions(apply);
@@ -61,8 +61,8 @@
     }
   }
 
-  // What an action does on this PC, for a label: its keys, "Macro", what it opens, or `none`
-  const actionLabel = (v, none = '') => (!v ? none : v.keys ? keyLabel(v.keys) : v.open ? '↗ ' + v.open : 'Macro');
+  // What an action does on this PC, for a label: its keys, "Macro", what it opens, ♪ for a sound, or `none`
+  const actionLabel = (v, none = '') => (!v ? none : v.keys ? keyLabel(v.keys) : v.open ? '↗ ' + v.open : v.sound ? '♪' : 'Macro');
 
   // Two-tap confirmation for buttons that shouldn't fire by accident: the first tap arms the
   // button (.is-armed, label from data-armed-i18n), a second one within `ms` runs `action`.

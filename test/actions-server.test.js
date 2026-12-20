@@ -481,3 +481,73 @@ test('a shard limited to apps can\'t open anything while another app is in front
     }
   })();
 });
+
+/* ---------- Sound ---------- */
+
+// A player that records what it was asked to play and stop
+function fakePlayer(answer = { ok: true }) {
+  const played = [];
+  let stops = 0;
+  return { played, stops: () => stops, player: { play: async (id) => { played.push(id); return answer; }, stopAll: () => { stops++; } } };
+}
+const HORN = '0123456789abcdef';
+
+test('a "sound" action plays its sound on every tap; the tablet only learns it is a sound', () => {
+  const p = fakePlayer();
+  return withServer(async (s) => {
+    const c = await authed(s);
+    s.store.setBinding('disc', 'boost', { sound: HORN });
+    assert.deepEqual((await c.next()).actions.boost, { sound: true });
+    c.send({ type: 'down', shard: 'disc', action: 'boost' });
+    c.send({ type: 'up', shard: 'disc', action: 'boost' });
+    c.send({ type: 'press', shard: 'disc', action: 'boost' });
+    await waitFor(() => p.played.length === 2);
+    await sleep(50);
+    assert.deepEqual(p.played, [HORN, HORN], 'tapping again plays it again; its up does nothing');
+    assert.equal(s.keyboard.events.length, 0);
+  }, undefined, { player: p.player });
+});
+
+test('pausing the PC silences every sound and plays no more; a missing sound is told to the tablet', () => {
+  const p = fakePlayer({ ok: false, reason: 'missing' });
+  return withServer(async (s) => {
+    const c = await authed(s);
+    s.store.setBinding('disc', 'boost', { sound: HORN });
+    await c.next();
+    c.send({ type: 'press', shard: 'disc', action: 'boost' });
+    assert.deepEqual(await c.next(), { type: 'error', code: 'sound-failed', reason: 'missing' });
+    await s.server.setPaused(true);
+    assert.equal(p.stops(), 1);
+    c.send({ type: 'press', shard: 'disc', action: 'boost' });
+    await sleep(80);
+    assert.equal(p.played.length, 1);
+    await s.server.setPaused(false);
+    assert.equal(p.stops(), 1, 'resuming stops nothing');
+  }, undefined, { player: p.player });
+});
+
+test('a shard limited to apps can\'t play a sound while another app is in front', () => {
+  const t = setup();
+  t.writeManifest({ id: 'mine', apps: ['photoshop'], actions: ACTIONS });
+  const p = fakePlayer();
+  return (async () => {
+    const store = t.make();
+    store.approve('mine');
+    const { fakeFocus } = require('./helpers');
+    const s = await start({ store, player: p.player, focus: fakeFocus({ ok: false, reason: 'wrong-app', active: 'Spotify' }) });
+    try {
+      const c = await authed(s);
+      store.setBinding('mine', 'boost', { sound: HORN });
+      await c.next();
+      c.send({ type: 'press', shard: 'mine', action: 'boost' });
+      assert.equal((await c.next()).type, 'blocked');
+      assert.equal(p.played.length, 0);
+    } finally {
+      closeClients();
+      s.pairing.stop();
+      await new Promise((r) => s.server.close(r));
+      store.close();
+      t.cleanup();
+    }
+  })();
+});
