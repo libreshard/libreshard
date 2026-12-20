@@ -6,6 +6,8 @@ All notable changes to LibreShard are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.7.1] - 2026-12-20
+
 ### Fixed
 
 - **Macro text is typed exactly.** A macro's text step typed only plain ASCII right: on Windows it
@@ -442,7 +444,8 @@ First public release.
 - Linux `.deb` (with an AppArmor profile for Ubuntu 24.04 and newer) and AppImage.
 - Electron Fuses: no `ELECTRON_RUN_AS_NODE`, no inspector flags, and `app.asar` integrity checks.
 
-[Unreleased]: https://github.com/libreshard/libreshard/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/libreshard/libreshard/compare/v0.7.1...HEAD
+[0.7.1]: https://github.com/libreshard/libreshard/compare/v0.7.0...v0.7.1
 [0.7.0]: https://github.com/libreshard/libreshard/compare/v0.6.3...v0.7.0
 [0.6.3]: https://github.com/libreshard/libreshard/compare/v0.6.2...v0.6.3
 [0.6.2]: https://github.com/libreshard/libreshard/compare/v0.6.1...v0.6.2

@@ -817,9 +817,9 @@ The maintainer plans the work in local notes (`docs/plans/`, not published). The
 
 - A smarter menu (recent shards, search, and categories from a new `tags` field in the manifest), a floating button in any corner, larger or fading (`Shard.corner` tells shards which one), switching shards with the app in front (per tablet, and for the This PC panel from the PC's settings), a start shard and vibration per tablet, and a fixed address: `libreshard.local`, answered over mDNS by LibreShard itself, with its own QR first in the Connect tab, a way to move tablets paired by IP to it, and shards still loaded from the PC's IP. HTTPS with a local certificate was tested and moved to research; an orientation lock was dropped, since Android ignores it on tablets.
 
-**0.7: more capable shards** (0.7.0 released 2026-12-20; 0.7.1 next)
+**0.7: more capable shards** (0.7.0 and 0.7.1 released 2026-12-20; 0.7.2 next)
 
-Planned for 1.1 until 2026-12-16; moved before 1.0 because with keys alone LibreShard is a hotkey pad, and macros, "Open" and live state are what people use most in similar products. It ships in two steps: 0.7.0 with everything that acts when a button is pressed, and 0.7.1 with what reads or adjusts the PC.
+Planned for 1.1 until 2026-12-16; moved before 1.0 because with keys alone LibreShard is a hotkey pad, and macros, "Open" and live state are what people use most in similar products. It ships in two steps: 0.7.0 with everything that acts when a button is pressed, and 0.7.2 with what reads or adjusts the PC. 0.7.1 is a fix in between.
 
 0.7.0 (released):
 
@@ -832,9 +832,12 @@ Planned for 1.1 until 2026-12-16; moved before 1.0 because with keys alone Libre
 - **Stream Deck import** brings Text, Open, Website, multi actions, multi-key hotkeys and Key Logic as macros, "Open" actions and gestures, confirming each target on the PC.
 - The bundled Discord, Desktop, Video calls and Development shards, and the gallery's Stream Control, Image editing and Star Citizen MFD, move to actions.
 
-0.7.1 (next):
+0.7.1 (released): macro text typed exactly on Windows and Linux (`SendInput` with Unicode, and XTest with our own keymap lookup), instead of nut-js, which only typed ASCII right.
 
-- **Live data for shards:** the master volume, what's playing (with artwork), CPU and RAM use, and the name of the app in front (never window titles). A shard only receives what it declares in `permissions.state`, shown at install time, through `Shard.onState(cb)`. Reading the volume and what's playing is tested first on Windows and Linux; if what's playing can't be read well without new dependencies, it moves to 0.8.
+0.7.2 (next):
+
+- **Sound on tap:** optional feedback when a button is pressed, played on the PC, on the tablet or nowhere, set for all shards, per shard and per button.
+- **Live data for shards:** the master volume, what's playing (with artwork), CPU and RAM use, and the name of the app in front (never window titles). A shard only receives what it declares in `permissions.state`, shown at install time, through `Shard.onState(cb)`. Reading the volume and what's playing was tested on 2026-12-20 on Windows and Linux, without new dependencies.
 - **Actions with a value:** an action can take a number in a range or one value from a list, checked by the server, so a slider can set the master volume. MIDI and OBS targets come in 0.8.
 - **In the editor:** sliders, and labels and buttons that show live data (a toggle that follows the real state).
 - **Mouse and scroll:** a bundled Touchpad shard and scroll areas in any shard, with their own permission shown at install time, blocked over LibreShard for every device and stopped by the pause.
