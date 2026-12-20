@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const { EventEmitter } = require('events');
 const { listApps, checkTarget, openTarget, readDesktopEntry } = require('../open-targets');
 
 function tmp() {
@@ -108,26 +109,41 @@ test('each kind opens its own way, with nothing added, and failures come back as
     const desktopFile = t.write('share/applications/gimp.desktop', entry(['Name=GIMP']));
     const calls = [];
     let openPathAnswer = '';
-    let execError = null;
+    let gioEnds = (child) => child.emit('exit', 0, null);
     const shell = {
       openExternal: async (url) => { calls.push(['openExternal', url]); },
       openPath: async (p) => { calls.push(['openPath', p]); return openPathAnswer; },
     };
-    const execFile = (cmd, args, opts, cb) => { calls.push(['execFile', cmd, args]); setImmediate(() => cb(execError)); };
-    const linux = { platform: 'linux', env: { XDG_DATA_HOME: path.join(t.dir, 'share'), XDG_DATA_DIRS: '' }, shell, execFile };
-    const win = { platform: 'win32', env: {}, shell, execFile };
+    const spawn = (cmd, args, opts) => {
+      calls.push(['spawn', cmd, args, opts]);
+      const child = new EventEmitter();
+      child.kill = () => calls.push(['kill']);
+      child.unref = () => {};
+      setImmediate(() => gioEnds(child));
+      return child;
+    };
+    const linux = { platform: 'linux', env: { XDG_DATA_HOME: path.join(t.dir, 'share'), XDG_DATA_DIRS: '' }, shell, spawn };
+    const win = { platform: 'win32', env: {}, shell, spawn };
 
     assert.deepEqual(await openTarget({ kind: 'url', target: 'https://example.com/' }, win), { ok: true });
     assert.deepEqual(await openTarget({ kind: 'file', target: file }, win), { ok: true });
     assert.deepEqual(await openTarget({ kind: 'app', target: desktopFile }, linux), { ok: true });
-    assert.deepEqual(calls, [['openExternal', 'https://example.com/'], ['openPath', file], ['execFile', 'gio', ['launch', desktopFile]]]);
+    // No pipes: the app inherits gio's stdio, and a pipe closed under it would kill it (SIGPIPE)
+    assert.deepEqual(calls, [['openExternal', 'https://example.com/'], ['openPath', file],
+      ['spawn', 'gio', ['launch', desktopFile], { stdio: 'ignore', detached: true }]]);
 
     calls.length = 0;
     openPathAnswer = 'No application is associated';
     assert.deepEqual(await openTarget({ kind: 'file', target: file }, win), { ok: false, reason: 'failed' });
-    execError = new Error('gio failed');
+    gioEnds = (child) => child.emit('exit', 2, null);
     assert.deepEqual(await openTarget({ kind: 'app', target: desktopFile }, linux), { ok: false, reason: 'failed' });
+    gioEnds = (child) => child.emit('error', Object.assign(new Error('spawn gio ENOENT'), { code: 'ENOENT' }));
+    assert.deepEqual(await openTarget({ kind: 'app', target: desktopFile }, linux), { ok: false, reason: 'failed' });
+    gioEnds = () => {}; // never exits: given up on, and stopped
+    assert.deepEqual(await openTarget({ kind: 'app', target: desktopFile }, { ...linux, launchTimeoutMs: 20 }), { ok: false, reason: 'failed' });
+    assert.deepEqual(calls.at(-1), ['kill']);
+    const handed = calls.length;
     assert.deepEqual(await openTarget({ kind: 'file', target: path.join(t.dir, 'gone.txt') }, win), { ok: false, reason: 'missing' });
-    assert.equal(calls.length, 2, 'what is missing is not handed to the system');
+    assert.equal(calls.length, handed, 'what is missing is not handed to the system');
   } finally { t.cleanup(); }
 });

@@ -145,17 +145,33 @@ function checkTarget(open, { platform = process.platform, env = process.env } = 
   return null;
 }
 
+// `gio launch <file>` starts the app and exits. The app inherits gio's stdin, stdout and stderr, so
+// gio gets none: with pipes (execFile) the call waited until the app closed them, and once the call
+// gave up and closed its end, the app died of SIGPIPE at its next write to the terminal. gio's own
+// exit status is the answer; the app it started is left alone.
+const LAUNCH_TIMEOUT_MS = 15000;
+function launchDesktopFile(file, { spawn, timeoutMs }) {
+  return new Promise((resolve, reject) => {
+    const child = spawn('gio', ['launch', file], { stdio: 'ignore', detached: true });
+    const timer = setTimeout(() => { child.kill(); reject(new Error('gio launch timed out')); }, timeoutMs);
+    child.on('error', (err) => { clearTimeout(timer); reject(err); });
+    child.on('exit', (code) => {
+      clearTimeout(timer);
+      if (code === 0) resolve(); else reject(new Error('gio launch exited with ' + code));
+    });
+    child.unref();
+  });
+}
+
 // Opens it. Resolves { ok: true } or { ok: false, reason: 'invalid' | 'missing' | 'failed' }.
-async function openTarget(open, { platform = process.platform, env = process.env, shell, execFile } = {}) {
+async function openTarget(open, { platform = process.platform, env = process.env, shell, spawn, launchTimeoutMs = LAUNCH_TIMEOUT_MS } = {}) {
   const bad = checkTarget(open, { platform, env });
   if (bad) return { ok: false, reason: bad };
   try {
     if (open.kind === 'url') {
       await shell.openExternal(open.target);
     } else if (open.kind === 'app' && platform === 'linux') {
-      await new Promise((resolve, reject) => {
-        execFile('gio', ['launch', open.target], { timeout: 15000 }, (err) => (err ? reject(err) : resolve()));
-      });
+      await launchDesktopFile(open.target, { spawn, timeoutMs: launchTimeoutMs });
     } else {
       const error = await shell.openPath(open.target);
       if (error) return { ok: false, reason: 'failed' };
