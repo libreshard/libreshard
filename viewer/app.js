@@ -145,6 +145,7 @@ function connect(mode) {
     if (m.type === 'error' && m.code === 'open-failed') showToast(t(m.reason === 'missing' ? 'viewer.openMissing' : 'viewer.openFailed', { name: m.name || '?' }));
     if (m.type === 'error' && m.code === 'sound-failed') showToast(t(m.reason === 'missing' ? 'viewer.soundMissing' : 'viewer.soundFailed'));
     if (m.type === 'error' && m.code === 'key-unavailable') showToast(t('viewer.keyUnavailable', { keys: m.keys.toUpperCase() }));
+    if (m.type === 'error' && m.code === 'text-failed') showToast(t('viewer.textFailed'));
   };
   ws.onclose = (e) => {
     authed = false;

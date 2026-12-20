@@ -330,6 +330,51 @@ test('a macro on "down" runs once, and its "up" does nothing', () => withServer(
   assert.deepEqual(s.keyboard.events, [typed('x')]);
 }));
 
+// A text typer that records what it was given, and answers with `result`
+function fakeTextInput(result = { ok: true }) {
+  const calls = [];
+  return { calls, supported: true, type: async (text, { stopped }) => { calls.push({ text, stopped: !!stopped() }); return result; } };
+}
+
+test('a macro types its text with the text typer, and goes on after it', () => {
+  const textInput = fakeTextInput();
+  return withServer(async (s) => {
+    const c = await authed(s);
+    await withMacro(s, c, [{ text: 'Hola ñ €' }, { keys: 'enter' }]);
+    c.send({ type: 'press', shard: 'disc', action: 'boost' });
+    await waitFor(() => s.keyboard.events.length === 2);
+    assert.deepEqual(textInput.calls, [{ text: 'Hola ñ €', stopped: false }]);
+    assert.deepEqual(s.keyboard.events, [press(Key.Enter), release(Key.Enter)]);
+  }, undefined, { textInput });
+});
+
+test('text the PC can\'t type stops the macro, and the tablet is told why', () => {
+  const textInput = fakeTextInput({ ok: false, reason: 'unavailable' });
+  return withServer(async (s) => {
+    const c = await authed(s);
+    await withMacro(s, c, [{ text: 'Hola' }, { keys: 'enter' }]);
+    c.send({ type: 'press', shard: 'disc', action: 'boost' });
+    assert.deepEqual(await c.next(), { type: 'error', code: 'text-failed', reason: 'unavailable' });
+    await sleep(80);
+    assert.deepEqual(s.keyboard.events, [], 'nothing after it is pressed');
+    // The macro is over, so it can run again
+    c.send({ type: 'press', shard: 'disc', action: 'boost' });
+    assert.deepEqual(await c.next(), { type: 'error', code: 'text-failed', reason: 'unavailable' });
+  }, undefined, { textInput });
+});
+
+test('where the text typer isn\'t supported, the keyboard types the text', () => {
+  const textInput = { ...fakeTextInput(), supported: false };
+  return withServer(async (s) => {
+    const c = await authed(s);
+    await withMacro(s, c, [{ text: 'x' }]);
+    c.send({ type: 'press', shard: 'disc', action: 'boost' });
+    await waitFor(() => s.keyboard.events.length === 1);
+    assert.deepEqual(s.keyboard.events, [typed('x')]);
+    assert.deepEqual(textInput.calls, []);
+  }, undefined, { textInput });
+});
+
 test('pausing the PC stops a macro during a wait: nothing after it is pressed', () => withServer(async (s) => {
   const c = await authed(s);
   await withMacro(s, c, [{ keys: 'f9' }, { wait: 2000 }, { keys: 'f10' }]);

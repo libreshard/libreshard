@@ -279,6 +279,7 @@
   "viewer.zoomIn": "Aumentar zoom",
   "viewer.switchTo": "Cambiar a",
   "viewer.keyUnavailable": "Esta PC no tiene la tecla {keys} en su teclado, así que no se pulsó.",
+  "viewer.textFailed": "La PC no pudo escribir el texto de esta macro, así que se detuvo.",
   "viewer.focusPaused": "En pausa: este shard actúa en {apps}. Ahora está delante {app}.",
   "viewer.focusUnknown": "En pausa: no se puede saber qué app está delante en la PC.",
   "shards.settings": "Ajustes",

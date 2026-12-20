@@ -65,7 +65,7 @@ const viewerCsp = (host, fixed, shards) => "default-src 'self'; script-src 'self
 // Each key of the combo is pressed and released on its own (modifiers first, released last).
 // nut-js pressKey(...several) is not used: it sends modifiers as "flags", sends RCtrl as the
 // left Ctrl, and with several keys it can leave one stuck on release.
-function makeTyper(keyboard) {
+function makeTyper(keyboard, textInput) {
   return {
     async down(keys) {
       for (const [i, k] of keys.entries()) {
@@ -79,9 +79,12 @@ function makeTyper(keyboard) {
         await keyboard.releaseKey(k);
       }
     },
-    // A macro's text step, typed as characters (nut-js; on Windows each one goes in as Unicode)
-    async text(t) {
+    // A macro's text step, typed as characters (text-input.js); with no text input (tests, other
+    // systems), nut-js types it. Resolves { ok } or { ok: false, reason }.
+    async text(t, stopped) {
+      if (textInput && textInput.supported) return textInput.type(t, { stopped });
       await keyboard.type(t);
+      return { ok: true };
     },
   };
 }
@@ -126,6 +129,8 @@ function cleanCarry(carry) {
 // - appVersion: the app's version, told to the viewer (/api/strings and every ok/paired), so a tablet
 //   that kept an older page open while the PC updated can offer to reload.
 // - keyboard, focus: injectable; by default nut-js and ./focus.
+// - textInput: types a macro's text steps ({ supported, type(text, { stopped }) }, text-input.js). By
+//   default text-input.js, or none when a keyboard is passed (then keyboard.type types the text).
 // - devices, pairing, limiter: default to in-memory instances (the app passes ones backed by files).
 // - confirmPairing({ name, ip, signal }): optional; return true to accept a new device right away, or
 //   a promise of true/false to make the tablet wait for the user's answer on the PC. `signal` aborts
@@ -160,12 +165,14 @@ function startServer({
   allowAppsFromTablet = false, autoSwitchLocal = () => false, unavailableKeys = unavailable, language = 'auto',
   platform = shardPlatform(process.platform), isSelf = isSelfApp, isElevated, httpRate = HTTP_RATE, sessionGraceMs = SESSION_GRACE_MS, focusPollMs = FOCUS_POLL_MS, log = nullLog,
   fixedUrl = () => null, moveTtlMs = MOVE_TTL_MS, pcId = null,
-  confirmTimeoutMs = CONFIRM_TIMEOUT_MS, onShardOpened, layoutModifiers, opener = async () => ({ ok: false, reason: 'failed' }),
+  confirmTimeoutMs = CONFIRM_TIMEOUT_MS, onShardOpened, layoutModifiers, textInput, opener = async () => ({ ok: false, reason: 'failed' }),
   player = { play: async () => ({ ok: false, reason: 'failed' }), stopAll: () => {} },
 }) {
   const warnOnce = once(log);
   const canAllow = () => (typeof allowAppsFromTablet === 'function' ? allowAppsFromTablet() : allowAppsFromTablet) === true;
-  const typer = makeTyper(keyboard || nutKeyboard());
+  // Text of macros: text-input.js, unless a test passes its own keyboard (and no text input)
+  if (textInput === undefined) textInput = keyboard ? null : require('./text-input');
+  const typer = makeTyper(keyboard || nutKeyboard(), textInput);
   // The modifiers the keyboard layout needs for digits and symbols (layout.js). Only with the real
   // keyboard, unless a test passes its own.
   if (layoutModifiers === undefined) layoutModifiers = keyboard ? null : require('./layout').modifiersFor;
@@ -567,7 +574,13 @@ function startServer({
           } finally {
             await typer.up(keys);
           }
-        } else await typer.text(st.text);
+        } else {
+          const r = await typer.text(st.text, stopped);
+          if (!r.ok) {
+            log.warn('text-not-typed', { shard: shardId, reason: r.reason });
+            return send({ type: 'error', code: 'text-failed', reason: r.reason });
+          }
+        }
       }
     }
 

@@ -229,7 +229,9 @@ Shard.onActions((keys) => { /* show the keys on the buttons, dim the ones with n
   (10–5000 ms) and `{ "text": "…" }` (one line). Up to 50 steps, 10 s of waiting and 500 characters
   of text. A tap runs it once (`data-action-hold` too: there's nothing to hold), one at a time; it
   stops if the user pauses LibreShard or another app comes to the front. The tablet only learns that
-  an action is a macro, never its steps.
+  an action is a macro, never its steps. A `text` step types the characters themselves (accents,
+  symbols, emoji), whatever the PC's keyboard layout; games that read the keyboard directly may
+  ignore typed text, so use `keys` steps for game controls.
 - **`"kind": "open"`** marks an action meant to open something on the PC: a program, a file, a folder
   or a web page. It can't have a `default`, since a shard never names a path or an address: the user
   picks the target on the PC (**Open…** in the Actions window), and the install review says the action

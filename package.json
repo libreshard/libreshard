@@ -75,6 +75,7 @@
       "sound-host.js",
       "keys.js",
       "layout.js",
+      "text-input.js",
       "log.js",
       "diagnostics.js",
       "updates.js",
