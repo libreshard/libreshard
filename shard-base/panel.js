@@ -239,7 +239,12 @@
       el.style.gridColumn = `${b.col + 1} / span ${b.w}`;
       el.style.gridRow = `${b.row + 1} / span ${b.h}`;
       if (tag === 'button') el.type = 'button';
-      if (b.type === 'press') el.dataset.action = action;
+      if (b.type === 'press') {
+        el.dataset.action = action;
+        // Gestures run by shard-api.js (a long press, a double tap)
+        if (b.longAction) el.dataset.longAction = b.longAction;
+        if (b.doubleAction) el.dataset.doubleAction = b.doubleAction;
+      }
       else if (b.type === 'hold') el.dataset.actionHold = action;
       else if (b.type === 'repeat') { el.dataset.action = action; el.dataset.repeat = String(b.repeat); }
       else if (b.type === 'toggle') el.dataset.actionLabel = action;

@@ -25,7 +25,7 @@ const elevation = require('./focus/elevation');
 const { appLabel, isSelfApp } = require('./focus/apps');
 const i18n = require('./i18n');
 const { labelFor } = require('./shard-settings');
-const { conflicts: actionConflicts, bindingKeys, bindingTypes, currentSystem } = require('./actions');
+const { conflicts: actionConflicts, bindingKeys, bindingTypes, currentSystem, cleanBinding } = require('./actions');
 const { listApps, openTarget } = require('./open-targets');
 const { SoundLibrary, checkFile: checkSoundFile, cleanName: cleanSoundName, LIMITS: SOUND_LIMITS } = require('./sounds');
 const { createSoundHost } = require('./sound-host');
@@ -1051,20 +1051,21 @@ async function start() {
   });
 
   // "Open": the installed apps, and a file, folder or program from a dialog. What's returned here
-  // is what shard:set-action accepts afterwards.
+  // is what shard:set-action (and the editor's save) accepts afterwards. The editor window asks
+  // through its own channels, with its window as the dialogs' parent.
   const pickedTargets = new Set();
   const pickKey = (o) => o.kind + '\n' + o.target;
-  handle('open:apps', async () => {
+  const openApps = async () => {
     const apps = listApps({ readShortcutLink: (f) => shell.readShortcutLink(f), lang: locale, desktop: currentSystem().desktop });
     for (const a of apps) pickedTargets.add(pickKey({ kind: 'app', target: a.target }));
     const icon = (a) => (process.platform === 'win32'
       ? app.getFileIcon(a.icon || a.target, { size: 'normal' }).then((i) => (i.isEmpty() ? null : i.toDataURL())).catch(() => null)
       : Promise.resolve(null));
     return { ok: true, apps: await Promise.all(apps.map(async (a) => ({ name: a.name, target: a.target, icon: await icon(a) }))) };
-  });
-  handle('open:pick', async (kind) => {
+  };
+  const openPick = async (parent, kind) => {
     if (!['file', 'folder', 'app'].includes(kind) || (kind === 'app' && process.platform !== 'win32')) throw new Error('Invalid kind');
-    const r = await dialog.showOpenDialog(win, kind === 'folder'
+    const r = await dialog.showOpenDialog(parent, kind === 'folder'
       ? { title: t('open.pickFolder'), properties: ['openDirectory'] }
       : kind === 'app'
         ? { title: t('open.pickApp'), properties: ['openFile'], filters: [{ name: t('open.programs'), extensions: ['exe', 'lnk', 'url'] }] }
@@ -1075,7 +1076,9 @@ async function start() {
     // A program is named without its extension; a file keeps it
     const base = path.basename(target);
     return { ok: true, open: { kind, target, name: kind === 'app' ? base.replace(/\.(exe|lnk|url)$/i, '') : base } };
-  });
+  };
+  handle('open:apps', openApps);
+  handle('open:pick', (kind) => openPick(win, kind));
   /* ---------- Sounds ---------- */
 
   // A file the user picked, or one from a backup: checked, decoded in the sound window (which gives
@@ -1087,8 +1090,8 @@ async function start() {
     if (!d.ok) return { ok: false, reason: 'format' };
     return sounds.add(buf, { name, duration: d.duration });
   }
-  handle('sounds:add', async () => {
-    const r = await dialog.showOpenDialog(win, {
+  const addSoundsFromDialog = async (parent) => {
+    const r = await dialog.showOpenDialog(parent, {
       title: t('sound.pickTitle'), properties: ['openFile', 'multiSelections'],
       filters: [{ name: t('sound.filter'), extensions: ['mp3', 'wav', 'ogg', 'oga'] }],
     });
@@ -1107,7 +1110,8 @@ async function start() {
       log.info('sound-added', { ok: res.ok, reason: res.reason, existed: res.existed });
     }
     return { ok: true, added, refused };
-  });
+  };
+  handle('sounds:add', () => addSoundsFromDialog(win));
   handle('sounds:remove', (id) => {
     if (typeof id !== 'string' || !sounds.has(id)) throw new Error('Unknown sound');
     soundHost.forget(id);
@@ -1426,20 +1430,22 @@ async function start() {
     custom: customOf(editing.id),
   }));
   // What the user chose on this PC (Actions window) for the actions of the panel being edited, as
-  // the tablet would see it, plus { none: true } for an action left unassigned: { actionId: value }
+  // the tablet would see it (a sound by its id, for its name), plus { none: true } for an action left
+  // unassigned: { actionId: value }
   function customOf(id) {
     if (!id || !store.get(id)) return {};
     const out = {};
     for (const [actionId, b] of Object.entries(store.bindingsOf(id))) {
-      out[actionId] = b.none ? { none: true } : b.keys !== undefined ? { keys: b.keys } : b.open ? { open: b.open.name } : b.sound ? { sound: true } : { macro: true };
+      out[actionId] = b.none ? { none: true } : b.keys !== undefined ? { keys: b.keys } : b.open ? { open: b.open.name } : b.sound ? { sound: b.sound } : { macro: true };
     }
     return out;
   }
   // The live warnings: the install review's risk classes, and keys this system can't press
-  editorHandle('editor:check', (combos) => {
+  // (`types`: a macro types text, which counts as typing, as in the install review)
+  editorHandle('editor:check', (combos, types) => {
     if (!Array.isArray(combos) || combos.length > 1000 || combos.some((c) => typeof c !== 'string')) throw new Error('Invalid keys');
     const valid = combos.filter((c) => { try { keys.parse(c); return true; } catch { return false; } });
-    return { ok: true, risk: classifyKeys(valid), unavailable: valid.filter((c) => keys.unavailable(c).length) };
+    return { ok: true, risk: classifyKeys(valid, { types: types === true }), unavailable: valid.filter((c) => keys.unavailable(c).length) };
   });
   // An image for a button. The editor already decoded the user's file (PNG, JPEG, WebP or GIF) in its
   // sandboxed page and sends a PNG of at most 288 px (640 px for a button background, 1920 px for the
@@ -1458,9 +1464,32 @@ async function start() {
     fs.writeFileSync(path.join(editing.draft, file), png);
     return { ok: true, file, url: 'data:image/png;base64,' + png.toString('base64') };
   });
+  // What an action opens or plays is picked in the editor as in the Actions window, and saved with
+  // the panel (to action-bindings.json, never to panel.json)
+  editorHandle('editor:open-apps', openApps);
+  editorHandle('editor:open-pick', (kind) => openPick(editor, kind));
+  editorHandle('editor:sounds', () => ({ ok: true, list: sounds.list().map((s) => ({ id: s.id, name: s.name, duration: s.duration })) }));
+  editorHandle('editor:sound-add', () => addSoundsFromDialog(editor));
+  editorHandle('editor:sound-play', (id) => (typeof id === 'string' ? soundHost.play(id) : { ok: false }));
   editorHandle('editor:dirty', (on) => { if (editing) editing.dirty = on === true; });
   editorHandle('editor:close', () => { editor.close(); });
-  editorHandle('editor:save', (panel, meta) => {
+  // What the editor picked for "open" and "sound" actions: { actionId: { open } | { sound } }, only
+  // what this session listed or a dialog returned (or a typed web address), and sounds that exist
+  function cleanTargets(raw) {
+    if (raw === undefined || raw === null) return {};
+    if (typeof raw !== 'object' || Array.isArray(raw) || Object.keys(raw).length > PANEL_LIMITS.actions) throw new Error('Invalid targets');
+    const out = {};
+    for (const [actionId, b] of Object.entries(raw)) {
+      const clean = cleanBinding(b);
+      if (!clean || !(clean.open || clean.sound)) throw new Error('Invalid targets');
+      if (clean.open && clean.open.kind !== 'url' && !pickedTargets.has(pickKey(clean.open))) throw new Error(t('editor.pickAgain'));
+      if (clean.sound && !sounds.has(clean.sound)) throw new Error(t('sound.missing'));
+      out[actionId] = clean;
+    }
+    return out;
+  }
+  editorHandle('editor:save', (panel, meta, rawTargets) => {
+    const targets = cleanTargets(rawTargets);
     const r = validatePanel(panel, { files: new Set(panelImages(editing.draft)) });
     if (!r.ok) throw new Error(r.errors.join('\n'));
     // The editor never produces anything validatePanel would drop: if it did, saving would lose it
@@ -1473,15 +1502,19 @@ async function start() {
     for (const f of fs.readdirSync(PANEL_TEMPLATE)) template[f] = fs.readFileSync(path.join(PANEL_TEMPLATE, f), 'utf8');
     const built = buildShard({
       panel: r.panel, meta: { ...editing.meta, id: editing.id || undefined, name, icon, tags }, template,
-      keyLabel: (combo) => Keycodes.label(combo, process.platform),
+      names: {
+        key: (combo) => Keycodes.label(combo, process.platform), macro: 'Macro', open: t('editor.kind.open'), sound: t('editor.kind.sound'),
+        long: (label) => t('editor.nameLong', { label }), double: (label) => t('editor.nameDouble', { label }),
+      },
     });
     const checked = validateManifest(built.manifest, { appVersion: app.getVersion() });
     if (!checked.ok) throw new Error(checked.errors.join('\n'));
     // Actions whose default changed in the editor: what the user picked for them in the Actions
     // window goes, so the keys just chosen here are the ones that work. So does what was picked for
     // actions the panel no longer has (pruneBindings), whose ids a new action may take.
-    const before = new Map((editing.id && store.get(editing.id) ? store.get(editing.id).manifest.actions : []).map((a) => [a.id, JSON.stringify(a.default)]));
-    const changed = checked.manifest.actions.filter((a) => before.has(a.id) && before.get(a.id) !== JSON.stringify(a.default)).map((a) => a.id);
+    const was = (a) => JSON.stringify([a.kind, a.default ?? null]);
+    const before = new Map((editing.id && store.get(editing.id) ? store.get(editing.id).manifest.actions : []).map((a) => [a.id, was(a)]));
+    const changed = checked.manifest.actions.filter((a) => before.has(a.id) && before.get(a.id) !== was(a)).map((a) => a.id);
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'libreshard-save-'));
     try {
       for (const [f, content] of Object.entries(built.files)) fs.writeFileSync(path.join(dir, f), content);
@@ -1493,6 +1526,11 @@ async function start() {
       store.pruneBindings(built.manifest.id);
       const own = store.bindingsOf(built.manifest.id);
       for (const actionId of changed) if (own[actionId]) store.setBinding(built.manifest.id, actionId, null);
+      // What the editor picked to open or play, for actions of that kind
+      for (const a of checked.manifest.actions) {
+        const b = targets[a.id];
+        if (b && ((a.kind === 'open' && b.open) || (a.kind === 'sound' && b.sound))) store.setBinding(built.manifest.id, a.id, b);
+      }
     } catch (e) {
       log.error('panel-save-failed', { shard: built.manifest.id, error: e });
       throw e;
@@ -1510,7 +1548,7 @@ async function start() {
     // Tablets showing this panel reload it (like a development shard); new ones see it in the menu
     store.emit('files', built.manifest.id);
     log.info('panel-saved', {
-      actions: checked.manifest.actions.length, reset: changed.length || undefined,
+      actions: checked.manifest.actions.length, reset: changed.length || undefined, targets: Object.keys(targets).length || undefined,
       shard: built.manifest.id, version: built.manifest.version, new: !editing.id, copyOf: copy?.from.id,
       pages: r.panel.pages.length, buttons: r.panel.pages.reduce((n, p) => n + p.buttons.length, 0),
     });

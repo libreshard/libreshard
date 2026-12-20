@@ -11,4 +11,9 @@ contextBridge.exposeInMainWorld('libreshardEditor', {
   save: invoke('editor:save'),
   addImage: invoke('editor:add-image'),
   close: invoke('editor:close'),
+  openApps: invoke('editor:open-apps'),
+  openPick: invoke('editor:open-pick'),
+  sounds: invoke('editor:sounds'),
+  addSounds: invoke('editor:sound-add'),
+  playSound: invoke('editor:sound-play'),
 });

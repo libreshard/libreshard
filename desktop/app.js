@@ -605,6 +605,7 @@ function settingsEditor(shard) {
 
 const K = window.Keycodes;
 const M = window.Macro;
+const P = window.Pickers;
 const keyLabel = (combo) => K.label(combo, state.platform);
 // A binding ({ keys } or { macro }) as a chip shows it, the combos it presses, and whether one of
 // them is a system shortcut
@@ -617,8 +618,7 @@ const pickKind = (a) => (a.kind === 'open' || a.kind === 'sound' ? a.kind : null
 const fmtSeconds = (s) => t('sound.seconds', { n: (Math.round(s * 10) / 10).toLocaleString(state.locale) });
 const bindingCombos = (b) => (!b ? [] : b.keys !== undefined ? [b.keys] : b.macro ? b.macro.filter((st) => st.keys).map((st) => st.keys) : []);
 const riskyIn = (b, risk) => bindingCombos(b).some((k) => risk.dangerous.includes(k));
-// Text for searching: lowercase, without accents
-const fold = (v) => String(v || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+const fold = P.fold;
 
 // While the window is open: { id, query, filter, open (groups the user opened), capture, chooser, macro, taken }
 // macro: the macro being edited, { action, steps, chooser (a step's index) }; nothing is saved until "Save macro"
@@ -725,160 +725,45 @@ function drawActions() {
       picking ? soundPicker(a) : null);
   }
 
-  // "Sound": one of the PC's sounds (Ajustes → Sounds), each with ▶ to hear it first, or a new one
-  // added from here. The tablet only learns that the action plays a sound.
+  // The pickers are shared with the shard editor (pickers.js); here a choice is saved at once
+  const ui = { h, t, platform: state.platform, locale: state.locale, keyLabel, redraw: drawActions };
+
   function soundPicker(a) {
-    const list = state.sounds?.list || [];
-    const use = (id) => { v.soundPick = null; setActionKey(a.id, { sound: id }); };
-    const add = async () => {
-      const r = await addSoundsFromDialog();
-      if (r && r.added.length === 1) use(r.added[0]);
-    };
-    return h('div', { class: 'ed-chooser sound-picker' },
-      h('div', { class: 'hint small' }, t('sound.pickHint')),
-      list.length ? h('div', { class: 'sound-list' }, list.map((s) => h('div', { class: 'sound-item' + (a.binding && a.binding.sound === s.id ? ' current' : '') },
-        h('button', { class: 'btn small', 'aria-label': t('sound.play', { name: s.name }), title: t('sound.play', { name: s.name }), onclick: () => previewSound(s.id) }, '▶'),
-        h('span', { class: 'grow' }, s.name),
-        h('span', { class: 'hint small' }, fmtSeconds(s.duration)),
-        h('button', { class: 'btn small primary', onclick: () => use(s.id) }, t('actions.use'))))) : h('div', { class: 'hint small' }, t('sound.none')),
-      h('div', { class: 'row' },
-        h('button', { class: 'btn small', onclick: add }, t('sound.add')),
-        h('button', { class: 'btn small', onclick: () => { v.soundPick = null; drawActions(); } }, t('action.cancel'))));
+    return P.soundPicker(ui, {
+      list: state.sounds?.list || [],
+      current: a.binding && a.binding.sound,
+      play: previewSound,
+      add: async () => { const r = await addSoundsFromDialog(); return r && r.added.length === 1 ? r.added[0] : null; },
+      use: (id) => { v.soundPick = null; setActionKey(a.id, { sound: id }); },
+      cancel: () => { v.soundPick = null; drawActions(); },
+    });
   }
 
-  // "Open": an installed program (with a search), another program, a file or a folder from a
-  // dialog, or a web address. Whatever is picked opens on this PC; the tablet only sees its name.
   function opener(a) {
-    const o = v.opener;
-    const use = (open) => { if (!open) return; v.opener = null; setActionKey(a.id, { open }); };
-    const tabs = ['app', 'file', 'folder', 'url'].map((tab) => h('button', {
-      class: 'btn small' + (o.tab === tab ? ' on' : ''), 'aria-pressed': String(o.tab === tab), onclick: () => { o.tab = tab; drawActions(); if (tab === 'app') loadApps(); },
-    }, t('open.tab.' + tab)));
-    const pick = async (kind) => { const r = await call(api.pickOpen, kind); if (r && r.ok && r.open) use(r.open); };
-    let body;
-    if (o.tab === 'app') {
-      // The search filters the list in place, so the box keeps its focus while typing
-      const list = h('div', { class: 'open-apps' }, o.apps === null ? h('div', { class: 'hint small' }, t('open.loading'))
-        : !o.apps.length ? h('div', { class: 'hint small' }, t('open.noApps'))
-          : o.apps.map((app) => h('button', { class: 'open-app', 'data-name': fold(app.name), onclick: () => use({ kind: 'app', target: app.target, name: app.name }) },
-            app.icon ? h('img', { src: app.icon, alt: '' }) : h('span', { class: 'ico small' }, app.name.charAt(0).toUpperCase()), app.name)));
-      const search = h('input', { type: 'search', class: 'grow-input', placeholder: t('open.search'), value: o.query,
-        oninput: (e) => {
-          o.query = e.target.value;
-          const q = fold(o.query.trim());
-          for (const el of list.querySelectorAll('.open-app')) el.hidden = !!q && !el.dataset.name.includes(q);
-        } });
-      setTimeout(() => { const q = fold(o.query.trim()); for (const el of list.querySelectorAll('.open-app')) el.hidden = !!q && !el.dataset.name.includes(q); });
-      body = [h('div', { class: 'row' }, search, state.platform === 'win32' ? h('button', { class: 'btn small', onclick: () => pick('app') }, t('open.other')) : null),
-        list, state.platform === 'win32' ? h('div', { class: 'hint small' }, t('open.storeNote')) : null];
-    } else if (o.tab === 'file' || o.tab === 'folder') {
-      body = h('div', { class: 'row' }, h('button', { class: 'btn small primary', onclick: () => pick(o.tab) }, t(o.tab === 'file' ? 'open.chooseFile' : 'open.chooseFolder')));
-    } else {
-      const err = h('div', { class: 'hint small warn-text', hidden: true }, t('open.urlInvalid'));
-      const url = h('input', { type: 'url', class: 'grow-input', placeholder: 'https://', value: o.url, 'aria-label': t('open.url'), oninput: (e) => { o.url = e.target.value; err.hidden = true; } });
-      const name = h('input', { type: 'text', class: 'grow-input', maxlength: 100, placeholder: t('open.urlName'), value: o.name, 'aria-label': t('open.urlName'), oninput: (e) => { o.name = e.target.value; } });
-      const go = () => {
-        let ok = false;
-        try { ok = ['http:', 'https:'].includes(new URL(o.url.trim()).protocol); } catch { ok = false; }
-        if (!ok) { err.hidden = false; return; }
-        use({ kind: 'url', target: o.url.trim(), name: o.name.trim() });
-      };
-      body = [h('div', { class: 'row' }, url), h('div', { class: 'row' }, name, h('button', { class: 'btn small primary', onclick: go }, t('actions.use'))), err];
-    }
-    return h('div', { class: 'ed-chooser opener' },
-      h('div', { class: 'hint small' }, t('open.hint')),
-      h('div', { class: 'row' }, tabs),
-      body,
-      h('div', { class: 'row' }, h('button', { class: 'btn small', onclick: closeOpener }, t('action.cancel'))));
+    return P.opener(ui, v.opener, {
+      loadApps,
+      pick: async (kind) => { const r = await call(api.pickOpen, kind); return r && r.ok ? r.open || null : null; },
+      use: (open) => { v.opener = null; setActionKey(a.id, { open }); },
+      cancel: closeOpener,
+    });
   }
 
-  // The macro editor, under its action's row: one line per step, then add, status and save. Edits a
-  // copy (v.macro.steps); the PC checks it again when it's saved.
+  // Edits a copy (v.macro.steps); the PC checks it again when it's saved
   function macroEditor(a) {
-    const m = v.macro;
-    const status = h('div', { class: 'hint small', role: 'status' });
-    const save = h('button', { class: 'btn small primary', onclick: () => {
-      const steps = m.steps.map((st) => (st.wait !== undefined ? { wait: st.wait } : st.text !== undefined ? { text: st.text } : { keys: st.keys }));
-      v.macro = null;
-      setActionKey(a.id, { macro: steps });
-    } }, t('macro.save'));
-    // Typing in a field updates only the status, so the field keeps its focus
-    const refresh = () => {
-      const found = M.problems(m.steps);
-      const tot = M.totals(m.steps);
-      status.textContent = found.length ? found.map((p) => t('macro.error.' + p.code, p.vars)).join(' ')
-        : t('macro.status', { count: m.steps.length, seconds: (tot.waits / 1000).toLocaleString(state.locale), chars: tot.chars, max: M.LIMITS.text });
-      status.classList.toggle('warn-text', found.length > 0);
-      save.disabled = found.length > 0;
-    };
-    const move = (i, d) => { [m.steps[i], m.steps[i + d]] = [m.steps[i + d], m.steps[i]]; m.chooser = null; drawActions(); };
-    const kind = (st) => (st.keys !== undefined ? 'keys' : st.wait !== undefined ? 'wait' : 'text');
-    const step = (st, i) => {
-      let body;
-      if (st.keys !== undefined) {
-        const cap = v.capture && v.capture.action === a.id && v.capture.step === i;
-        const combo = cap && v.capture.preview ? v.capture.preview : st.keys;
-        body = [
-          h('span', { class: 'key' + (combo ? '' : ' empty') + (combo && shard.risk.dangerous.includes(combo) ? ' danger' : '') }, combo ? keyLabel(combo) : t('actions.none')),
-          h('button', { class: 'btn small' + (cap ? ' primary' : ''), onclick: () => (cap ? stopActionCapture() : startActionCapture(a.id, i)) },
-            cap ? t('editor.capturing') : t('actions.change')),
-          h('button', { class: 'btn small' + (m.chooser === i ? ' on' : ''), onclick: () => { m.chooser = m.chooser === i ? null : i; drawActions(); } }, t('editor.chooseKey')),
-        ];
-      } else if (st.wait !== undefined) {
-        body = [
-          h('input', { type: 'number', class: 'macro-wait', min: M.LIMITS.waitMin, max: M.LIMITS.waitMax, step: 10, value: st.wait,
-            'aria-label': t('macro.step.wait'), oninput: (e) => { st.wait = Number(e.target.value); refresh(); } }),
-          h('span', { class: 'meta' }, t('macro.ms')),
-        ];
-      } else {
-        body = [h('input', { type: 'text', class: 'grow-input', value: st.text, maxlength: M.LIMITS.text, placeholder: t('macro.textPlaceholder'),
-          'aria-label': t('macro.step.text'), oninput: (e) => { st.text = e.target.value; refresh(); } })];
-      }
-      return [
-        h('div', { class: 'macro-step' },
-          h('span', { class: 'macro-kind' }, t('macro.step.' + kind(st))),
-          body,
-          st.text === undefined ? h('span', { class: 'grow' }) : null, // a text field grows itself
-          h('button', { class: 'btn small', disabled: i === 0, title: t('macro.up'), 'aria-label': t('macro.up'), onclick: () => move(i, -1) }, '↑'),
-          h('button', { class: 'btn small', disabled: i === m.steps.length - 1, title: t('macro.down'), 'aria-label': t('macro.down'), onclick: () => move(i, 1) }, '↓'),
-          h('button', { class: 'btn small', title: t('macro.remove'), 'aria-label': t('macro.remove'), onclick: () => { m.steps.splice(i, 1); m.chooser = null; drawActions(); } }, '✕')),
-        m.chooser === i ? chooser(st.keys, (combo) => { st.keys = combo; m.chooser = null; drawActions(); }) : null,
-      ];
-    };
-    const full = m.steps.length >= M.LIMITS.steps;
-    const add = (st, capture) => {
-      m.steps.push(st);
-      if (capture) startActionCapture(a.id, m.steps.length - 1); else drawActions();
-    };
-    const box = h('div', { class: 'ed-chooser macro-editor' },
-      h('div', { class: 'hint small' }, t('macro.hint')),
-      m.steps.map(step),
-      h('div', { class: 'row' },
-        h('button', { class: 'btn small', disabled: full, onclick: () => add({ keys: '' }, true) }, t('macro.add.keys')),
-        h('button', { class: 'btn small', disabled: full, onclick: () => add({ wait: 100 }) }, t('macro.add.wait')),
-        h('button', { class: 'btn small', disabled: full, onclick: () => add({ text: '' }) }, t('macro.add.text'))),
-      status,
-      h('div', { class: 'row' }, h('button', { class: 'btn small', onclick: closeMacro }, t('action.cancel')), save));
-    refresh();
-    return box;
+    return P.macroEditor(ui, v.macro, {
+      danger: (combo) => shard.risk.dangerous.includes(combo),
+      capture: {
+        on: (i) => !!(v.capture && v.capture.action === a.id && v.capture.step === i),
+        preview: () => v.capture && v.capture.preview,
+        start: (i) => startActionCapture(a.id, i),
+        stop: stopActionCapture,
+      },
+      save: (steps) => { v.macro = null; setActionKey(a.id, { macro: steps }); },
+      cancel: closeMacro,
+    });
   }
 
-  // Modifiers and one key from the list: for what can't be captured (Win, Alt+Tab…)
-  function chooser(current, onUse) {
-    const { mods, keys } = K.split(current);
-    const checks = K.MODIFIERS.map((m) => h('input', { type: 'checkbox', checked: mods.includes(m) }));
-    const select = h('select', { 'aria-label': t('editor.key') },
-      h('option', { value: '' }, t('editor.noMainKey')),
-      Object.entries(K.GROUPS).map(([group, names]) => h('optgroup', { label: t('keys.group.' + group) },
-        names.map((n) => h('option', { value: n, selected: n === keys[0] }, K.label(n, state.platform))))));
-    const use = () => {
-      const combo = K.join(K.MODIFIERS.filter((m, i) => checks[i].checked), [select.value]);
-      if (combo) onUse(combo);
-    };
-    return h('div', { class: 'ed-chooser' },
-      h('div', { class: 'row' }, K.MODIFIERS.map((m, i) => h('label', { class: 'ed-check' }, checks[i], ' ', K.label(m, state.platform)))),
-      h('div', { class: 'row' }, select, h('button', { class: 'btn small primary', onclick: use }, t('actions.use'))));
-  }
+  const chooser = (current, onUse) => P.chooser(ui, current, onUse);
 
   // Grouped as the shard groups them; actions without a group first, with no heading
   const groups = [];
@@ -965,8 +850,7 @@ function closeMacro() {
 
 // The "Open" picker starts on the kind of what the action opens now, else on the program list
 function openOpener(a) {
-  const cur = a.binding && a.binding.open;
-  actionsView.opener = { action: a.id, tab: cur ? cur.kind : 'app', apps: null, query: '', url: cur && cur.kind === 'url' ? cur.target : '', name: cur && cur.kind === 'url' ? cur.name : '' };
+  actionsView.opener = { action: a.id, ...P.openerState(a.binding && a.binding.open) };
   actionsView.macro = null;
   actionsView.chooser = null;
   actionsView.capture = null;
