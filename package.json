@@ -70,6 +70,7 @@
       "shard-settings.js",
       "actions.js",
       "hotkeys.js",
+      "open-targets.js",
       "keys.js",
       "layout.js",
       "log.js",

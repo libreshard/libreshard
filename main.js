@@ -24,7 +24,9 @@ const elevation = require('./focus/elevation');
 const { appLabel, isSelfApp } = require('./focus/apps');
 const i18n = require('./i18n');
 const { labelFor } = require('./shard-settings');
-const { conflicts: actionConflicts, bindingKeys, bindingTypes } = require('./actions');
+const { conflicts: actionConflicts, bindingKeys, bindingTypes, currentSystem } = require('./actions');
+const { listApps, openTarget } = require('./open-targets');
+const { execFile } = require('child_process');
 const { createHotkeys } = require('./hotkeys');
 const { createLog, nullLog, shortId } = require('./log');
 const { buildDiagnostics, systemLabel } = require('./diagnostics');
@@ -325,6 +327,8 @@ async function start() {
       pcId: cfg.pcId,
       language: () => cfg.language,
       appVersion: app.getVersion(),
+      // "Open" actions: what the user picked in this window, checked again right before opening
+      opener: (open) => openTarget(open, { shell, execFile }),
       log,
     });
   } catch (e) {
@@ -419,7 +423,7 @@ async function start() {
         })),
         pendingKeys: e.pendingKeys, pendingActions: e.pendingActions, risk: shardRisk(e),
         actions: e.actions.map((a) => ({
-          id: a.id, label: labelFor(a.label, locale), group: a.group ? labelFor(a.group, locale) : null,
+          id: a.id, label: labelFor(a.label, locale), group: a.group ? labelFor(a.group, locale) : null, kind: a.kind,
           default: a.default, binding: a.binding, custom: a.custom, pending: a.pending,
         })),
         conflicts: actionConflicts(e.actions),
@@ -930,11 +934,11 @@ async function start() {
         install: d.installed.filter((sid) => !here(sid)),
         kept: d.installed.filter((sid) => here(sid)),
         states: Object.keys(d.shards).length,
-        // Every key or macro picked for an action, listed before import: once applied they need no approval
-        actionKeys: Object.entries(d.actionBindings).flatMap(([sid, map]) => Object.entries(map).map(([action, b]) => {
-          const label = here(sid)?.actionMap.get(action)?.label;
-          return { shard: here(sid)?.manifest.name || sid, action: label ? labelFor(label, locale) : action, keys: b.keys || null, macro: b.macro || null };
-        })),
+        // Every key or macro picked for an action, listed before import: once applied they need no
+        // approval. What actions open comes from another PC's folders: listed apart, and only restored
+        // if the user ticks it (backup:apply { opens })
+        actionKeys: actionEntries(d, here).filter((a) => !a.open),
+        actionOpens: actionEntries(d, here).filter((a) => a.open),
         riskyActionKeys: classifyKeys(Object.values(d.actionBindings).flatMap((map) => Object.values(map).flatMap(bindingKeys))).dangerous,
       },
     };
@@ -945,7 +949,18 @@ async function start() {
     if (read) { read.cleanup(); backups.delete(id); }
   });
 
-  handle('backup:apply', async (id) => {
+  // Each action binding in a backup, named for the summary
+  function actionEntries(d, here) {
+    return Object.entries(d.actionBindings).flatMap(([sid, map]) => Object.entries(map).map(([action, b]) => {
+      const label = here(sid)?.actionMap.get(action)?.label;
+      return { shard: here(sid)?.manifest.name || sid, action: label ? labelFor(label, locale) : action, keys: b.keys || null, macro: b.macro || null, open: b.open || null };
+    }));
+  }
+  // A backup's bindings for one shard, without what they open unless the user asked for it
+  const bindingsToRestore = (map, opens) => Object.fromEntries(Object.entries(map).filter(([, b]) => opens || !b.open));
+
+  handle('backup:apply', async (id, opts) => {
+    const opens = opts?.opens === true;
     const read = backups.get(id);
     if (!read) throw new Error(t('backup.gone'));
     backups.delete(id);
@@ -957,11 +972,11 @@ async function start() {
       if (store.all().some((e) => e.id === sid)) store.restoreState(sid, st);
     }
     for (const [sid, map] of Object.entries(d.actionBindings)) {
-      if (store.all().some((e) => e.id === sid)) store.restoreBindings(sid, map);
+      if (store.all().some((e) => e.id === sid)) store.restoreBindings(sid, bindingsToRestore(map, opens));
     }
     const queue = d.installed.filter((sid) => !store.all().some((e) => e.id === sid));
-    log.info('backup-imported', { settings: Object.keys(d.config).length, rules: Object.keys(d.appRules).length, toInstall: queue.length });
-    restoring = { read, queue };
+    log.info('backup-imported', { settings: Object.keys(d.config).length, rules: Object.keys(d.appRules).length, toInstall: queue.length, opens });
+    restoring = { read, queue, opens };
     nextBackupReview();
   });
 
@@ -975,7 +990,7 @@ async function start() {
         fromBackup: true,
         after: () => {
           if (saved) store.restoreState(sid, saved);
-          if (restoring.read.data.actionBindings[sid]) store.restoreBindings(sid, restoring.read.data.actionBindings[sid]);
+          if (restoring.read.data.actionBindings[sid]) store.restoreBindings(sid, bindingsToRestore(restoring.read.data.actionBindings[sid], restoring.opens));
           // Its source too, so a panel made on the old PC is still the user's own here
           store.restoreOrigin(sid, restoring.read.data.origins[sid], restoring.read.originalOf(sid));
         },
@@ -997,8 +1012,39 @@ async function start() {
     const e = entry(id);
     if (typeof actionId !== 'string' || !e.actionMap.has(actionId)) throw new Error('Unknown action');
     if (binding !== null && (!binding || typeof binding !== 'object' || Array.isArray(binding))) throw new Error('Invalid key');
+    // An app, file or folder only if the user picked it in this window (the list or a dialog), so
+    // nothing but the user's own choice can become something to open. A web address is typed there.
+    const open = binding && binding.open;
+    if (open && open.kind !== 'url' && !pickedTargets.has(pickKey(open))) throw new Error('Pick it again');
     store.setBinding(e.id, actionId, binding);
-    log.info('action-key', { shard: e.id, custom: binding !== null, macro: !!(binding && binding.macro) });
+    log.info('action-key', { shard: e.id, custom: binding !== null, kind: !binding ? null : binding.macro ? 'macro' : open ? 'open-' + open.kind : binding.none ? 'none' : 'keys' });
+  });
+
+  // "Open": the installed apps, and a file, folder or program from a dialog. What's returned here
+  // is what shard:set-action accepts afterwards.
+  const pickedTargets = new Set();
+  const pickKey = (o) => o.kind + '\n' + o.target;
+  handle('open:apps', async () => {
+    const apps = listApps({ readShortcutLink: (f) => shell.readShortcutLink(f), lang: locale, desktop: currentSystem().desktop });
+    for (const a of apps) pickedTargets.add(pickKey({ kind: 'app', target: a.target }));
+    const icon = (a) => (process.platform === 'win32'
+      ? app.getFileIcon(a.icon || a.target, { size: 'normal' }).then((i) => (i.isEmpty() ? null : i.toDataURL())).catch(() => null)
+      : Promise.resolve(null));
+    return { ok: true, apps: await Promise.all(apps.map(async (a) => ({ name: a.name, target: a.target, icon: await icon(a) }))) };
+  });
+  handle('open:pick', async (kind) => {
+    if (!['file', 'folder', 'app'].includes(kind) || (kind === 'app' && process.platform !== 'win32')) throw new Error('Invalid kind');
+    const r = await dialog.showOpenDialog(win, kind === 'folder'
+      ? { title: t('open.pickFolder'), properties: ['openDirectory'] }
+      : kind === 'app'
+        ? { title: t('open.pickApp'), properties: ['openFile'], filters: [{ name: t('open.programs'), extensions: ['exe', 'lnk', 'url'] }] }
+        : { title: t('open.pickFile'), properties: ['openFile'] });
+    if (r.canceled || !r.filePaths[0]) return { ok: true };
+    const target = r.filePaths[0];
+    pickedTargets.add(pickKey({ kind, target }));
+    // A program is named without its extension; a file keeps it
+    const base = path.basename(target);
+    return { ok: true, open: { kind, target, name: kind === 'app' ? base.replace(/\.(exe|lnk|url)$/i, '') : base } };
   });
   handle('shard:reset-actions', (id) => { store.resetBindings(entry(id).id); log.info('action-keys-reset', { shard: entry(id).id }); });
   // Which of these combos another program took (Windows): { combo: true | false | null }

@@ -287,7 +287,7 @@ function shardCard(s) {
 const approvalView = (s) => ({
   manifest: { id: s.id, name: s.name, author: s.author, version: s.version, icon: s.icon, description: s.description, apps: s.apps, keys: s.keys, license: s.license, url: s.url },
   // What each action presses now: the user's key, or its default (which approving approves)
-  actions: s.actions.map((a) => ({ id: a.id, label: a.label, group: a.group, default: a.binding })),
+  actions: s.actions.map((a) => ({ id: a.id, label: a.label, group: a.group, kind: a.kind, default: a.binding })),
   risk: s.risk,
   newKeys: s.pendingKeys,
   newActions: s.pendingActions,
@@ -481,7 +481,7 @@ function review(data, mode) {
     h('span', null, a.group ? a.group + ' · ' + a.label : a.label),
     a.default
       ? h('span', { class: 'key' + (riskyIn(a.default, data.risk) ? ' danger' : '') }, bindingLabel(a.default))
-      : h('span', { class: 'hint small' }, t('review.noActionKey')),
+      : h('span', { class: 'hint small' }, t(a.kind === 'open' ? 'review.opensChoice' : 'review.noActionKey')),
     a.default && a.default.macro ? h('div', { class: 'macro-sum' }, M.summary(a.default.macro, t, keyLabel)) : null);
   const warnings = [];
   if (data.risk.warning) warnings.push(h('div', { class: 'warnbox danger' }, t('risk.warning')));
@@ -608,18 +608,19 @@ const M = window.Macro;
 const keyLabel = (combo) => K.label(combo, state.platform);
 // A binding ({ keys } or { macro }) as a chip shows it, the combos it presses, and whether one of
 // them is a system shortcut
-const bindingLabel = (b) => (!b ? '' : b.keys !== undefined ? keyLabel(b.keys) : t('macro.chip', { count: b.macro.length }));
-const bindingCombos = (b) => (!b ? [] : b.keys !== undefined ? [b.keys] : b.macro.filter((st) => st.keys).map((st) => st.keys));
+const bindingLabel = (b) => (!b ? '' : b.keys !== undefined ? keyLabel(b.keys) : b.open ? t('open.chip', { name: b.open.name }) : t('macro.chip', { count: b.macro.length }));
+const bindingCombos = (b) => (!b ? [] : b.keys !== undefined ? [b.keys] : b.macro ? b.macro.filter((st) => st.keys).map((st) => st.keys) : []);
 const riskyIn = (b, risk) => bindingCombos(b).some((k) => risk.dangerous.includes(k));
 // Text for searching: lowercase, without accents
 const fold = (v) => String(v || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
 
 // While the window is open: { id, query, filter, open (groups the user opened), capture, chooser, macro, taken }
 // macro: the macro being edited, { action, steps, chooser (a step's index) }; nothing is saved until "Save macro"
+// opener: the "Open" picker, { action, tab, apps (null while loading), url, name }
 let actionsView = null;
 
 function actionsEditor(shard) {
-  actionsView = { id: shard.id, query: '', filter: 'all', open: new Set(), closed: new Set(), capture: null, chooser: null, macro: null, taken: {} };
+  actionsView = { id: shard.id, query: '', filter: 'all', open: new Set(), closed: new Set(), capture: null, chooser: null, macro: null, opener: null, taken: {} };
   drawActions();
   checkTaken();
   $('modal').hidden = false;
@@ -672,6 +673,7 @@ function drawActions() {
     const capturing = v.capture && v.capture.action === a.id && v.capture.step === undefined;
     const choosing = v.chooser === a.id;
     const editing = v.macro && v.macro.action === a.id;
+    const opening = v.opener && v.opener.action === a.id;
     const conflict = conflictOf(a);
     const risky = riskyIn(a.binding, shard.risk);
     const warnings = [
@@ -684,23 +686,73 @@ function drawActions() {
       h('div', { class: 'action-head' },
         h('div', { class: 'grow' },
           h('div', { class: 'name' }, a.label, a.pending ? h('span', { class: 'badge warn' }, t('actions.pendingBadge')) : null),
-          h('div', { class: 'meta' }, !a.custom ? (a.default ? t('actions.byDefault') : t('actions.noDefault'))
+          h('div', { class: 'meta' }, !a.custom ? (a.default ? t('actions.byDefault') : t(a.kind === 'open' ? 'actions.openChoose' : 'actions.noDefault'))
             : !a.binding ? t('actions.cleared')
               : a.default ? t('actions.customOf', { keys: bindingLabel(a.default) }) : t('actions.customNoDefault'))),
         h('span', { class: 'key' + (shown ? '' : ' empty') + (risky ? ' danger' : '') },
-          shown ? bindingLabel(shown) : t('actions.none')),
+          shown ? bindingLabel(shown) : t(a.kind === 'open' ? 'actions.noneOpen' : 'actions.none')),
         h('div', { class: 'action-buttons' },
         h('button', { class: 'btn small' + (capturing ? ' primary' : ''), onclick: () => (capturing ? stopActionCapture() : startActionCapture(a.id)) },
           capturing ? t('editor.capturing') : t('actions.change')),
-        h('button', { class: 'btn small' + (choosing ? ' on' : ''), onclick: () => { v.chooser = choosing ? null : a.id; v.macro = null; drawActions(); } }, t('editor.chooseKey')),
+        h('button', { class: 'btn small' + (choosing ? ' on' : ''), onclick: () => { v.chooser = choosing ? null : a.id; v.macro = null; v.opener = null; drawActions(); } }, t('editor.chooseKey')),
         h('button', { class: 'btn small' + (editing ? ' on' : ''), onclick: () => (editing ? closeMacro() : openMacro(a)) }, t('actions.macro')),
-        a.binding ? h('button', { class: 'btn small', onclick: () => setActionKey(a.id, { none: true }) }, t('actions.clear')) : null,
-        a.custom ? h('button', { class: 'btn small', onclick: () => setActionKey(a.id, null) }, t('actions.restore')) : null)),
+        h('button', { class: 'btn small' + (opening ? ' on' : ''), onclick: () => (opening ? closeOpener() : openOpener(a)) }, t('actions.open')),
+        // Without a default, removing it is going back to how the shard left it
+        a.binding ? h('button', { class: 'btn small', onclick: () => setActionKey(a.id, a.default ? { none: true } : null) }, t('actions.clear')) : null,
+        a.custom && a.default ? h('button', { class: 'btn small', onclick: () => setActionKey(a.id, null) }, t('actions.restore')) : null)),
       a.binding && a.binding.macro && !editing ? h('div', { class: 'hint small macro-sum' }, M.summary(a.binding.macro, t, keyLabel)) : null,
+      a.binding && a.binding.open && !opening ? h('div', { class: 'hint small macro-sum' }, a.binding.open.target) : null,
       warnings,
       capturing ? h('div', { class: 'hint small' }, t('editor.captureHint')) : null,
       choosing ? chooser(keys || '', (combo) => { v.chooser = null; setActionKey(a.id, { keys: combo }); }) : null,
-      editing ? macroEditor(a) : null);
+      editing ? macroEditor(a) : null,
+      opening ? opener(a) : null);
+  }
+
+  // "Open": an installed program (with a search), another program, a file or a folder from a
+  // dialog, or a web address. Whatever is picked opens on this PC; the tablet only sees its name.
+  function opener(a) {
+    const o = v.opener;
+    const use = (open) => { if (!open) return; v.opener = null; setActionKey(a.id, { open }); };
+    const tabs = ['app', 'file', 'folder', 'url'].map((tab) => h('button', {
+      class: 'btn small' + (o.tab === tab ? ' on' : ''), 'aria-pressed': String(o.tab === tab), onclick: () => { o.tab = tab; drawActions(); if (tab === 'app') loadApps(); },
+    }, t('open.tab.' + tab)));
+    const pick = async (kind) => { const r = await call(api.pickOpen, kind); if (r && r.ok && r.open) use(r.open); };
+    let body;
+    if (o.tab === 'app') {
+      // The search filters the list in place, so the box keeps its focus while typing
+      const list = h('div', { class: 'open-apps' }, o.apps === null ? h('div', { class: 'hint small' }, t('open.loading'))
+        : !o.apps.length ? h('div', { class: 'hint small' }, t('open.noApps'))
+          : o.apps.map((app) => h('button', { class: 'open-app', 'data-name': fold(app.name), onclick: () => use({ kind: 'app', target: app.target, name: app.name }) },
+            app.icon ? h('img', { src: app.icon, alt: '' }) : h('span', { class: 'ico small' }, app.name.charAt(0).toUpperCase()), app.name)));
+      const search = h('input', { type: 'search', class: 'grow-input', placeholder: t('open.search'), value: o.query,
+        oninput: (e) => {
+          o.query = e.target.value;
+          const q = fold(o.query.trim());
+          for (const el of list.querySelectorAll('.open-app')) el.hidden = !!q && !el.dataset.name.includes(q);
+        } });
+      setTimeout(() => { const q = fold(o.query.trim()); for (const el of list.querySelectorAll('.open-app')) el.hidden = !!q && !el.dataset.name.includes(q); });
+      body = [h('div', { class: 'row' }, search, state.platform === 'win32' ? h('button', { class: 'btn small', onclick: () => pick('app') }, t('open.other')) : null),
+        list, state.platform === 'win32' ? h('div', { class: 'hint small' }, t('open.storeNote')) : null];
+    } else if (o.tab === 'file' || o.tab === 'folder') {
+      body = h('div', { class: 'row' }, h('button', { class: 'btn small primary', onclick: () => pick(o.tab) }, t(o.tab === 'file' ? 'open.chooseFile' : 'open.chooseFolder')));
+    } else {
+      const err = h('div', { class: 'hint small warn-text', hidden: true }, t('open.urlInvalid'));
+      const url = h('input', { type: 'url', class: 'grow-input', placeholder: 'https://', value: o.url, 'aria-label': t('open.url'), oninput: (e) => { o.url = e.target.value; err.hidden = true; } });
+      const name = h('input', { type: 'text', class: 'grow-input', maxlength: 100, placeholder: t('open.urlName'), value: o.name, 'aria-label': t('open.urlName'), oninput: (e) => { o.name = e.target.value; } });
+      const go = () => {
+        let ok = false;
+        try { ok = ['http:', 'https:'].includes(new URL(o.url.trim()).protocol); } catch { ok = false; }
+        if (!ok) { err.hidden = false; return; }
+        use({ kind: 'url', target: o.url.trim(), name: o.name.trim() });
+      };
+      body = [h('div', { class: 'row' }, url), h('div', { class: 'row' }, name, h('button', { class: 'btn small primary', onclick: go }, t('actions.use'))), err];
+    }
+    return h('div', { class: 'ed-chooser opener' },
+      h('div', { class: 'hint small' }, t('open.hint')),
+      h('div', { class: 'row' }, tabs),
+      body,
+      h('div', { class: 'row' }, h('button', { class: 'btn small', onclick: closeOpener }, t('action.cancel'))));
   }
 
   // The macro editor, under its action's row: one line per step, then add, status and save. Edits a
@@ -850,6 +902,7 @@ function refreshLayout() {
 function startActionCapture(actionId, step) {
   actionsView.capture = { action: actionId, step, mods: [], keys: [], down: new Set(), preview: '' };
   actionsView.chooser = null;
+  actionsView.opener = null;
   if (actionsView.macro) actionsView.macro.chooser = null;
   refreshLayout();
   drawActions();
@@ -861,6 +914,7 @@ function openMacro(a) {
   const steps = b && b.macro ? b.macro.map((st) => ({ ...st })) : [{ keys: (b && b.keys) || '' }];
   actionsView.macro = { action: a.id, steps, chooser: null };
   actionsView.chooser = null;
+  actionsView.opener = null;
   actionsView.capture = null;
   drawActions();
 }
@@ -868,6 +922,30 @@ function closeMacro() {
   actionsView.macro = null;
   actionsView.capture = null;
   drawActions();
+}
+
+// The "Open" picker starts on the kind of what the action opens now, else on the program list
+function openOpener(a) {
+  const cur = a.binding && a.binding.open;
+  actionsView.opener = { action: a.id, tab: cur ? cur.kind : 'app', apps: null, query: '', url: cur && cur.kind === 'url' ? cur.target : '', name: cur && cur.kind === 'url' ? cur.name : '' };
+  actionsView.macro = null;
+  actionsView.chooser = null;
+  actionsView.capture = null;
+  drawActions();
+  if (actionsView.opener.tab === 'app') loadApps();
+}
+function closeOpener() {
+  actionsView.opener = null;
+  drawActions();
+}
+// Read each time the list is shown: it takes a moment, so the picker draws first
+async function loadApps() {
+  const o = actionsView && actionsView.opener;
+  if (!o || o.apps !== null || o.loading) return;
+  o.loading = true;
+  const r = await call(api.installedApps);
+  o.loading = false;
+  if (actionsView && actionsView.opener === o) { o.apps = r && r.ok ? r.apps : []; drawActions(); }
 }
 function stopActionCapture() {
   if (!actionsView) return;
@@ -1082,13 +1160,16 @@ async function importBackup() {
   const s = r.summary;
   const name = (id) => (state.shards.find((x) => x.id === id) || {}).name || id;
   const cancel = () => { api.cancelBackup(s.id); closeModal(); };
+  // What actions open was picked on another PC: restored only if ticked
+  const opens = h('input', { type: 'checkbox' });
   const apply = async () => {
+    const withOpens = opens.checked;
     closeModal();
-    const res = await call(api.applyBackup, s.id);
+    const res = await call(api.applyBackup, s.id, { opens: withOpens });
     if (res && res.ok && !s.install.length) toast(t('backup.done'));
   };
   const risky = s.settings.some((x) => SECURITY_SETTINGS.includes(x.key));
-  const nothing = !s.settings.length && !s.rules && !s.install.length && !s.states && !s.actionKeys.length;
+  const nothing = !s.settings.length && !s.rules && !s.install.length && !s.states && !s.actionKeys.length && !s.actionOpens.length;
   fill($('dialog'),
     h('div', { class: 'label' }, t('backup.summaryTitle')),
     h('div', { class: 'meta' }, t('backup.from', { version: s.appVersion || '?', date: s.createdAt ? fmtDate(s.createdAt) : '?' })),
@@ -1110,6 +1191,13 @@ async function importBackup() {
           b ? h('span', { class: 'key' + (riskyIn(b, { dangerous: s.riskyActionKeys }) ? ' danger' : '') }, bindingLabel(b)) : h('span', { class: 'hint small' }, t('review.noActionKey')),
           b && b.macro ? h('div', { class: 'macro-sum' }, M.summary(b.macro, t, keyLabel)) : null);
       }))) : null,
+    s.actionOpens.length ? h('div', { class: 'section' },
+      h('div', { class: 'label' }, t('backup.actionOpens', { count: s.actionOpens.length })),
+      h('div', { class: 'action-review-list' }, s.actionOpens.map((a) => h('div', { class: 'action-review' },
+        h('span', null, a.shard + ' · ' + a.action),
+        h('span', { class: 'key' }, bindingLabel({ open: a.open })),
+        h('div', { class: 'macro-sum' }, a.open.target)))),
+      h('label', { class: 'ed-check' }, opens, ' ', t('backup.restoreOpens'))) : null,
     s.install.length ? h('div', { class: 'section' },
       h('div', { class: 'label' }, t('backup.install', { count: s.install.length })),
       h('div', { class: 'hint small' }, t('backup.installHint')),

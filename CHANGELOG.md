@@ -21,6 +21,11 @@ All notable changes to LibreShard are listed here. The format follows
   characters). A shard can also suggest one as an action's default, and the install review shows
   its steps. A macro stops if you pause LibreShard or another app comes to the front, and only one
   runs at a time per tablet.
+- **Open.** **Open…** in the Actions window sets an action to open a program (from the list of
+  installed ones, with a search), a file, a folder or a web page on the PC. What it opens is only
+  picked on the PC and opens as if you clicked it; the tablet only sees its name, and says so if
+  it's no longer there. A shard can mark an action as meant to open something, and the install review
+  says you choose what. Importing a backup restores what actions open only if you tick it.
 - **The bundled Discord, Desktop, Video calls and VS Code shards use actions**, so you can change any
   of their keys on the PC: to match the keybinds you already have in Discord, a shortcut you changed
   in VS Code, or a Linux desktop other than GNOME and XFCE. Discord and Desktop no longer have a

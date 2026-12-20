@@ -31,6 +31,7 @@ const MAX_PENDING = 100; // queued messages per connection before it's considere
 const MAX_HELD = 10; // combos held at once per connection
 const STEP_GAP_MS = 30; // between a macro's steps, so each one lands before the next
 const WAIT_SLICE_MS = 50; // a macro's waits are cut into slices, so pausing stops it at once
+const OPEN_EVERY_MS = 1000; // an "open" action runs at most once a second, so a repeating button can't open 20 windows
 const MAX_FIELD = 64; // length of "shard" and "keys"
 const ALLOW_WINDOW_MS = 60000; // how long after a block the tablet may answer "allow here too"
 const FOCUS_POLL_MS = 500; // how often the foreground app is checked while a restricted shard is open or a tablet auto-switches
@@ -145,6 +146,9 @@ function cleanCarry(carry) {
 // - fixedUrl(): the PC's fixed address (http://libreshard.local:<port>) or null while it has none.
 //   Told to the viewer on every ok/paired, so a tablet that came in by IP can move there.
 // - moveTtlMs: how long a move token lasts (MOVE_TTL_MS; shorter in tests).
+// - opener(open): opens what an "open" action's binding names ({ kind, target, name }) and resolves
+//   { ok } or { ok: false, reason } (main.js: open-targets.js with Electron's shell). Without one,
+//   "open" actions fail.
 // - log: where events and errors go (log.js); by default nowhere. Never device names, IPs or keys typed.
 // The returned server also has releaseAll(), setPaused(on) and isPaused().
 function startServer({
@@ -153,7 +157,7 @@ function startServer({
   allowAppsFromTablet = false, autoSwitchLocal = () => false, unavailableKeys = unavailable, language = 'auto',
   platform = shardPlatform(process.platform), isSelf = isSelfApp, isElevated, httpRate = HTTP_RATE, sessionGraceMs = SESSION_GRACE_MS, focusPollMs = FOCUS_POLL_MS, log = nullLog,
   fixedUrl = () => null, moveTtlMs = MOVE_TTL_MS, pcId = null,
-  confirmTimeoutMs = CONFIRM_TIMEOUT_MS, onShardOpened, layoutModifiers,
+  confirmTimeoutMs = CONFIRM_TIMEOUT_MS, onShardOpened, layoutModifiers, opener = async () => ({ ok: false, reason: 'failed' }),
 }) {
   const warnOnce = once(log);
   const canAllow = () => (typeof allowAppsFromTablet === 'function' ? allowAppsFromTablet() : allowAppsFromTablet) === true;
@@ -292,6 +296,7 @@ function startServer({
   let stopping = false;
   let paused = false;
   let pauseCount = 0; // pauses so far: a running macro stops if this changes
+  const lastOpen = new Map(); // "shard\naction" → when it last opened something
 
   const broadcast = (obj) => {
     const data = JSON.stringify(obj);
@@ -450,20 +455,22 @@ function startServer({
     });
 
     // Whether the app in front lets this shard act now: null, or the 'blocked' message to send.
-    // `keys` is only echoed back to the tablet ('' for a macro).
-    async function frontBlock(shard, keys) {
-      const front = await focus.active();
+    // `keys` is only echoed back to the tablet ('' for a macro). `appsOnly`: only the shard's own
+    // apps limit, for what types nothing ("open"), which LibreShard or an elevated app in front
+    // can't receive.
+    async function frontBlock(shard, keys, { appsOnly = false } = {}) {
+      const front = appsOnly ? null : await focus.active();
       // Never type into LibreShard itself, from any device: its keys would land in the app (reload,
       // developer tools…), and a tablet with tab and enter approved could answer one of its dialogs
       // ("Allow" a new device, confirm an uninstall). A failed detection doesn't block here; the app
       // check below still fails closed.
-      if (isSelf(front)) {
+      if (!appsOnly && isSelf(front)) {
         log.info('blocked', { shard: shard.id, device: shortId(c.device.id), reason: 'self' });
         return { type: 'blocked', shard: shard.id, keys, apps: [], active: '', reason: 'self' };
       }
       // An app running as administrator (with LibreShard not) silently ignores injected keys:
       // say so instead of pressing for nothing. Only a sure reading blocks; unknown presses as usual.
-      if (isElevated(front) === true) {
+      if (!appsOnly && isElevated(front) === true) {
         log.info('blocked', { shard: shard.id, device: shortId(c.device.id), reason: 'elevated' });
         return { type: 'blocked', shard: shard.id, keys, apps: [], active: front.name || front.exe || '', reason: 'elevated' };
       }
@@ -499,6 +506,21 @@ function startServer({
       c.macro = runMacro(shard.id, steps)
         .catch((e) => log.error('macro-failed', { shard: shard.id, error: e }))
         .finally(() => { c.macro = null; });
+    }
+
+    // "Open": what the user picked on the PC for this action. It runs beside the queue (an app can
+    // take a while to start) and at most once a second per action, on every connection together.
+    async function startOpen(shard, actionId, open) {
+      const key = shard.id + '\n' + actionId;
+      const now = Date.now();
+      if (now - (lastOpen.get(key) || 0) < OPEN_EVERY_MS) return;
+      lastOpen.set(key, now);
+      const block = await frontBlock(shard, '', { appsOnly: true });
+      if (block) return send(block);
+      Promise.resolve(opener(open)).then((r) => {
+        log.info('open', { shard: shard.id, kind: open.kind, ok: !!(r && r.ok), reason: r && !r.ok ? r.reason : undefined });
+        if (!r || !r.ok) send({ type: 'error', code: 'open-failed', name: open.name, reason: (r && r.reason) || 'failed' });
+      }).catch((e) => log.error('open-failed', { shard: shard.id, error: e }));
     }
 
     // Before each step: stopped if the PC was paused, the app is quitting, the tablet left or the
@@ -698,8 +720,9 @@ function startServer({
           return send({ type: 'denied', shard: msg.shard, action: msg.action });
         }
         if (!action.binding) return send({ type: 'unbound', shard: msg.shard, action: msg.action });
-        // A macro runs once, on 'press' or 'down' (its 'up' has nothing to release)
+        // A macro or an "open" runs once, on 'press' or 'down' (its 'up' has nothing to release)
         if (action.binding.macro) return startMacro(shard, action.binding.macro);
+        if (action.binding.open) return startOpen(shard, msg.action, action.binding.open);
         combo = action.binding.keys;
       } else {
         combo = normalize(msg.keys);

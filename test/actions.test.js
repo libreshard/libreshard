@@ -5,7 +5,7 @@ const os = require('os');
 const path = require('path');
 const {
   validateActions, currentSystem, resolveDefault, resolveActions, publicActions, conflicts,
-  cleanBinding, cleanMacro, loadBindings, saveBindings, bindingKey, bindingKeys, bindingTypes, MAX_ACTIONS, MACRO,
+  cleanBinding, cleanMacro, cleanOpen, isOpen, loadBindings, saveBindings, bindingKey, bindingKeys, bindingTypes, MAX_ACTIONS, MACRO,
 } = require('../actions');
 const { validateManifest } = require('../manifest');
 
@@ -197,4 +197,43 @@ test('a macro default is approved by its steps: a changed step makes it pending 
     { id: 'b', label: 'B', default: 'f13' },
   ]).actions, { system: WINDOWS, approveAll: true });
   assert.deepEqual(conflicts(r), []);
+});
+
+test('"open": an absolute path or a web address, with a name; anything else is refused', () => {
+  assert.deepEqual(cleanOpen({ kind: 'app', target: 'C:\\ProgramData\\Microsoft\\Windows\\Start Menu\\Programs\\OBS Studio.lnk', name: 'OBS Studio' }),
+    { kind: 'app', target: 'C:\\ProgramData\\Microsoft\\Windows\\Start Menu\\Programs\\OBS Studio.lnk', name: 'OBS Studio' });
+  assert.deepEqual(cleanOpen({ kind: 'folder', target: '/home/me/Música' }), { kind: 'folder', target: '/home/me/Música', name: 'Música' }, 'the name falls back to the last part');
+  assert.deepEqual(cleanOpen({ kind: 'url', target: 'https://example.com/a?b=1', name: '  ' }), { kind: 'url', target: 'https://example.com/a?b=1', name: 'example.com' });
+  assert.equal(cleanOpen({ kind: 'url', target: 'https://a.example', name: 'x'.repeat(300) }).name.length, 100);
+  for (const bad of [
+    { kind: 'url', target: 'file:///C:/Windows/System32/cmd.exe' },
+    { kind: 'url', target: 'javascript:alert(1)' },
+    { kind: 'url', target: 'https://user:pass@example.com' },
+    { kind: 'file', target: 'notes.txt' },
+    { kind: 'file', target: '..\\notes.txt' },
+    { kind: 'file', target: 'C:\\a\nb' },
+    { kind: 'file', target: '/' + 'a'.repeat(1024) },
+    { kind: 'command', target: '/bin/sh' },
+    { kind: 'app' },
+    null, 'https://example.com',
+  ]) assert.equal(cleanOpen(bad), null, JSON.stringify(bad));
+});
+
+test('"open" bindings are saved like the rest, keep only open, and the tablet sees only the name', () => {
+  const open = { kind: 'url', target: 'https://example.com', name: 'Example' };
+  assert.deepEqual(cleanBinding({ open }), { open });
+  assert.equal(cleanBinding({ open, keys: 'f1' }), null, 'an open binding is only that');
+  assert.equal(isOpen({ open }), true);
+  assert.equal(isOpen({ keys: 'f1' }), false);
+  assert.deepEqual(bindingKeys({ open }), [], 'it presses no key');
+  assert.equal(bindingKey({ open }), 'open:' + JSON.stringify(open));
+  const actions = resolveActions([{ id: 'web', label: 'Web', kind: 'open' }], { system: WINDOWS, bindings: new Map([['web', { open }]]) });
+  assert.deepEqual(publicActions(actions), { web: { open: 'Example' } });
+});
+
+test('an "open" action has no default: what it opens is only picked on the PC', () => {
+  const r = validateActions([{ id: 'web', label: 'Web', kind: 'open', default: { open: { kind: 'url', target: 'https://example.com' } } }]);
+  assert.equal(r.actions.length, 0);
+  assert.match(r.errors[0], /open/);
+  assert.equal(validateActions([{ id: 'web', label: 'Web', kind: 'open' }]).actions[0].kind, 'open');
 });

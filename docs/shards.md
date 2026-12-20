@@ -184,6 +184,7 @@ the user decides on the PC which key it presses.
     "default": { "windows": "win+shift+s", "gnome": "print", "xfce": "shift+print", "mac": null } },
   { "id": "teams-mic", "group": "Microsoft Teams", "label": "Microphone", "default": "ctrl+shift+m" },
   { "id": "boost", "label": "Afterburner" },
+  { "id": "music", "label": "Music player", "kind": "open" },
   { "id": "sign", "label": "Signature",
     "default": { "macro": [ { "keys": "ctrl+end" }, { "wait": 100 }, { "text": "Regards, Ana" } ] } }
 ]
@@ -198,7 +199,7 @@ the user decides on the PC which key it presses.
 ```js
 Shard.action('mute');                 // press and release
 Shard.actionDown('talk'); Shard.actionUp('talk');
-const keys = await Shard.actions();   // { mute: { keys: 'ctrl+shift+f13' }, sign: { macro: true }, boost: null, … }
+const keys = await Shard.actions();   // { mute: { keys: 'ctrl+shift+f13' }, sign: { macro: true }, music: { open: 'Spotify' }, boost: null, … }
 Shard.onActions((keys) => { /* show the keys on the buttons, dim the ones with none */ });
 ```
 
@@ -215,9 +216,17 @@ Shard.onActions((keys) => { /* show the keys on the buttons, dim the ones with n
   of text. A tap runs it once (`data-action-hold` too: there's nothing to hold), one at a time; it
   stops if the user pauses LibreShard or another app comes to the front. The tablet only learns that
   an action is a macro, never its steps.
+- **`"kind": "open"`** marks an action meant to open something on the PC: a program, a file, a folder
+  or a web page. It can't have a `default`, since a shard never names a path or an address: the user
+  picks the target on the PC (**Open…** in the Actions window), and the install review says the action
+  opens what the user chooses. Any action can be set to open something, whatever its kind; `kind`
+  only tells the user what it's meant for. A tap opens it once (at most once a second), without
+  arguments; it works while LibreShard is in front, but not while it's paused or while a shard limited
+  to some apps is blocked. The tablet only learns the name (`{ open: 'Spotify' }`); if it's gone, the
+  tablet says so.
 - **Defaults need approval** like `permissions.keys`: the install review lists every action with the
   key it would press or the steps of its macro, and a new version that changes a default asks again.
-  What the user picks in the Actions window (keys, or a macro of their own) needs no approval.
+  What the user picks in the Actions window (keys, a macro of their own, or something to open) needs no approval.
 - The user can change, remove or restore each key in **Actions** on the shard's card, which warns
   about two actions on the same key, system shortcuts and, on Windows, keys another program took.
   Changes reach the open shard at once (`Shard.onActions`).

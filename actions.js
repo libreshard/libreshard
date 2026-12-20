@@ -16,8 +16,13 @@
 //
 // A macro is a list of steps: { "keys": "ctrl+a" }, { "wait": 100 } (ms) or { "text": "Hello" }.
 //
+// "kind" (optional) says what the action is meant for: "keys" (the default) or "open". It only
+// guides the PC window; the user can bind any action to anything. An "open" action has no default:
+// what it opens is only ever chosen on the PC.
+//
 // The user's choices live in <userData>/action-bindings.json: { "shard-id": { "action-id": binding } },
-// where a binding is { "keys": "ctrl+f13" }, { "macro": [steps] } or { "none": true } (left unassigned
+// where a binding is { "keys": "ctrl+f13" }, { "macro": [steps] }, { "open": { kind, target, name } }
+// (an app, file, folder or web page the user picked on the PC) or { "none": true } (left unassigned
 // on purpose).
 const fs = require('fs');
 const path = require('path');
@@ -33,7 +38,11 @@ const MAX_COMBO = 64; // the server refuses longer combos
 const MACRO = { steps: 50, waitMin: 10, waitMax: 5000, waitTotal: 10000, text: 500 };
 // Text steps are one line of printable text: no control characters (Enter is a keys step)
 const CONTROL = /[\u0000-\u001f\u007f-\u009f]/;
-const KINDS = ['keys'];
+const KINDS = ['keys', 'open'];
+// "Open": what it opens and the name the tablet sees ("Firefox", "report.pdf")
+const OPEN_KINDS = ['app', 'file', 'folder', 'url'];
+const MAX_TARGET = 1024;
+const MAX_OPEN_NAME = 100;
 const SYSTEMS = ['windows', 'linux', 'mac'];
 const DESKTOPS = ['gnome', 'kde', 'xfce', 'cinnamon', 'mate', 'lxqt', 'budgie'];
 
@@ -129,6 +138,7 @@ function validateActions(list) {
     if (!label) { errors.push(`action "${raw.id}" needs a "label"`); continue; }
     const kind = raw.kind === undefined ? 'keys' : raw.kind;
     if (!KINDS.includes(kind)) { errors.push(`action "${raw.id}": "kind" must be one of ${KINDS.join(', ')}`); continue; }
+    if (kind === 'open' && raw.default !== undefined) { errors.push(`action "${raw.id}": an "open" action can't have a default (the user picks what it opens)`); continue; }
     const def = cleanDefault(raw.default);
     if (def.error) { errors.push(`action "${raw.id}": ${def.error}`); continue; }
     const action = { id: raw.id, label, kind };
@@ -169,20 +179,41 @@ function resolveDefault(action, system) {
   return null;
 }
 
+// What an "open" binding opens: { kind, target, name }, or null. Only the shape is checked here (a
+// backup may come from another system); main.js checks the target again before opening it.
+function cleanOpen(v) {
+  if (!v || typeof v !== 'object' || Array.isArray(v) || !OPEN_KINDS.includes(v.kind)) return null;
+  const { target } = v;
+  if (typeof target !== 'string' || !target || target.length > MAX_TARGET || CONTROL.test(target)) return null;
+  if (v.kind === 'url') {
+    let u;
+    try { u = new URL(target); } catch { return null; }
+    if (!['http:', 'https:'].includes(u.protocol) || u.username || u.password) return null;
+  } else if (!/^(?:[a-zA-Z]:[\\/]|\/)/.test(target)) return null; // an absolute path, Windows or POSIX
+  const name = typeof v.name === 'string' ? v.name.replace(CONTROL, '').trim().slice(0, MAX_OPEN_NAME) : '';
+  const fallback = v.kind === 'url' ? new URL(target).hostname : target.split(/[\\/]/).filter(Boolean).pop();
+  return { kind: v.kind, target, name: name || fallback || target };
+}
+
 // One saved binding, or null if it isn't valid
 function cleanBinding(v) {
   if (!v || typeof v !== 'object' || Array.isArray(v)) return null;
   if (v.none === true && Object.keys(v).length === 1) return { none: true };
+  if (Object.keys(v).length === 1 && 'open' in v) {
+    const open = cleanOpen(v.open);
+    return open ? { open } : null;
+  }
   const r = cleanAssignment(v);
   return r.error ? null : r.value;
 }
 
 // A binding as one string, to compare and to keep as approved: the combo itself for keys (so what
 // was approved before macros existed still matches), "macro:" and its steps for a macro
-const bindingKey = (b) => (!b ? null : b.keys !== undefined ? b.keys : 'macro:' + JSON.stringify(b.macro));
+const bindingKey = (b) => (!b ? null : b.keys !== undefined ? b.keys : b.open ? 'open:' + JSON.stringify(b.open) : 'macro:' + JSON.stringify(b.macro));
 
 // Every combo a binding presses, and whether it types text
 const bindingKeys = (b) => (!b ? [] : b.keys !== undefined ? [b.keys] : (b.macro || []).filter((st) => st.keys).map((st) => st.keys));
+const isOpen = (b) => !!(b && b.open);
 const bindingTypes = (b) => !!(b && b.macro && b.macro.some((st) => st.text !== undefined));
 
 // Reads action-bindings.json: Map shard id → Map action id → binding. Invalid entries are skipped;
@@ -234,10 +265,11 @@ function resolveActions(actions, { system, bindings = new Map(), approved = {}, 
   });
 }
 
-// What the tablet gets: { actionId: { keys } | { macro: true } | null }, null when the action can't
-// run now (unassigned, or its default still waits for approval). A macro's steps stay on the PC.
+// What the tablet gets: { actionId: { keys } | { macro: true } | { open: name } | null }, null when
+// the action can't run now (unassigned, or its default still waits for approval). A macro's steps and
+// what an action opens (its path or address) stay on the PC: the tablet only gets a name to show.
 function publicActions(resolved) {
-  const pub = (b) => (b.keys !== undefined ? { keys: b.keys } : { macro: true });
+  const pub = (b) => (b.keys !== undefined ? { keys: b.keys } : b.open ? { open: b.open.name } : { macro: true });
   return Object.fromEntries(resolved.map((a) => [a.id, a.binding && !a.pending ? pub(a.binding) : null]));
 }
 
@@ -254,6 +286,7 @@ function conflicts(resolved) {
 }
 
 module.exports = {
-  validateActions, currentSystem, resolveDefault, cleanBinding, cleanCombo, cleanMacro, loadBindings, saveBindings,
-  resolveActions, publicActions, conflicts, bindingKey, bindingKeys, bindingTypes, ID, MAX_ACTIONS, MACRO, SYSTEMS, DESKTOPS,
+  validateActions, currentSystem, resolveDefault, cleanBinding, cleanCombo, cleanMacro, cleanOpen, loadBindings, saveBindings,
+  resolveActions, publicActions, conflicts, bindingKey, bindingKeys, bindingTypes, isOpen,
+  ID, MAX_ACTIONS, MACRO, OPEN_KINDS, SYSTEMS, DESKTOPS,
 };

@@ -51,6 +51,8 @@ contextBridge.exposeInMainWorld('libreshard', {
   setShardSettings: invoke('shard:settings'),
   setShardAction: invoke('shard:set-action'),
   resetShardActions: invoke('shard:reset-actions'),
+  installedApps: invoke('open:apps'),
+  pickOpen: invoke('open:pick'),
   actionsTaken: invoke('actions:taken'),
   resetShardSettings: invoke('shard:reset-settings'),
   pickDevInstall: invoke('install:pick-dev'),
