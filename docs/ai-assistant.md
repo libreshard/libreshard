@@ -96,6 +96,8 @@ Follow these rules from docs/shards.md:
 - To set the PC's master volume with a slider, use an action of kind "value" with default
   { "builtin": "volume" } and an <input type="range" data-action-value="…">, as the "kind":
   "value" part of "Actions" says; then set minAppVersion to "0.7.2" too.
+- To move the PC's mouse, click or scroll, set "permissions": { "pointer": true } and use
+  Shard.pointer or data-scroll, as "Mouse and scroll" says; then set minAppVersion to "0.7.2" too.
 - Add "tags" to manifest.json: 1 to 3 of games, streaming, creative, video, audio, office,
   development, desktop, accessibility or other.
 Give me each file complete, ready to save.

@@ -28,6 +28,13 @@ All notable changes to LibreShard are listed here. The format follows
   `Shard.set(id, value)` or `<input type="range" data-action-value="id">`, within its `min`, `max`
   and `step`. Its target is set on the PC; for now, the master volume on Windows and Linux. The PC
   checks each value and applies only the latest one, and pausing LibreShard stops it.
+- **New Touchpad shard.** Move the PC's mouse with one finger, tap to click, scroll with two
+  fingers or the strip on the side, and tap with two fingers to right-click. Left and Right buttons
+  hold while pressed, to drag. Its settings choose the pointer speed and the scrolling direction.
+- **Mouse for shards.** For shard authors: with `"permissions": { "pointer": true }` a shard can
+  move the mouse, click and scroll (`Shard.pointer`, or `data-scroll` with no JavaScript), on
+  Windows and Linux (X11), in [docs/shards.md](docs/shards.md#mouse-and-scroll). The review shows it
+  and you approve it like keys. A shard's click never lands on LibreShard's own windows or dialogs.
 
 ## [0.7.1] - 2026-12-20
 

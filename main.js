@@ -192,6 +192,28 @@ app.on('before-quit', (e) => {
   server.releaseAll().catch(() => {}).finally(() => app.quit());
 });
 
+// The mouse (pointer.js) must never click LibreShard itself: a shard could press "Allow" on a new
+// device or "Approve" on its own review. While one of the app's dialogs (message boxes, file
+// pickers) is open, or the pointer is over one of its visible windows, the server blocks clicks.
+// Every dialog goes through Electron's `dialog`, so counting there covers them all.
+let openDialogs = 0;
+for (const name of ['showMessageBox', 'showOpenDialog', 'showSaveDialog']) {
+  const show = dialog[name].bind(dialog);
+  dialog[name] = async (...args) => {
+    openDialogs++;
+    try { return await show(...args); } finally { openDialogs--; }
+  };
+}
+function pointerOverSelf() {
+  if (openDialogs > 0) return true;
+  const p = screen.getCursorScreenPoint();
+  return BrowserWindow.getAllWindows().some((w) => {
+    if (w.isDestroyed() || !w.isVisible() || w.isMinimized()) return false;
+    const b = w.getBounds();
+    return p.x >= b.x && p.x < b.x + b.width && p.y >= b.y && p.y < b.y + b.height;
+  });
+}
+
 // The session or the system is ending (linux-session.js, powerMonitor 'shutdown'): there are only
 // a few hundred milliseconds before the desktop goes away, not enough for the normal quit (closing
 // windows), and Chromium aborts if it's still running then. Let go of held keys, briefly, and exit.
@@ -263,6 +285,7 @@ async function start() {
   elevation.setLog(log);
   require('./layout').setLog(log);
   require('./text-input').setLog(log);
+  require('./pointer').setLog(log);
   // Every tap asks for the app in front (LibreShard itself is never typed into), and the first
   // detection is slow (~400 ms on Windows while the native module warms up): pay it now
   focus.active().catch(() => {});
@@ -356,6 +379,7 @@ async function start() {
       tapSound: () => ({ where: cfg.tapSoundWhere, sound: cfg.tapSound, volume: cfg.tapSoundVolume }),
       liveData,
       targets: valueTargets,
+      isOverSelf: pointerOverSelf,
       log,
     });
   } catch (e) {
@@ -449,7 +473,7 @@ async function start() {
           options: item.options && item.options.map((o) => ({ value: o.value, label: labelFor(o.label, locale) })),
         })),
         pendingKeys: e.pendingKeys, pendingActions: e.pendingActions, risk: shardRisk(e),
-        state: e.manifest.state, pendingState: e.pendingState,
+        state: e.manifest.state, pendingState: e.pendingState, pointer: e.manifest.pointer, pendingPointer: e.pendingPointer,
         actions: e.actions.map((a) => ({
           id: a.id, label: labelFor(a.label, locale), group: a.group ? labelFor(a.group, locale) : null, kind: a.kind,
           default: a.default, binding: a.binding, custom: a.custom, pending: a.pending,
@@ -519,7 +543,7 @@ async function start() {
       networks: { total: nets.length, vpn: nets.filter((n) => n.vpn).length },
       shards: store.all().map((e) => ({
         id: e.id, version: e.manifest.version, bundled: e.bundled, linked: e.linked, enabled: e.enabled,
-        pendingKeys: e.pendingKeys.length + e.pendingActions.length, pendingState: e.pendingState.length, apps: e.apps.length,
+        pendingKeys: e.pendingKeys.length + e.pendingActions.length, pendingState: e.pendingState.length, pendingPointer: e.pendingPointer, apps: e.apps.length,
       })),
       rejected: store.rejected.map((r) => path.basename(r.root)),
       log: log.tail(200),

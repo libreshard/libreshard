@@ -1,0 +1,25 @@
+/* The pad fills the screen; the scroll strip runs down its right side; the two buttons go below */
+.touchpad {
+  display: grid; gap: var(--ls-gap);
+  grid-template-columns: 1fr 1fr minmax(56px, 12vmin);
+  grid-template-rows: 1fr minmax(64px, 16vmin);
+  grid-template-areas: "pad pad strip" "left right strip";
+}
+.pad {
+  grid-area: pad; position: relative; display: grid; place-items: center;
+  border: 1px solid var(--ls-line); border-radius: var(--ls-radius);
+  background: radial-gradient(120% 90% at 50% 0%, rgba(34, 211, 238, .08), transparent 70%), var(--ls-surface);
+  touch-action: none; user-select: none; -webkit-user-select: none;
+}
+.pad.is-touching { border-color: var(--ls-cyan); }
+.pad-hint { margin: 0; padding: 1em; max-width: 34em; text-align: center; color: var(--ls-muted); font-size: clamp(13px, 2vmin, 16px); pointer-events: none; }
+.strip {
+  grid-area: strip; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: .4em;
+  border: 1px dashed var(--ls-line); border-radius: var(--ls-radius); color: var(--ls-muted);
+  font-size: clamp(12px, 1.8vmin, 14px); touch-action: none; user-select: none; -webkit-user-select: none;
+  writing-mode: vertical-rl;
+}
+.strip .ls-i { writing-mode: horizontal-tb; }
+.mbtn[data-button="left"] { grid-area: left; }
+.mbtn[data-button="right"] { grid-area: right; }
+.mbtn { touch-action: none; }

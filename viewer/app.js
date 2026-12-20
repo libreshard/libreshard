@@ -29,7 +29,7 @@ const stringsReady = fetch('/api/strings?lang=' + encodeURIComponent(navigator.l
     for (const el of document.querySelectorAll('[data-i18n-aria]')) el.setAttribute('aria-label', t(el.dataset.i18nAria));
   })
   .catch(() => {});
-const held = new Map(); // held keys and actions: "shardId|k|ctrl" or "shardId|a|talk" → the 'up' that releases it
+const held = new Map(); // held keys, actions and mouse buttons: "shardId|k|ctrl", "shardId|a|talk" or "shardId|b|left" → the 'up' that releases it
 
 const label = (s) => String(s.name || s.id);
 const send = (obj) => (ws && ws.readyState === 1 ? (ws.send(JSON.stringify(obj)), true) : false);
@@ -125,10 +125,11 @@ function connect(mode) {
     if (m.type === 'focus' && m.shard === current) showFocus(m);
     if (m.type === 'switch' && typeof m.shard === 'string') requestSwitch(m.shard);
     if (m.type === 'error') lastError = m;
-    if (m.type === 'denied') console.warn(m.action ? 'Action not approved:' : 'Key not allowed by the shard:', m.action || m.keys);
+    if (m.type === 'denied' && m.pointer) showToast(t('viewer.pointerDenied'));
+    else if (m.type === 'denied') console.warn(m.action ? 'Action not approved:' : 'Key not allowed by the shard:', m.action || m.keys);
     if (m.type === 'unbound') showToast(t(m.value ? 'viewer.unboundValue' : 'viewer.unbound'));
     if (m.type === 'blocked' && m.reason === 'self') {
-      showToast(t('viewer.blockedSelf'));
+      showToast(t(m.pointer ? 'viewer.blockedSelfPointer' : 'viewer.blockedSelf'));
       if (navigator.vibrate) navigator.vibrate([30, 60, 30]);
     } else if (m.type === 'blocked' && m.reason === 'elevated') {
       showToast(t('viewer.blockedElevated', { app: m.active || '?' }));
@@ -151,6 +152,7 @@ function connect(mode) {
     if (m.type === 'error' && m.code === 'key-unavailable') showToast(t('viewer.keyUnavailable', { keys: m.keys.toUpperCase() }));
     if (m.type === 'error' && m.code === 'text-failed') showToast(t('viewer.textFailed'));
     if (m.type === 'error' && m.code === 'set-failed') showToast(t('viewer.setFailed'));
+    if (m.type === 'error' && m.code === 'pointer-failed') showToast(t('viewer.pointerFailed'));
   };
   ws.onclose = (e) => {
     authed = false;
@@ -985,6 +987,22 @@ window.addEventListener('message', (e) => {
     return;
   }
 
+  // The mouse (0.7.2): numbers and button names only; the PC checks them again
+  if (d.t === 'pointer' || d.t === 'scroll') {
+    if (typeof d.dx === 'number' && typeof d.dy === 'number' && Number.isFinite(d.dx) && Number.isFinite(d.dy)) send({ type: d.t, shard: current, dx: d.dx, dy: d.dy });
+    return;
+  }
+  if (d.t === 'click') {
+    if (!['left', 'right', 'middle'].includes(d.button)) return;
+    const phase = d.phase === 'down' || d.phase === 'up' ? d.phase : undefined;
+    const msg = { type: 'click', shard: current, button: d.button };
+    send(phase ? { ...msg, phase } : msg);
+    // A button held down (a drag) is let go like a held key: leaving the shard, the screen off…
+    const key = current + '|b|' + d.button;
+    if (phase === 'down') held.set(key, { ...msg, phase: 'up' });
+    if (phase === 'up') held.delete(key);
+    return;
+  }
   // A value action (Shard.set, a [data-action-value] slider): the PC checks it against the action
   if (d.t === 'set') {
     if (typeof d.action === 'string' && typeof d.value === 'number' && Number.isFinite(d.value)) send({ type: 'set', shard: current, action: d.action, value: d.value });

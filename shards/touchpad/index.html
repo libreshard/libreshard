@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Touchpad</title>
+<link rel="stylesheet" href="libreshard.css">
+<link rel="stylesheet" href="style.css">
+<script src="strings.js"></script>
+<script src="libreshard.js"></script>
+</head>
+<body>
+<main class="ls-app">
+  <header class="ls-head"><h1 class="ls-title" data-i18n="title">Touchpad</h1></header>
+  <!-- shard.js reads the fingers on the pad; the buttons hold while pressed, so another finger can
+       drag; the strip scrolls by itself (data-scroll, shard-api.js) -->
+  <section class="ls-body touchpad">
+    <div class="pad" id="pad" role="application" aria-label="Touchpad: move a finger to move the mouse" data-i18n-aria="pad">
+      <p class="pad-hint" data-i18n="hint">One finger moves · tap to click · two fingers scroll · tap with two to right-click</p>
+    </div>
+    <div class="strip" data-scroll="30"><span class="ls-i i-updown"></span><span data-i18n="scroll">Scroll</span></div>
+    <button class="ls-btn mbtn" data-button="left" data-i18n="left">Left</button>
+    <button class="ls-btn mbtn" data-button="right" data-i18n="right">Right</button>
+  </section>
+</main>
+<script src="shard.js"></script>
+</body>
+</html>

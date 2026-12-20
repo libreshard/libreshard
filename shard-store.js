@@ -9,6 +9,8 @@
 // the user picks on the PC (<userData>/action-bindings.json) needs no approval: the user chose it.
 // Live data (permissions.state) too: approving approves the kinds the manifest asks for
 // ("approvedState"), and a kind an update adds waits, read by no one, until approved again.
+// The mouse (permissions.pointer) as well ("approvedPointer"): a shard that asks for it in an update
+// can't use it until approved again.
 const fs = require('fs');
 const path = require('path');
 const { EventEmitter } = require('events');
@@ -165,9 +167,12 @@ class ShardStore extends EventEmitter {
     return out;
   }
 
-  // What approving a manifest saves: its keys, its actions' defaults and its live data
+  // What approving a manifest saves: its keys, its actions' defaults, its live data and the mouse
   approvals(manifest) {
-    return { approved: [...manifest.keys], approvedActions: this.approvedDefaults(manifest), approvedState: [...(manifest.state || [])] };
+    return {
+      approved: [...manifest.keys], approvedActions: this.approvedDefaults(manifest), approvedState: [...(manifest.state || [])],
+      approvedPointer: manifest.pointer === true,
+    };
   }
 
   // Keeps the previous rules if the file has invalid JSON
@@ -215,6 +220,9 @@ class ShardStore extends EventEmitter {
           // The live data it may read now, and what waits for approval
           liveKinds: manifest.state.filter((k) => bundled || approvedState.has(k)),
           pendingState: manifest.state.filter((k) => !bundled && !approvedState.has(k)),
+          // Whether it may move the mouse now, and whether that waits for approval
+          pointer: manifest.pointer && (bundled || st.approvedPointer === true),
+          pendingPointer: manifest.pointer && !bundled && st.approvedPointer !== true,
           apps: resolveApps(manifest, this.rules),
           customApps: this.rules.has(manifest.id),
           suggestedApps: cleanApps(manifest.apps) || [],
@@ -265,8 +273,8 @@ class ShardStore extends EventEmitter {
     return this.all().filter((e) => e.enabled).map((e) => ({
       id: e.id, name: e.manifest.name, author: e.manifest.author, icon: e.manifest.icon,
       description: e.manifest.description, tags: e.manifest.tags || [], apps: e.apps.map(appLabel),
-      pending: e.pendingKeys.length > 0 || e.pendingActions.length > 0 || e.pendingState.length > 0,
-      state: e.liveKinds, settings: e.settings, actions: publicActions(e.actions), favorite: this.isFavorite(e.id),
+      pending: e.pendingKeys.length > 0 || e.pendingActions.length > 0 || e.pendingState.length > 0 || e.pendingPointer,
+      state: e.liveKinds, pointer: e.pointer, settings: e.settings, actions: publicActions(e.actions), favorite: this.isFavorite(e.id),
       // Tablets only play built-in sounds: a library sound here means the general one there
       ...(TAP_NAMES.includes(this.tapSoundOf(e.id)) || this.tapSoundOf(e.id) === 'none' ? { tapSound: this.tapSoundOf(e.id) } : {}),
     }));

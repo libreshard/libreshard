@@ -29,6 +29,57 @@
     if (wait <= 0) fire(); else s.timer = setTimeout(fire, wait);
   }
 
+  // The mouse (0.7.2, permissions.pointer). Moves and scrolls add up and go at most every POINTER_MS
+  // (about 60 a second), within the PC's limits per message; what doesn't fit, and a move's
+  // fraction of a pixel, waits for the next. A button sends what waited first, so it lands where
+  // the pointer was taken.
+  const POINTER_MS = 16;
+  const LIMIT = { pointer: 1000, scroll: 20 };
+  const motion = { pointer: { dx: 0, dy: 0, last: 0, timer: null }, scroll: { dx: 0, dy: 0, last: 0, timer: null } };
+  const clampTo = (v, max) => Math.max(-max, Math.min(max, v));
+  function flushMotion(t) {
+    const m = motion[t];
+    clearTimeout(m.timer);
+    m.timer = null;
+    // Moves in whole pixels; scrolls in notches, fractions included
+    const whole = t === 'pointer' ? Math.trunc : (v) => Math.round(v * 1000) / 1000;
+    const dx = clampTo(whole(m.dx), LIMIT[t]);
+    const dy = clampTo(whole(m.dy), LIMIT[t]);
+    m.dx -= dx;
+    m.dy -= dy;
+    if (!dx && !dy) return;
+    m.last = Date.now();
+    post({ t, dx, dy });
+    if (Math.abs(m.dx) >= 1 || Math.abs(m.dy) >= 1) schedule(t);
+  }
+  function schedule(t) {
+    const m = motion[t];
+    if (m.timer) return;
+    const wait = m.last + POINTER_MS - Date.now();
+    if (wait <= 0) flushMotion(t); else m.timer = setTimeout(() => flushMotion(t), wait);
+  }
+  function addMotion(t, dx, dy) {
+    dx = Number(dx);
+    dy = Number(dy);
+    if (!Number.isFinite(dx) || !Number.isFinite(dy)) return;
+    motion[t].dx += dx;
+    motion[t].dy += dy;
+    schedule(t);
+  }
+  function button(b, phase) {
+    b = b === undefined ? 'left' : String(b);
+    flushMotion('pointer');
+    flushMotion('scroll');
+    post(phase ? { t: 'click', button: b, phase } : { t: 'click', button: b });
+  }
+  const pointerApi = {
+    move: (dx, dy) => addMotion('pointer', dx, dy),
+    scroll: (dx, dy) => addMotion('scroll', dx, dy),
+    click: (b) => button(b),
+    down: (b) => button(b, 'down'),
+    up: (b) => button(b, 'up'),
+  };
+
   // The viewer's replies to Shard.load(), Shard.settings(), Shard.actions() and Shard.state(), and
   // settings, action keys or live data changed on the PC
   let reqId = 0;
@@ -121,6 +172,10 @@
     // A value action (kind "value" in the manifest): the number goes to what the user set on the PC,
     // such as the master volume. The PC checks it against the action's min, max and step.
     set: setValue,
+    // The mouse, for a shard with permissions.pointer: move(dx, dy) in pixels (right and down are
+    // positive), scroll(dx, dy) in wheel notches (down and right are positive; fractions add up),
+    // click(button), down(button) and up(button), with 'left' (the default), 'right' or 'middle'
+    pointer: pointerApi,
     // The keys of each action right now, as { id: { keys: 'ctrl+f13' } }, or null for an action
     // that presses nothing (unassigned, or waiting for approval). onActions(cb) calls cb when they change.
     actions: () => ask({ t: 'actions' }, {}, (v) => v || {}),
@@ -141,6 +196,26 @@
     // most one every few seconds.
     vibrate: (kind) => post({ t: 'vibrate', kind: kind === 'alarm' || kind === 'long' ? kind : 'tap' }),
   };
+
+  // data-scroll: a finger dragged inside the element scrolls the PC, as it scrolls a page on the
+  // tablet (dragging up scrolls down). Its value is how many px make one wheel notch (40 if empty);
+  // a negative one scrolls the other way (dragging up scrolls up).
+  const scrolling = new Map(); // pointerId → { x, y, px }
+  document.addEventListener('pointerdown', (e) => {
+    const el = e.target && e.target.closest && e.target.closest('[data-scroll]');
+    if (!el) return;
+    const px = Number(el.dataset.scroll) ? Number(el.dataset.scroll) : 40;
+    scrolling.set(e.pointerId, { x: e.clientX, y: e.clientY, px });
+    if (el.setPointerCapture) { try { el.setPointerCapture(e.pointerId); } catch { /* not capturable */ } }
+  });
+  document.addEventListener('pointermove', (e) => {
+    const s = scrolling.get(e.pointerId);
+    if (!s) return;
+    pointerApi.scroll(-(e.clientX - s.x) / s.px, -(e.clientY - s.y) / s.px);
+    s.x = e.clientX;
+    s.y = e.clientY;
+  });
+  for (const type of ['pointerup', 'pointercancel']) document.addEventListener(type, (e) => scrolling.delete(e.pointerId));
 
   // <input type="range" data-action-value="vol">: each move sets that value action
   document.addEventListener('input', (e) => {

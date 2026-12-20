@@ -108,6 +108,11 @@ function validateManifest(m, { appVersion } = {}) {
   if (!Array.isArray(state) || state.some((k) => typeof k !== 'string')) errors.push('"permissions.state" must be a list of texts');
   else out.state = STATE_KINDS.filter((k) => state.includes(k));
 
+  // Moving the mouse, clicking and scrolling (0.7.2, pointer.js): true or left out
+  const pointer = m.permissions?.pointer ?? false;
+  if (typeof pointer !== 'boolean') errors.push('"permissions.pointer" must be true or false');
+  else out.pointer = pointer;
+
   // Named actions the user can reassign on the PC (actions.js)
   const actions = validateActions(m.actions);
   errors.push(...actions.errors);
