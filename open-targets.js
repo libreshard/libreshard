@@ -92,7 +92,8 @@ function listApps({ platform = process.platform, env = process.env, readShortcut
           let link;
           try { link = readShortcutLink(file) || {}; } catch { continue; }
           const target = link.target || '';
-          if (NOT_AN_APP.test(path.basename(target)) || /^unins\d*\.exe$/i.test(path.basename(target))) continue;
+          const base = path.win32.basename(target); // a Windows path, also when the tests run elsewhere
+          if (NOT_AN_APP.test(base) || /^unins\d*\.exe$/i.test(base)) continue;
           if (target && !/\.(exe|com|bat|cmd|msc|cpl)$/i.test(target)) continue;
           // An icon inside a DLL needs its index, which getFileIcon can't take: the program then
           icon = [link.icon, target].find((f) => f && path.win32.isAbsolute(f) && /\.(ico|exe)$/i.test(f)) || null;
