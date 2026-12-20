@@ -279,6 +279,7 @@
   "viewer.zoomIn": "Zoomer",
   "viewer.switchTo": "Passer à",
   "viewer.keyUnavailable": "Le clavier de ce PC n'a pas de touche {keys}, elle n'a donc pas été envoyée.",
+  "viewer.textFailed": "Le PC n'a pas pu taper le texte de cette macro, elle s'est donc arrêtée.",
   "viewer.focusPaused": "En pause : ce shard agit dans {apps}. {app} est au premier plan.",
   "viewer.focusUnknown": "En pause : le PC ne sait pas quelle application est au premier plan.",
   "shards.settings": "Réglages",

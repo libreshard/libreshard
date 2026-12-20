@@ -6,6 +6,13 @@ All notable changes to LibreShard are listed here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- **Macro text is typed exactly.** A macro's text step typed only plain ASCII right: on Windows it
+  dropped letters like ñ, accents, € and emoji, and on Linux it also lost the Shift of symbols
+  ("!" came out as "1"). Text is now typed character by character, whatever the keyboard layout.
+  If the PC can't type it, the macro stops there and the tablet says so.
+
 ## [0.7.0] - 2026-12-20
 
 Buttons do more than press keys: each one runs an action you set on the PC, which can be keys, a

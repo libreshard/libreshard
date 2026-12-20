@@ -279,6 +279,7 @@
   "viewer.zoomIn": "Zoom in",
   "viewer.switchTo": "Switch to",
   "viewer.keyUnavailable": "This PC's keyboard has no {keys} key, so it wasn't pressed.",
+  "viewer.textFailed": "The PC couldn't type this macro's text, so the macro stopped.",
   "viewer.focusPaused": "Paused: this shard acts in {apps}. {app} is in front now.",
   "viewer.focusUnknown": "Paused: the PC can't tell which app is in front.",
   "shards.settings": "Settings",
