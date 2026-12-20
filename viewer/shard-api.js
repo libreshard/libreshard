@@ -12,19 +12,19 @@
   const send = (t, keys, opts) => post(Object.assign({ t, keys }, extra(opts)));
   const sendAction = (t, action, opts) => post(Object.assign({ t, action: String(action) }, extra(opts)));
 
-  // The viewer's replies to Shard.load(), Shard.settings() and Shard.actions(), and settings or
-  // action keys changed on the PC
+  // The viewer's replies to Shard.load(), Shard.settings(), Shard.actions() and Shard.state(), and
+  // settings, action keys or live data changed on the PC
   let reqId = 0;
   const waiting = new Map();
-  const listeners = { settings: [], actions: [] };
+  const listeners = { settings: [], actions: [], state: [] };
   window.addEventListener('message', (e) => {
     const d = e.data;
     if (e.source !== parent || !d || !d.__libreshard) return;
-    if ((d.t === 'settings' || d.t === 'actions') && d.id === undefined) {
+    if (listeners[d.t] && d.id === undefined) {
       for (const cb of listeners[d.t]) { try { cb(d.values || {}); } catch (err) { console.error(err); } }
       return;
     }
-    if (d.t !== 'data' && d.t !== 'settings' && d.t !== 'actions') return;
+    if (d.t !== 'data' && !listeners[d.t]) return;
     // d.id comes from the message: only an id this script is waiting for calls anything
     if (typeof d.id !== 'number' || !waiting.has(d.id)) return;
     const done = waiting.get(d.id);
@@ -105,6 +105,16 @@
     // that presses nothing (unassigned, or waiting for approval). onActions(cb) calls cb when they change.
     actions: () => ask({ t: 'actions' }, {}, (v) => v || {}),
     onActions: (cb) => { if (typeof cb === 'function') listeners.actions.push(cb); },
+    // Live data from the PC, for the kinds in the manifest's permissions.state that the user approved:
+    // { volume: { level, muted }, media: { title, artist, album, status, cover }, system: { cpu, ram },
+    // app: { name } }, each null while unknown. state() waits for the first values; onState(cb)
+    // calls cb with all of them whenever one changes (at most 4 times a second).
+    state: () => ask({ t: 'state' }, {}, (v) => v || {}),
+    onState: (cb) => {
+      if (typeof cb !== 'function') return;
+      listeners.state.push(cb);
+      post({ t: 'watch' });
+    },
     // A pulse on the tablet (the shard's frame can't vibrate it itself). vibrate() is a press's
     // short one and vibrate('long') a long press's: both follow the user's "vibrate on press".
     // vibrate('alarm') is for something that ended on its own, such as a timer: the viewer gives at

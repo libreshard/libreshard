@@ -128,6 +128,22 @@ test('Shard.actions() asks the viewer, and onActions hears the PC\'s changes', a
   assert.deepEqual(heard, [{ mute: null }], 'only messages from the viewer count');
 });
 
+test('Shard.state() asks the viewer; onState asks it to watch and hears each change', async () => {
+  const { Shard, posted, windowListeners, parent } = loadLive();
+  const heard = [];
+  Shard.onState((v) => heard.push(v));
+  assert.deepEqual(posted.at(-1), { __shard: true, t: 'watch' });
+  const pending = Shard.state();
+  const ask = posted.at(-1);
+  assert.equal(ask.t, 'state');
+  const values = { volume: { level: 40, muted: false } };
+  windowListeners.message({ source: parent, data: { __libreshard: true, t: 'state', id: ask.id, values } });
+  assert.deepEqual(await pending, values);
+  windowListeners.message({ source: parent, data: { __libreshard: true, t: 'state', values: { volume: { level: 41, muted: false } } } });
+  windowListeners.message({ source: {}, data: { __libreshard: true, t: 'state', values: { volume: { level: 0 } } } });
+  assert.deepEqual(heard, [{ volume: { level: 41, muted: false } }], 'only messages from the viewer count');
+});
+
 /* ---------- Gestures ---------- */
 
 // Timers that only run when the test moves the clock

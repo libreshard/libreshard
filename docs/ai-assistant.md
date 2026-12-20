@@ -90,6 +90,9 @@ Follow these rules from docs/shards.md:
 - Make buttons at least 48 px and give them touch-action: none.
 - Use Shard.save() and Shard.load() instead of localStorage.
 - Set minAppVersion to "0.4.0".
+- To show the PC's volume, what's playing, CPU and RAM use or the app in front, ask for them in
+  permissions.state and read them with Shard.onState, as "Live data from the PC" says; then set
+  minAppVersion to "0.7.2" instead.
 - Add "tags" to manifest.json: 1 to 3 of games, streaming, creative, video, audio, office,
   development, desktop, accessibility or other.
 Give me each file complete, ready to save.

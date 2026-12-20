@@ -2,6 +2,7 @@
 const { parse, normalize } = require('./keys');
 const { validateSchema } = require('./shard-settings');
 const { validateActions } = require('./actions');
+const { KINDS: STATE_KINDS } = require('./live');
 
 const ID = /^[a-z0-9-]{1,64}$/;
 const MAX_KEYS = 300;
@@ -101,6 +102,12 @@ function validateManifest(m, { appVersion } = {}) {
     }
   }
 
+  // Live data the shard may read (live/index.js). Kinds this version doesn't know are dropped, not
+  // refused: a shard made for a later version still installs here, without them.
+  const state = m.permissions?.state ?? [];
+  if (!Array.isArray(state) || state.some((k) => typeof k !== 'string')) errors.push('"permissions.state" must be a list of texts');
+  else out.state = STATE_KINDS.filter((k) => state.includes(k));
+
   // Named actions the user can reassign on the PC (actions.js)
   const actions = validateActions(m.actions);
   errors.push(...actions.errors);
@@ -152,4 +159,4 @@ function classifyKeys(keys, { types = false } = {}) {
   return { dangerous, normal, canType, warning: dangerous.length > 0 && canType };
 }
 
-module.exports = { validateManifest, classifyKeys, compareVersions, httpsUrl, TAGS, MAX_TAGS, cleanTags };
+module.exports = { validateManifest, classifyKeys, compareVersions, httpsUrl, TAGS, MAX_TAGS, cleanTags, STATE_KINDS };

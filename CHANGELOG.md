@@ -14,6 +14,12 @@ All notable changes to LibreShard are listed here. The format follows
   output; on the tablet it plays at once. A shard can have its own in its **Actions** window, and a
   button made in the shard editor its own too. A long press and a double tap sound different, a
   repeating button only sounds on its first press, and nothing sounds while LibreShard is paused.
+- **Live data for shards.** A shard can show the PC's volume, what's playing (title, artist and
+  cover), CPU and RAM use, and the name of the app in front, on Windows and Linux. It only gets what
+  its manifest asks for (`permissions.state`) and you approve when installing it, and never a
+  window's title; the review lists it under **Can see**. The PC only reads it while such a shard is
+  open on a tablet. For shard authors: `Shard.state()` and `Shard.onState(cb)`, in
+  [docs/shards.md](docs/shards.md#live-data-from-the-pc).
 
 ## [0.7.1] - 2026-12-20
 

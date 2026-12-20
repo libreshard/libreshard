@@ -103,6 +103,7 @@ h2:first-child { margin-top: 0; }
 .key { font: 12px ui-monospace, Consolas, monospace; background: var(--cell2); border: 1px solid var(--line); border-radius: 6px; padding: 2px 7px; }
 .key.danger { border-color: var(--danger); color: var(--danger); }
 .key.new { border-color: var(--gold); color: var(--gold); }
+.key.text { font-family: inherit; font-size: 13px; }
 
 /* Drop overlay, modal, toast */
 .drop { position: fixed; inset: 10px; border: 3px dashed var(--accent); border-radius: 18px; background: rgba(13, 27, 42, .9); display: grid; place-items: center; font-size: 20px; color: var(--accent); z-index: 30; pointer-events: none; }
