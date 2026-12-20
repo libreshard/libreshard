@@ -7,6 +7,8 @@
 // Named actions (actions.js) work the same way: approving a shard approves each action's default key
 // on this system ("approvedActions"), and a new action or a changed default waits for approval. A key
 // the user picks on the PC (<userData>/action-bindings.json) needs no approval: the user chose it.
+// Live data (permissions.state) too: approving approves the kinds the manifest asks for
+// ("approvedState"), and a kind an update adds waits, read by no one, until approved again.
 const fs = require('fs');
 const path = require('path');
 const { EventEmitter } = require('events');
@@ -163,6 +165,11 @@ class ShardStore extends EventEmitter {
     return out;
   }
 
+  // What approving a manifest saves: its keys, its actions' defaults and its live data
+  approvals(manifest) {
+    return { approved: [...manifest.keys], approvedActions: this.approvedDefaults(manifest), approvedState: [...(manifest.state || [])] };
+  }
+
   // Keeps the previous rules if the file has invalid JSON
   readRules() {
     try { this.rules = loadRules(this.rulesFile); } catch (e) {
@@ -192,6 +199,7 @@ class ShardStore extends EventEmitter {
         }
         const st = this.state[manifest.id] || {};
         const approved = new Set(bundled ? manifest.keys : (Array.isArray(st.approved) ? st.approved : []));
+        const approvedState = new Set(Array.isArray(st.approvedState) ? st.approvedState : []);
         const entry = {
           id: manifest.id,
           manifest,
@@ -204,6 +212,9 @@ class ShardStore extends EventEmitter {
           enabled: !st.disabled,
           allowed: new Set(manifest.keys.filter((k) => approved.has(k))),
           pendingKeys: manifest.keys.filter((k) => !approved.has(k)),
+          // The live data it may read now, and what waits for approval
+          liveKinds: manifest.state.filter((k) => bundled || approvedState.has(k)),
+          pendingState: manifest.state.filter((k) => !bundled && !approvedState.has(k)),
           apps: resolveApps(manifest, this.rules),
           customApps: this.rules.has(manifest.id),
           suggestedApps: cleanApps(manifest.apps) || [],
@@ -254,8 +265,8 @@ class ShardStore extends EventEmitter {
     return this.all().filter((e) => e.enabled).map((e) => ({
       id: e.id, name: e.manifest.name, author: e.manifest.author, icon: e.manifest.icon,
       description: e.manifest.description, tags: e.manifest.tags || [], apps: e.apps.map(appLabel),
-      pending: e.pendingKeys.length > 0 || e.pendingActions.length > 0,
-      settings: e.settings, actions: publicActions(e.actions), favorite: this.isFavorite(e.id),
+      pending: e.pendingKeys.length > 0 || e.pendingActions.length > 0 || e.pendingState.length > 0,
+      state: e.liveKinds, settings: e.settings, actions: publicActions(e.actions), favorite: this.isFavorite(e.id),
       // Tablets only play built-in sounds: a library sound here means the general one there
       ...(TAP_NAMES.includes(this.tapSoundOf(e.id)) || this.tapSoundOf(e.id) === 'none' ? { tapSound: this.tapSoundOf(e.id) } : {}),
     }));
@@ -267,11 +278,11 @@ class ShardStore extends EventEmitter {
     return e;
   }
 
-  // Approves every key the shard's manifest declares right now, and its actions' default keys
+  // Approves every key the shard's manifest declares right now, its actions' default keys and its live data
   approve(id) {
     const e = this.mustGet(id);
     if (e.bundled) return;
-    this.state[id] = { ...this.state[id], approved: [...e.manifest.keys], approvedActions: this.approvedDefaults(e.manifest) };
+    this.state[id] = { ...this.state[id], ...this.approvals(e.manifest) };
     this.saveState();
     this.load();
   }
@@ -399,7 +410,7 @@ class ShardStore extends EventEmitter {
     const clean = cleanSource(source);
     if (source && !clean) throw new Error('Invalid source');
     this.state[manifest.id] = {
-      ...this.state[manifest.id], approved: [...manifest.keys], approvedActions: this.approvedDefaults(manifest), ...(clean ? { source: clean } : {}),
+      ...this.state[manifest.id], ...this.approvals(manifest), ...(clean ? { source: clean } : {}),
     };
     this.saveState();
     this.load();
@@ -594,7 +605,7 @@ class ShardStore extends EventEmitter {
     if (fs.existsSync(target)) throw new Error(`${target} already exists`);
     fs.mkdirSync(this.installDir, { recursive: true });
     fs.symlinkSync(path.resolve(sourceDir), target, process.platform === 'win32' ? 'junction' : 'dir');
-    this.state[manifest.id] = { approved: [...manifest.keys], approvedActions: this.approvedDefaults(manifest) };
+    this.state[manifest.id] = this.approvals(manifest);
     this.saveState();
     this.load();
     return this.entries.get(manifest.id);

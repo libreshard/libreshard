@@ -29,6 +29,7 @@ const { conflicts: actionConflicts, bindingKeys, bindingTypes, currentSystem, cl
 const { listApps, openTarget } = require('./open-targets');
 const { SoundLibrary, checkFile: checkSoundFile, cleanName: cleanSoundName, LIMITS: SOUND_LIMITS } = require('./sounds');
 const { createSoundHost } = require('./sound-host');
+const { createLiveData, defaultSources } = require('./live');
 const { NAMES: TAP_SOUNDS } = require('./viewer/tap-sounds');
 const { spawn } = require('child_process');
 const { createHotkeys } = require('./hotkeys');
@@ -289,6 +290,8 @@ async function start() {
   // Sounds for "sound" actions, played in a hidden window (openSoundWindow, below)
   const sounds = new SoundLibrary({ dir: dataFile('sounds') });
   const soundHost = createSoundHost({ open: (h) => openSoundWindow(h), library: sounds, sink: () => cfg.soundOutput, log });
+  // Live data for shards (permissions.state), read only while a tablet's shard watches it
+  const liveData = createLiveData({ sources: defaultSources({ focus }), log });
   if (cfg.pcId === null) {
     cfg.pcId = crypto.randomBytes(16).toString('hex');
     saveConfig(cfg);
@@ -348,6 +351,7 @@ async function start() {
       // "Sound" actions: a library sound, by id; pausing the PC silences them all
       player: { play: (id) => soundHost.play(id), tap: (sound, opts) => soundHost.tap(sound, opts), stopAll: () => soundHost.stopAll() },
       tapSound: () => ({ where: cfg.tapSoundWhere, sound: cfg.tapSound, volume: cfg.tapSoundVolume }),
+      liveData,
       log,
     });
   } catch (e) {
@@ -441,6 +445,7 @@ async function start() {
           options: item.options && item.options.map((o) => ({ value: o.value, label: labelFor(o.label, locale) })),
         })),
         pendingKeys: e.pendingKeys, pendingActions: e.pendingActions, risk: shardRisk(e),
+        state: e.manifest.state, pendingState: e.pendingState,
         actions: e.actions.map((a) => ({
           id: a.id, label: labelFor(a.label, locale), group: a.group ? labelFor(a.group, locale) : null, kind: a.kind,
           default: a.default, binding: a.binding, custom: a.custom, pending: a.pending,
@@ -509,7 +514,7 @@ async function start() {
       networks: { total: nets.length, vpn: nets.filter((n) => n.vpn).length },
       shards: store.all().map((e) => ({
         id: e.id, version: e.manifest.version, bundled: e.bundled, linked: e.linked, enabled: e.enabled,
-        pendingKeys: e.pendingKeys.length + e.pendingActions.length, apps: e.apps.length,
+        pendingKeys: e.pendingKeys.length + e.pendingActions.length, pendingState: e.pendingState.length, apps: e.apps.length,
       })),
       rejected: store.rejected.map((r) => path.basename(r.root)),
       log: log.tail(200),

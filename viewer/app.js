@@ -107,6 +107,7 @@ function connect(mode) {
       fixedUrl = fixedOrigin(m.fixedUrl);
       updateMove();
       if (current) send({ type: 'open', shard: current });
+      if (current && live.watching) send({ type: 'watch', shard: current });
       const listed = wasAuthed ? resync() : stringsReady.then(loadShards).then(firstRoute);
       // Each connection starts with auto-switch off on the PC. It's turned on once the list is
       // here, since the PC may answer at once with a shard to open.
@@ -119,6 +120,7 @@ function connect(mode) {
     if (m.type === 'shards-changed') refreshShards();
     if (m.type === 'settings') onSettings(m.shard, m.values);
     if (m.type === 'actions') onActions(m.shard, m.actions);
+    if (m.type === 'state') onLiveState(m);
     if (m.type === 'shard-files-changed' && m.shard === current) reloadShard();
     if (m.type === 'focus' && m.shard === current) showFocus(m);
     if (m.type === 'switch' && typeof m.shard === 'string') requestSwitch(m.shard);
@@ -653,7 +655,7 @@ const loadShards = () => fetch('/api/shards', { headers: { 'X-LibreShard-Session
 function refreshShards() {
   loadShards().then(() => {
     if (current && !shards.some((s) => s.id === current)) location.hash = '';
-    else if (current) renderPanel();
+    else if (current) { renderPanel(); if (live.asked) watchLive(); }
   });
 }
 
@@ -718,6 +720,46 @@ function onActions(id, actions) {
   if (id === current) $('frame').contentWindow.postMessage({ __libreshard: true, t: 'actions', values: actions }, '*');
 }
 
+/* ---------- Live data (permissions.state) ---------- */
+// Asked for by the open shard itself (Shard.state, Shard.onState): only then does the PC start
+// reading. It sends values only for the shard open here, only the kinds the user approved for it.
+const LIVE_ASKS_MAX = 20;
+const freshLive = () => ({ shard: current, asked: false, watching: false, values: null, asks: [] });
+let live = freshLive();
+
+// The shard asked: watch, if the user let it read anything (a later approval comes through
+// refreshShards, which calls this again)
+function watchLive() {
+  if (live.shard !== current) live = freshLive();
+  live.asked = true;
+  const s = shards.find((x) => x.id === current);
+  if (live.watching || !s || !Array.isArray(s.state) || !s.state.length) return false;
+  live.watching = true;
+  send({ type: 'watch', shard: current });
+  return true;
+}
+
+// The PC's values as the shard gets them: the cover's hash becomes its image's address, on the
+// same address the shard loads from
+function liveForShard(values) {
+  const out = { ...values };
+  if (out.media && typeof out.media === 'object') {
+    const hash = out.media.cover;
+    out.media = { ...out.media, cover: typeof hash === 'string' && /^[0-9a-f]{16}$/.test(hash) ? '/live/' + session + '/' + encodeURIComponent(current) + '/cover?v=' + hash : null };
+  }
+  return out;
+}
+
+function onLiveState(m) {
+  if (!current || m.shard !== current || live.shard !== current) return;
+  live.values = liveForShard(m.values && typeof m.values === 'object' ? m.values : {});
+  const frame = $('frame').contentWindow;
+  if (!frame) return;
+  for (const id of live.asks) frame.postMessage({ __libreshard: true, t: 'state', id, values: live.values }, '*');
+  live.asks = [];
+  frame.postMessage({ __libreshard: true, t: 'state', values: live.values }, '*');
+}
+
 // Shards load from the PC's IP that this connection reached, when the page was opened by another
 // address (the fixed name): each new connection to a .local name may cost Android ~0.7 s to look it
 // up, and a shard's iframe would look it up again. Only a private IPv4 address and a numeric port are
@@ -744,6 +786,7 @@ function reloadShard() {
 function showMenu() {
   releaseHeld();
   current = null;
+  live = freshLive();
   closePanel();
   $('frame').src = 'about:blank'; // unloads the shard
   $('focusbar').hidden = true;
@@ -757,6 +800,7 @@ function showShard(s) {
   if (current === s.id && !$('stage').hidden) return;
   releaseHeld();
   current = s.id;
+  live = freshLive();
   rememberRecent(s.id);
   closePanel();
   setDeviceSheet(false);
@@ -918,6 +962,16 @@ window.addEventListener('message', (e) => {
   if (d.t === 'settings' || d.t === 'actions') {
     const s = shards.find((x) => x.id === current);
     e.source.postMessage({ __libreshard: true, t: d.t, id: d.id, values: (s && s[d.t]) || {} }, '*');
+    return;
+  }
+
+  // Live data: Shard.state() answers with the values once they're here; Shard.onState() only watches
+  if (d.t === 'state' || d.t === 'watch') {
+    const watching = watchLive() || live.watching;
+    if (d.t !== 'state' || typeof d.id !== 'number') return;
+    if (!watching) e.source.postMessage({ __libreshard: true, t: 'state', id: d.id, values: {} }, '*');
+    else if (live.values) e.source.postMessage({ __libreshard: true, t: 'state', id: d.id, values: live.values }, '*');
+    else if (live.asks.length < LIVE_ASKS_MAX) live.asks.push(d.id);
     return;
   }
 

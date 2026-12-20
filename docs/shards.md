@@ -75,6 +75,7 @@ and use the developer tools on the shard's iframe.
 | `name` | yes | Shown in the menu and in the floating button's panel (up to 60 characters). |
 | `permissions.keys` | yes, unless the shard only uses `actions` | The closed list of combos the shard may press (up to 300). Nothing else is ever typed. |
 | `actions` | no | Named actions whose key the user picks on the PC (see [below](#actions-keys-the-user-picks)). Needs LibreShard 0.7. |
+| `permissions.state` | no | Live data the shard may read: `volume`, `media`, `system`, `app` (see [below](#live-data-from-the-pc)). Needs LibreShard 0.7.2. |
 | `author` | no | Shown on the menu card. |
 | `version` | no | Informational; shown when the user updates the shard. |
 | `icon` | no | An emoji or a letter. Without it, the name's initial is used. |
@@ -137,6 +138,9 @@ document.addEventListener('DOMContentLoaded', async () => {
   // Settings the user chose on the PC, and live changes
   const cfg = await Shard.settings();
   Shard.onSettings((values) => { /* re-render */ });
+
+  // Live data from the PC, if the manifest asks for it (since 0.7.2; see "Live data from the PC")
+  Shard.onState((v) => { /* v.volume, v.media, v.system, v.app */ });
 
   // The PC's system and the language
   if (Shard.platform === 'linux') { /* 'windows', 'linux', 'mac' */ }
@@ -333,6 +337,40 @@ English, then to the key. It must be a script, not a JSON file: shards can't `fe
   (`.ls-app`, `.ls-head`, `.ls-btn`, icons as `<span class="ls-i i-copy"></span>`), and
   `libreshard.js` a few helpers. Both are optional, and you can copy them freely (MIT-0).
 
+## Live data from the PC
+
+Since LibreShard 0.7.2 a shard can show what's happening on the PC: the volume, what's playing,
+CPU and RAM use, and which app is in front. Ask for what you need in the manifest:
+
+```json
+"permissions": { "state": ["volume", "media", "system", "app"] }
+```
+
+```js
+document.addEventListener('DOMContentLoaded', async () => {
+  const first = await Shard.state();      // waits for the first values
+  Shard.onState((v) => render(v));        // then every change, at most 4 times a second
+});
+```
+
+| Kind | Value | |
+|---|---|---|
+| `volume` | `{ level, muted }` | The master volume, `level` from 0 to 100. |
+| `media` | `{ title, artist, album, status, cover }`, or `null` when nothing plays | `status` is `playing`, `paused` or `stopped`. `cover` is an address for an `<img>` (or `null`): set it as `src` as it comes. On Windows, the media session the volume flyout shows; on Linux, the MPRIS players (a cover only when the player gives a local file). |
+| `system` | `{ cpu, ram }` | Percent in use. |
+| `app` | `{ name }`, or `null` when unknown | The name of the program in front. Never a window title. |
+
+- Each kind is in the values only if the user approved it. A kind can be `null` while the PC can't
+  tell (no sound device, a desktop without the tools).
+- The install review shows what the shard can see, and approving it is like approving keys: a kind
+  that a new version adds waits until the user approves it again. Without approval, `Shard.state()`
+  answers `{}`.
+- The PC only reads while a shard that asked is open on some tablet, and reading never acts on the
+  PC: the pause doesn't stop it.
+- Older versions of LibreShard ignore `permissions.state` and have no `Shard.state`: check
+  `typeof Shard.state === 'function'`, or set `minAppVersion` to `"0.7.2"`.
+- Showing data is all a shard does with it: there's no way to send it anywhere (no network).
+
 ## What a shard can't do
 
 Every shard file is served with this Content Security Policy:
@@ -348,6 +386,7 @@ So a shard:
   Everything must live in the folder or be embedded as `data:`;
 - runs in a sandboxed iframe: it can't read the viewer, other shards or the tablet's storage;
 - can only ask the viewer to press keys from its own manifest, and the PC checks that again;
+- only gets the live data the user approved for it, and never a window's title;
 - can't run programs or commands on the PC.
 
 Two side effects: `mask-image` with a file from the shard may fail (embed masks as `data:` URLs;

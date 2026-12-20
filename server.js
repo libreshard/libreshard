@@ -37,6 +37,7 @@ const MAX_FIELD = 64; // length of "shard" and "keys"
 const TAP_WHERE = ['none', 'pc', 'tablet']; // where the sound on tap plays
 const ALLOW_WINDOW_MS = 60000; // how long after a block the tablet may answer "allow here too"
 const FOCUS_POLL_MS = 500; // how often the foreground app is checked while a restricted shard is open or a tablet auto-switches
+const STATE_EVERY_MS = 250; // live data goes to a tablet at most 4 times a second (the latest values win)
 // HTTP requests per minute per address. A shard loads all its files at once and a tablet may open
 // several in a row, so this is far above normal use; it only stops floods that would keep the
 // file system busy.
@@ -163,6 +164,8 @@ function cleanCarry(carry) {
 // - tapSound(): the sound on tap, set on the PC: { where: 'none' | 'pc' | 'tablet', sound, volume },
 //   sound a built-in name or a library sound's id. Told to tablets on every ok/paired and, after
 //   server.tapSoundChanged(), in a 'tap-sound' message; played here when it's 'pc'.
+// - liveData: live/index.js createLiveData(), for shards with permissions.state ({ watch, values,
+//   cover }). Without one, 'watch' is ignored and shards get no live data.
 // - log: where events and errors go (log.js); by default nowhere. Never device names, IPs or keys typed.
 // The returned server also has releaseAll(), setPaused(on) and isPaused().
 function startServer({
@@ -173,7 +176,7 @@ function startServer({
   fixedUrl = () => null, moveTtlMs = MOVE_TTL_MS, pcId = null,
   confirmTimeoutMs = CONFIRM_TIMEOUT_MS, onShardOpened, layoutModifiers, textInput, opener = async () => ({ ok: false, reason: 'failed' }),
   player = { play: async () => ({ ok: false, reason: 'failed' }), stopAll: () => {} },
-  tapSound = () => null,
+  tapSound = () => null, liveData = null,
 }) {
   const warnOnce = once(log);
   // The sound on tap as tablets get it: they only play built-in sounds, so a library one is "tap" there
@@ -312,6 +315,18 @@ function startServer({
     res.json({ url: `${url}/?move=${entry.token}` });
   }, (err, _req, res, _next) => res.sendStatus(err.status >= 400 && err.status < 500 ? err.status : 400));
 
+  // The cover of what's playing, for a shard with live data about media ('state' messages carry only
+  // its hash, passed back as ?v=). Only for a device that is watching media right now.
+  app.get('/live/:session/:id/cover', (req, res) => {
+    const token = req.params.session;
+    if (!validSession(token)) return res.sendStatus(404);
+    const watching = [...conns].some((c) => c.session === token && c.watch && c.watch.shard === req.params.id && c.watch.kinds.includes('media'));
+    const cover = watching && liveData ? liveData.cover() : null;
+    if (!cover || (req.query.v !== undefined && req.query.v !== cover.hash)) return res.sendStatus(404);
+    res.set({ 'Content-Type': cover.type, 'Cache-Control': 'private, max-age=3600', 'Content-Security-Policy': "default-src 'none'" });
+    res.send(cover.bytes);
+  });
+
   app.get('/shard-api.js', (_req, res) => {
     res.set('Content-Security-Policy', "default-src 'none'");
     res.sendFile(path.join(viewerDir, 'shard-api.js'));
@@ -350,7 +365,7 @@ function startServer({
     moves.delete(id);
     for (const c of conns) if (c.device?.id === id) c.ws.close(CLOSE.unknownDevice, 'Device removed');
   };
-  const onShards = () => { broadcast({ type: 'shards-changed' }); updateFocusPolling(); };
+  const onShards = () => { broadcast({ type: 'shards-changed' }); updateFocusPolling(); refreshWatches(); };
   const onSettings = (id, values) => broadcast({ type: 'settings', shard: id, values });
   const onActions = (id, actions) => broadcast({ type: 'actions', shard: id, actions });
   const onFiles = (id) => broadcast({ type: 'shard-files-changed', shard: id });
@@ -432,6 +447,51 @@ function startServer({
   }
   server.on('close', detach);
 
+  // Live data (permissions.state): a tablet asks for it for the shard it has open ('watch') and gets
+  // 'state' with the values of the kinds the user approved for that shard, at most every
+  // STATE_EVERY_MS. It lasts while that shard stays open on that connection; a pause doesn't stop
+  // it (reading acts on nothing).
+  function stopWatch(c) {
+    if (!c.watch) return;
+    c.watch.stop();
+    clearTimeout(c.watch.timer);
+    c.watch = null;
+  }
+  function startWatch(c, shard) {
+    stopWatch(c);
+    const kinds = [...shard.liveKinds];
+    if (!liveData || !kinds.length) return;
+    const w = { shard: shard.id, kinds, last: 0, timer: null };
+    const flush = () => {
+      w.timer = null;
+      if (c.watch !== w) return;
+      w.last = Date.now();
+      if (c.ws.readyState === c.ws.OPEN) c.ws.send(JSON.stringify({ type: 'state', shard: w.shard, values: liveData.values(w.kinds) }));
+    };
+    c.watch = w;
+    w.stop = liveData.watch(kinds, () => {
+      if (w.timer) return;
+      const wait = w.last + STATE_EVERY_MS - Date.now();
+      if (wait <= 0) flush(); else w.timer = setTimeout(flush, wait);
+    });
+  }
+  // The shards changed (approved, updated, disabled): each watch follows what its shard may read now.
+  // A shard that may read nothing any more gets empty values.
+  function refreshWatches() {
+    for (const c of conns) {
+      if (!c.watch) continue;
+      const shard = store.get(c.watch.shard);
+      const kinds = shard ? shard.liveKinds : [];
+      if (kinds.join() === c.watch.kinds.join()) continue;
+      const id = c.watch.shard;
+      if (kinds.length) startWatch(c, shard);
+      else {
+        stopWatch(c);
+        if (c.ws.readyState === c.ws.OPEN) c.ws.send(JSON.stringify({ type: 'state', shard: id, values: {} }));
+      }
+    }
+  }
+
   wss.on('connection', (ws, req) => {
     // held: combo → the keys pressed for it, released exactly so even if the layout changes meanwhile.
     // A held action is kept as "<shard>\n<action>", so its 'up' releases what its 'down' pressed even
@@ -471,6 +531,7 @@ function startServer({
     ws.on('close', () => {
       c.closed = true;
       clearTimeout(authTimer);
+      stopWatch(c);
       const session = c.session && sessions.get(c.session);
       if (session && --session.conns <= 0) { session.conns = 0; session.until = Date.now() + sessionGraceMs; }
       queue = queue.then(async () => {
@@ -726,9 +787,19 @@ function startServer({
       if (msg.type === 'open') {
         c.open = validField(msg.shard) ? msg.shard : null;
         if (c.open && store.get(c.open)) onShardOpened?.(c.open);
+        if (c.watch && c.watch.shard !== c.open) stopWatch(c);
         c.focusState = null;
         updateFocusPolling();
         if (restricted(c)) pollFocus();
+        return;
+      }
+
+      // The open shard asked for live data (Shard.state, Shard.onState). Only for the shard this
+      // connection has open; what it may read was approved on the PC.
+      if (msg.type === 'watch') {
+        if (!validField(msg.shard) || msg.shard !== c.open) return;
+        const shard = store.get(msg.shard);
+        if (shard && shard.liveKinds.length) startWatch(c, shard);
         return;
       }
 

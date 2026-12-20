@@ -16,6 +16,7 @@ function shardLine(s) {
   const origin = s.bundled ? 'bundled' : s.linked ? 'development' : 'installed';
   const notes = [origin, s.enabled ? 'enabled' : 'disabled'];
   if (s.pendingKeys) notes.push(`${s.pendingKeys} keys waiting for approval`);
+  if (s.pendingState) notes.push(`${s.pendingState} kinds of live data waiting for approval`);
   if (s.apps) notes.push(`limited to certain apps (${s.apps})`);
   return `  ${s.id} ${s.version || '?'} (${notes.join(', ')})`;
 }
@@ -24,7 +25,7 @@ function shardLine(s) {
 //   version, packaged, platform, release, arch, session, versions: { electron, chrome, node },
 //   focus (detection provider), elevated (LibreShard runs as administrator: true/false/null), settings ({ key: value }, internal ones already left out),
 //   devices: { total, local }, networks: { total, vpn },
-//   shards: [{ id, version, bundled, linked, enabled, pendingKeys, apps }], rejected: [folder name],
+//   shards: [{ id, version, bundled, linked, enabled, pendingKeys, pendingState, apps }], rejected: [folder name],
 //   log: [line], now: Date
 // }
 function buildDiagnostics(info, { home } = {}) {

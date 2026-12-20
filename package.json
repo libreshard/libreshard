@@ -91,6 +91,7 @@
       "panel-format.js",
       "shard-base/icons.js",
       "focus/**",
+      "live/**",
       "i18n/**",
       "desktop/**",
       "viewer/**",
