@@ -93,6 +93,17 @@ test('Shard.action and its variants send the action name, never keys', () => {
   ]);
 });
 
+test('Shard.vibrate asks the viewer for a tap\'s, a long press\'s or an alarm\'s pulse, nothing else', () => {
+  const { Shard, posted } = loadLive();
+  Shard.vibrate();
+  Shard.vibrate('long');
+  Shard.vibrate('alarm');
+  Shard.vibrate([9999, 1, 9999]);
+  assert.deepEqual(posted.map(({ t, kind }) => ({ t, kind })), [
+    { t: 'vibrate', kind: 'tap' }, { t: 'vibrate', kind: 'long' }, { t: 'vibrate', kind: 'alarm' }, { t: 'vibrate', kind: 'tap' },
+  ]);
+});
+
 test('[data-action] presses on click, [data-action-hold] holds while the finger is down', () => {
   const { posted, fire } = loadLive();
   fire('click', { target: button({ 'data-action': 'mute' }), detail: 1 });

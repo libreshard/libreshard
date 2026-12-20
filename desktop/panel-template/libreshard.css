@@ -266,3 +266,25 @@ body.lsp-body { background: var(--lsp-bg, radial-gradient(110% 80% at 100% 0%, #
 .lsp-label:active { background: var(--lsp-label-fill, transparent); border-color: transparent; color: var(--lsp-text, var(--ls-text)); transform: none; }
 .lsp-none { opacity: .4; cursor: default; }
 .lsp-none:active { background: var(--lsp-fill, linear-gradient(180deg, var(--ls-raised), var(--ls-surface))); color: var(--lsp-text, var(--ls-text)); transform: none; }
+
+/* Widgets (panel.js): the time or count fills the button. Its digits are as big as the button's
+   height allows, and smaller when there are many of them (--lsp-chars, set by panel.js). */
+.lsp-widget { container-type: size; gap: .1em; }
+.lsp-value {
+  position: relative; display: flex; align-items: baseline; gap: .15em; white-space: nowrap;
+  font-family: var(--lsp-font, var(--ls-font)); font-variant-numeric: tabular-nums; font-weight: 650; line-height: 1;
+  font-size: 2em;
+  font-size: min(calc(42cqh * var(--lsp-scale, 1)), calc(150cqw / var(--lsp-chars, 4)));
+}
+.lsp-widget .lsp-text { opacity: .85; }
+.lsp-ampm { font-size: .4em; font-weight: 600; }
+.lsp-ampm:empty { display: none; }
+.lsp-clock { cursor: default; }
+.lsp-clock:active { background: var(--lsp-fill, linear-gradient(180deg, var(--ls-raised), var(--ls-surface))); border-color: var(--lsp-border-color, var(--ls-line)); color: var(--lsp-text, var(--ls-text)); transform: none; }
+.lsp-paused .lsp-value { opacity: .55; }
+/* A timer that reached zero blinks until it's tapped */
+.lsp-done { animation: lsp-done 1s steps(1) infinite; }
+@keyframes lsp-done { 50% { background: var(--lsp-active, var(--ls-cyan)); border-color: var(--lsp-active, var(--ls-cyan)); color: var(--lsp-active-text, var(--ls-navy)); } }
+@media (prefers-reduced-motion: reduce) {
+  .lsp-done { animation: none; background: var(--lsp-active, var(--ls-cyan)); color: var(--lsp-active-text, var(--ls-navy)); }
+}

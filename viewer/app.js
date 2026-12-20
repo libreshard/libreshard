@@ -861,6 +861,8 @@ document.addEventListener('keydown', (e) => {
 
 /* ---------- Shard → PC bridge ---------- */
 const DATA_MAX = 64 * 1024; // limit on the data each shard can save
+const ALARM_MS = 3000;
+let lastAlarm = 0;
 
 window.addEventListener('message', (e) => {
   const d = e.data;
@@ -879,6 +881,15 @@ window.addEventListener('message', (e) => {
   if (d.t === 'settings' || d.t === 'actions') {
     const s = shards.find((x) => x.id === current);
     e.source.postMessage({ __libreshard: true, t: d.t, id: d.id, values: (s && s[d.t]) || {} }, '*');
+    return;
+  }
+
+  // Shard.vibrate(): a press's pulse if the user wants those; an alarm always, but not more often
+  // than every ALARM_MS, so a shard can't keep the tablet buzzing
+  if (d.t === 'vibrate') {
+    if (d.kind === 'alarm') {
+      if (canVibrate && Date.now() - lastAlarm >= ALARM_MS) { lastAlarm = Date.now(); navigator.vibrate([200, 100, 200, 100, 200]); }
+    } else if (vibrateOnPress()) navigator.vibrate(d.kind === 'long' ? 40 : 15);
     return;
   }
 

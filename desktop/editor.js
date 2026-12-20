@@ -12,6 +12,8 @@ const P = window.Pickers;
 const SIZES = { landscape: [1280, 800], portrait: [800, 1280], phone: [390, 844] };
 const TYPES = ['press', 'hold', 'repeat', 'toggle', 'page', 'label'];
 const KEYED = ['press', 'hold', 'repeat'];
+// Buttons that work on the tablet alone (shard-base/panel.js): no action, nothing sent to the PC
+const WIDGETS = ['clock', 'timer', 'stopwatch', 'counter'];
 
 let init = null; // what the main process sent: strings, platform, icons, limits
 const S = {
@@ -390,6 +392,7 @@ function setType(b, type) {
     const keeps = first && (!['hold', 'repeat'].includes(type) || kindOf(actionById(first)) === 'keys');
     b.type = type;
     delete b.action; delete b.actions; delete b.repeat; delete b.page; delete b.longAction; delete b.doubleAction;
+    delete b.hours; delete b.seconds; delete b.duration; delete b.step; delete b.onLong;
     // The note of an imported button says why it had no action: once it has one, it's out of date
     if (type !== 'none') delete b.note;
     if (type !== 'toggle') delete b.alt;
@@ -397,6 +400,8 @@ function setType(b, type) {
     if (type === 'repeat') b.repeat = 100;
     if (type === 'toggle') { b.actions = [keeps ? first : newAction(), newAction()]; b.alt = {}; }
     if (type === 'page') b.page = S.panel.pages.find((p) => p.id !== page().id)?.id || 'back';
+    if (type === 'timer') b.duration = 300;
+    if (type === 'counter') b.step = 1;
   });
 }
 
@@ -794,8 +799,10 @@ function renderButtonProps(box) {
       actionsSummary());
     return;
   }
+  const option = (ty) => h('option', { value: ty, selected: ty === b.type }, t('editor.type.' + ty));
   const typeSelect = h('select', { onchange: (e) => setType(b, e.target.value) },
-    (b.type === 'none' ? ['none', ...TYPES] : TYPES).map((ty) => h('option', { value: ty, selected: ty === b.type }, t('editor.type.' + ty))));
+    (b.type === 'none' ? ['none', ...TYPES] : TYPES).map(option),
+    h('optgroup', { label: t('editor.widgets') }, WIDGETS.map(option)));
   const action = [];
   if (KEYED.includes(b.type)) {
     action.push(actionFields(b.action, (id) => { b.action = id; }, 'key', false, b.type !== 'press'));
@@ -818,8 +825,8 @@ function renderButtonProps(box) {
       h('option', { value: '', selected: !b.page }, '—'),
       S.panel.pages.map((p) => h('option', { value: p.id, selected: b.page === p.id }, p.name)),
       ['back', 'next', 'prev'].map((v) => h('option', { value: v, selected: b.page === v }, t('editor.page.' + v))))));
-  }
-  const typeHint = t('editor.typeHint.' + b.type);
+  } else if (WIDGETS.includes(b.type)) action.push(widgetFields(b));
+  const typeHint = t('editor.typeHint.' + b.type) + (WIDGETS.includes(b.type) ? ' ' + t('editor.widgetHint') : '');
   fill(box,
     h('div', { class: 'ed-props-head' },
       h('h2', null, t('editor.button')),
@@ -845,6 +852,35 @@ function renderButtonProps(box) {
       h('label', null, t('editor.height')),
       h('input', { type: 'number', class: 'ed-num', min: '1', max: String(S.panel.grid.rows), value: String(b.h), onchange: (e) => resize(b, b.w, Number(e.target.value)) })),
   );
+}
+
+// A widget's settings: the clock's hours and seconds, the timer's duration, the counter's step and
+// what its long press does
+function widgetFields(b) {
+  const out = [];
+  const num = (value, min, max, set) => h('input', {
+    type: 'number', class: 'ed-num', min: String(min), max: String(max), value: String(value),
+    onchange: (e) => change(() => set(Math.max(min, Math.min(max, Math.round(Number(e.target.value)) || 0)))),
+  });
+  if (b.type === 'clock') {
+    out.push(field('editor.clockHours', h('select', { onchange: (e) => change(() => { if (e.target.value === '12') b.hours = 12; else delete b.hours; }) },
+      ['24', '12'].map((v) => h('option', { value: v, selected: String(b.hours || 24) === v }, t('editor.clock' + v))))));
+    out.push(h('label', { class: 'ed-check' },
+      h('input', { type: 'checkbox', checked: !!b.seconds, onchange: (e) => change(() => { if (e.target.checked) b.seconds = true; else delete b.seconds; }) }),
+      ' ', t('editor.clockSeconds')));
+  } else if (b.type === 'timer') {
+    // Minutes and seconds; at least one second, at most 24 hours
+    const d = b.duration || 300;
+    const setDuration = (min, sec) => { b.duration = Math.max(1, Math.min(init.limits.duration[1], min * 60 + sec)); };
+    out.push(h('div', { class: 'ed-prop ed-pair' },
+      h('label', null, t('editor.minutes')), num(Math.floor(d / 60), 0, init.limits.duration[1] / 60, (m) => setDuration(m, (b.duration || 300) % 60)),
+      h('label', null, t('editor.seconds')), num(d % 60, 0, 59, (sec) => setDuration(Math.floor((b.duration || 300) / 60), sec))));
+  } else if (b.type === 'counter') {
+    out.push(field('editor.counterStep', num(b.step || 1, ...init.limits.step, (v) => { b.step = v; })));
+    out.push(field('editor.counterLong', h('select', { onchange: (e) => change(() => { if (e.target.value === 'reset') b.onLong = 'reset'; else delete b.onLong; }) },
+      ['subtract', 'reset'].map((v) => h('option', { value: v, selected: (b.onLong || 'subtract') === v }, t('editor.counterLong.' + v))))));
+  }
+  return out;
 }
 
 // The action a button runs, as fields: which one (one of the panel's, or a new one), its name in
