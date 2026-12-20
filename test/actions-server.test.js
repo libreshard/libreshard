@@ -6,7 +6,7 @@ const os = require('os');
 const path = require('path');
 const { Key } = require('@nut-tree-fork/nut-js');
 const { ShardStore } = require('../shard-store');
-const { makeShardDir, start, closeClients, authed, waitFor } = require('./helpers');
+const { makeShardDir, start, closeClients, authed, connect, waitFor } = require('./helpers');
 
 const WINDOWS = { os: 'windows', desktop: null };
 const ACTIONS = [
@@ -611,4 +611,108 @@ test('a shard limited to apps can\'t play a sound while another app is in front'
       t.cleanup();
     }
   })();
+});
+
+/* ---------- Sound on tap ---------- */
+
+// A player that records each sound on tap: [sound, volume, variant]
+function tapPlayer() {
+  const taps = [];
+  return { taps, player: { play: async () => ({ ok: true }), tap: async (sound, o) => { taps.push([sound, o.volume, o.variant]); return { ok: true }; }, stopAll() {} } };
+}
+const onPc = (sound = 'click') => () => ({ where: 'pc', sound, volume: 0.4 });
+
+test('on the PC, an accepted press sounds: the button\'s own sound wins, then the shard\'s, then the general one', () => {
+  const p = tapPlayer();
+  return withServer(async (s) => {
+    const c = await authed(s);
+    const pressMute = (extra = {}) => c.send({ type: 'press', shard: 'disc', action: 'mute', ...extra });
+    pressMute();
+    pressMute({ tapSound: 'soft' });
+    pressMute({ tapSound: 'none' });
+    pressMute({ tapSound: 'horn', gesture: 'long' });
+    await waitFor(() => p.taps.length === 3);
+    s.store.setTapSound('disc', 'tap');
+    await c.next(); // shards-changed
+    pressMute({ gesture: 'double' });
+    await waitFor(() => p.taps.length === 4);
+    s.store.setTapSound('disc', 'none');
+    await c.next();
+    pressMute();
+    pressMute({ tapSound: 'soft' });
+    await waitFor(() => p.taps.length === 5);
+    await sleep(80);
+    assert.deepEqual(p.taps, [
+      ['click', 0.4, undefined], ['soft', 0.4, undefined],
+      ['click', 0.4, 'long'], // an unknown name counts as none given
+      ['tap', 0.4, 'double'],
+      ['soft', 0.4, undefined], // the shard says none, the button its own
+    ]);
+  }, undefined, { player: p.player, tapSound: onPc() });
+});
+
+test('on the PC, a hold sounds when it goes down; a repeat, an up, a block, an unbound action and a pause make none', () => {
+  const p = tapPlayer();
+  let self = false;
+  return withServer(async (s) => {
+    const c = await authed(s);
+    c.send({ type: 'down', shard: 'disc', action: 'talk' });
+    c.send({ type: 'up', shard: 'disc', action: 'talk' });
+    c.send({ type: 'press', shard: 'disc', action: 'mute', repeat: true });
+    c.send({ type: 'press', shard: 'disc', action: 'boost' });
+    assert.equal((await c.next()).type, 'unbound');
+    self = true;
+    c.send({ type: 'press', shard: 'disc', action: 'mute' });
+    assert.equal((await c.next()).type, 'blocked');
+    self = false;
+    await s.server.setPaused(true);
+    c.send({ type: 'press', shard: 'disc', action: 'mute' });
+    await sleep(80);
+    assert.deepEqual(p.taps, [['click', 0.4, undefined]]);
+  }, undefined, { player: p.player, tapSound: onPc(), isSelf: () => self });
+});
+
+test('a macro, an "open" and a "sound" action sound too once accepted; on the tablet or nowhere, the PC plays none', () => {
+  const p = tapPlayer();
+  let where = 'pc';
+  return withServer(async (s) => {
+    const c = await authed(s);
+    s.store.setBinding('disc', 'boost', { macro: [{ keys: 'f9' }] });
+    await c.next();
+    c.send({ type: 'press', shard: 'disc', action: 'boost' });
+    await waitFor(() => s.keyboard.events.length === 2);
+    s.store.setBinding('disc', 'boost', { sound: HORN });
+    await c.next();
+    c.send({ type: 'press', shard: 'disc', action: 'boost' });
+    await waitFor(() => p.taps.length === 2);
+    where = 'tablet';
+    c.send({ type: 'press', shard: 'disc', action: 'mute' });
+    where = 'none';
+    c.send({ type: 'press', shard: 'disc', action: 'mute' });
+    await waitFor(() => s.keyboard.events.length === 6);
+    await sleep(50);
+    assert.deepEqual(p.taps.map((x) => x[0]), ['click', 'click']);
+  }, undefined, { player: p.player, tapSound: () => ({ where, sound: 'click', volume: 0.4 }) });
+});
+
+test('tablets get the sound on tap when they sign in and when it changes; a library sound is "tap" for them', () => {
+  let cfg = { where: 'tablet', sound: 'soft', volume: 0.7 };
+  return withServer(async (s) => {
+    const c = connect(s.port);
+    await c.opened;
+    c.send({ type: 'auth', token: s.token });
+    assert.deepEqual((await c.next()).tapSound, { where: 'tablet', sound: 'soft', volume: 0.7 });
+    cfg = { where: 'tablet', sound: '0123456789abcdef', volume: 0.2 };
+    s.server.tapSoundChanged();
+    assert.deepEqual(await c.next(), { type: 'tap-sound', where: 'tablet', sound: 'tap', volume: 0.2 });
+    // The shard's own choice reaches them in the list, unless it's a library sound
+    s.store.setTapSound('disc', 'click');
+    const list = () => s.store.publicList().find((x) => x.id === 'disc').tapSound;
+    assert.equal(list(), 'click');
+    s.store.setTapSound('disc', '0123456789abcdef');
+    assert.equal(list(), undefined);
+    s.store.setTapSound('disc', null);
+    assert.equal(s.store.tapSoundOf('disc'), null);
+    assert.throws(() => s.store.setTapSound('disc', 'horn'), /Invalid/);
+  }, undefined, { tapSound: () => cfg });
 });

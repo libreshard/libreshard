@@ -13,6 +13,7 @@ const { ID: ACTION_ID } = require('./actions');
 const { appLabel, appMatches, exeKey, isSelfApp } = require('./focus/apps');
 const i18n = require('./i18n');
 const { nullLog, once, shortId } = require('./log');
+const { NAMES: TAP_NAMES } = require('./viewer/tap-sounds');
 
 // How long a 'press' is held down. Without it, press and release arrive at the same instant
 // and games that read the keyboard once per frame (Star Citizen, for example) miss it.
@@ -33,6 +34,7 @@ const STEP_GAP_MS = 30; // between a macro's steps, so each one lands before the
 const WAIT_SLICE_MS = 50; // a macro's waits are cut into slices, so pausing stops it at once
 const OPEN_EVERY_MS = 1000; // an "open" action runs at most once a second, so a repeating button can't open 20 windows
 const MAX_FIELD = 64; // length of "shard" and "keys"
+const TAP_WHERE = ['none', 'pc', 'tablet']; // where the sound on tap plays
 const ALLOW_WINDOW_MS = 60000; // how long after a block the tablet may answer "allow here too"
 const FOCUS_POLL_MS = 500; // how often the foreground app is checked while a restricted shard is open or a tablet auto-switches
 // HTTP requests per minute per address. A shard loads all its files at once and a tablet may open
@@ -154,9 +156,13 @@ function cleanCarry(carry) {
 // - opener(open): opens what an "open" action's binding names ({ kind, target, name }) and resolves
 //   { ok } or { ok: false, reason } (main.js: open-targets.js with Electron's shell). Without one,
 //   "open" actions fail.
-// - player: { play(id), stopAll() } for "sound" actions: play resolves { ok } or { ok: false, reason }
-//   ('missing' when the sound left the library); stopAll() when the PC is paused. Without one,
-//   "sound" actions fail.
+// - player: { play(id), tap(sound, { volume, variant }), stopAll() } for "sound" actions and the sound
+//   on tap: play resolves { ok } or { ok: false, reason } ('missing' when the sound left the library);
+//   tap plays a built-in sound (tap-sounds.js) or a library one; stopAll() when the PC is paused.
+//   Without one, "sound" actions fail and taps make no sound.
+// - tapSound(): the sound on tap, set on the PC: { where: 'none' | 'pc' | 'tablet', sound, volume },
+//   sound a built-in name or a library sound's id. Told to tablets on every ok/paired and, after
+//   server.tapSoundChanged(), in a 'tap-sound' message; played here when it's 'pc'.
 // - log: where events and errors go (log.js); by default nowhere. Never device names, IPs or keys typed.
 // The returned server also has releaseAll(), setPaused(on) and isPaused().
 function startServer({
@@ -167,8 +173,18 @@ function startServer({
   fixedUrl = () => null, moveTtlMs = MOVE_TTL_MS, pcId = null,
   confirmTimeoutMs = CONFIRM_TIMEOUT_MS, onShardOpened, layoutModifiers, textInput, opener = async () => ({ ok: false, reason: 'failed' }),
   player = { play: async () => ({ ok: false, reason: 'failed' }), stopAll: () => {} },
+  tapSound = () => null,
 }) {
   const warnOnce = once(log);
+  // The sound on tap as tablets get it: they only play built-in sounds, so a library one is "tap" there
+  const tapForTablets = () => {
+    const g = tapSound() || {};
+    return {
+      where: TAP_WHERE.includes(g.where) ? g.where : 'none',
+      sound: TAP_NAMES.includes(g.sound) ? g.sound : 'tap',
+      volume: typeof g.volume === 'number' && g.volume >= 0 && g.volume <= 1 ? g.volume : 1,
+    };
+  };
   const canAllow = () => (typeof allowAppsFromTablet === 'function' ? allowAppsFromTablet() : allowAppsFromTablet) === true;
   // Text of macros: text-input.js, unless a test passes its own keyboard (and no text input)
   if (textInput === undefined) textInput = keyboard ? null : require('./text-input');
@@ -503,9 +519,26 @@ function startServer({
       return null;
     }
 
+    // The sound on tap, when it plays on the PC: once a press or a 'down' is accepted (a blocked or
+    // denied one makes none; the tablet says why). The button's own choice (a built-in name or
+    // 'none', from the message) wins over the shard's, which wins over the general one. A repeat
+    // after the first press, and an 'up', make none.
+    function tapFeedback(shard, msg) {
+      if (msg.type === 'up' || msg.repeat === true || typeof player.tap !== 'function') return;
+      const g = tapSound();
+      if (!g || g.where !== 'pc') return;
+      const own = msg.tapSound === 'none' || TAP_NAMES.includes(msg.tapSound) ? msg.tapSound : null;
+      const sound = own || store.tapSoundOf?.(shard.id) || g.sound;
+      if (!sound || sound === 'none') return;
+      const variant = msg.gesture === 'long' || msg.gesture === 'double' ? msg.gesture : undefined;
+      Promise.resolve(player.tap(sound, { volume: g.volume, variant }))
+        .then((r) => { if (!r || !r.ok) warnOnce('tap-sound-failed', { reason: (r && r.reason) || 'failed' }); })
+        .catch((e) => warnOnce('tap-sound-failed', { error: e }));
+    }
+
     // A macro runs beside the connection's queue, so the messages behind it (an 'up', above all)
     // aren't held for its whole length; one at a time per connection, another gets 'busy'.
-    async function startMacro(shard, steps) {
+    async function startMacro(shard, steps, msg) {
       if (c.macro) return send({ type: 'error', code: 'busy' });
       const missing = [...new Set(steps.flatMap((st) => (st.keys ? unavailableKeys(st.keys) : [])))];
       if (missing.length) {
@@ -514,6 +547,7 @@ function startServer({
       }
       const block = await frontBlock(shard, '');
       if (block) return send(block);
+      tapFeedback(shard, msg);
       c.macro = runMacro(shard.id, steps)
         .catch((e) => log.error('macro-failed', { shard: shard.id, error: e }))
         .finally(() => { c.macro = null; });
@@ -521,13 +555,14 @@ function startServer({
 
     // "Open": what the user picked on the PC for this action. It runs beside the queue (an app can
     // take a while to start) and at most once a second per action, on every connection together.
-    async function startOpen(shard, actionId, open) {
+    async function startOpen(shard, actionId, open, msg) {
       const key = shard.id + '\n' + actionId;
       const now = Date.now();
       if (now - (lastOpen.get(key) || 0) < OPEN_EVERY_MS) return;
       lastOpen.set(key, now);
       const block = await frontBlock(shard, '', { appsOnly: true });
       if (block) return send(block);
+      tapFeedback(shard, msg);
       Promise.resolve(opener(open)).then((r) => {
         log.info('open', { shard: shard.id, kind: open.kind, ok: !!(r && r.ok), reason: r && !r.ok ? r.reason : undefined });
         if (!r || !r.ok) send({ type: 'error', code: 'open-failed', name: open.name, reason: (r && r.reason) || 'failed' });
@@ -536,9 +571,10 @@ function startServer({
 
     // A sound: the same checks as "open" (no key reaches the window in front). Tapping again while it
     // plays starts it over, in the player; the message rate limit is the only limit needed here.
-    async function startSound(shard, id) {
+    async function startSound(shard, id, msg) {
       const block = await frontBlock(shard, '', { appsOnly: true });
       if (block) return send(block);
+      tapFeedback(shard, msg);
       Promise.resolve(player.play(id)).then((r) => {
         if (!r || !r.ok) {
           log.info('sound-failed', { shard: shard.id, reason: (r && r.reason) || 'failed' });
@@ -590,7 +626,7 @@ function startServer({
       c.session = sessionFor(device.id);
       sessions.get(c.session).conns++;
       clearTimeout(authTimer);
-      send({ type: extra.token ? 'paired' : 'ok', device: { id: device.id, name: device.name }, paused, version: appVersion, session: c.session, fixedUrl: fixedUrl(), shardOrigin: c.shardOrigin, pc: pcId, ...extra });
+      send({ type: extra.token ? 'paired' : 'ok', device: { id: device.id, name: device.name }, paused, version: appVersion, session: c.session, fixedUrl: fixedUrl(), shardOrigin: c.shardOrigin, pc: pcId, tapSound: tapForTablets(), ...extra });
     }
 
     async function pair(msg) {
@@ -751,9 +787,9 @@ function startServer({
         }
         if (!action.binding) return send({ type: 'unbound', shard: msg.shard, action: msg.action });
         // A macro or an "open" runs once, on 'press' or 'down' (its 'up' has nothing to release)
-        if (action.binding.macro) return startMacro(shard, action.binding.macro);
-        if (action.binding.open) return startOpen(shard, msg.action, action.binding.open);
-        if (action.binding.sound) return startSound(shard, action.binding.sound);
+        if (action.binding.macro) return startMacro(shard, action.binding.macro, msg);
+        if (action.binding.open) return startOpen(shard, msg.action, action.binding.open, msg);
+        if (action.binding.sound) return startSound(shard, action.binding.sound, msg);
         combo = action.binding.keys;
       } else {
         combo = normalize(msg.keys);
@@ -779,6 +815,7 @@ function startServer({
       if (msg.type !== 'up') {
         const block = await frontBlock(shard, combo);
         if (block) return send(block);
+        tapFeedback(shard, msg);
       }
 
       try {
@@ -832,6 +869,9 @@ function startServer({
     broadcast({ type: 'paused', value: paused });
   };
   server.isPaused = () => paused;
+
+  // The sound on tap changed on the PC: every tablet hears the new one
+  server.tapSoundChanged = () => broadcast({ type: 'tap-sound', ...tapForTablets() });
 
   // The PC's setting for the This PC panel changed: turned on, it decides at once for the app in front
   server.autoSwitchChanged = () => {

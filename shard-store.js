@@ -15,6 +15,7 @@ const { normalizeApp, appLabel, exeKey } = require('./focus/apps');
 const { resolveValues, checkValues, cleanValue } = require('./shard-settings');
 const { currentSystem, resolveActions, resolveDefault, publicActions, cleanBinding, loadBindings, saveBindings, bindingKey } = require('./actions');
 const { nullLog } = require('./log');
+const { NAMES: TAP_NAMES } = require('./viewer/tap-sounds');
 
 // Where a user shard came from, as saved in shards-state.json: { kind: 'editor' } (saved by the panel
 // editor on this PC), { kind: 'file' } (installed from a file or folder), { kind: 'url', host } or
@@ -35,6 +36,13 @@ function cleanCopiedFrom(c) {
   if (typeof c.id !== 'string' || !/^[a-z0-9-]{1,64}$/.test(c.id)) return null;
   if (c.version !== null && (typeof c.version !== 'string' || !/^[^\u0000-\u001f\u007f]{1,20}$/.test(c.version))) return null;
   return { id: c.id, version: c.version };
+}
+
+// A shard's own sound on tap, as saved in shards-state.json: 'none', a built-in sound or a library
+// sound's id (16 hex digits; whether it's still in the library is checked when it plays). Anything
+// else is null: the general sound.
+function cleanTapSound(v) {
+  return v === 'none' || TAP_NAMES.includes(v) || (typeof v === 'string' && /^[0-9a-f]{16}$/.test(v)) ? v : null;
 }
 
 // The original panel.json a copy was made from is kept as it was, up to this size
@@ -248,6 +256,8 @@ class ShardStore extends EventEmitter {
       description: e.manifest.description, tags: e.manifest.tags || [], apps: e.apps.map(appLabel),
       pending: e.pendingKeys.length > 0 || e.pendingActions.length > 0,
       settings: e.settings, actions: publicActions(e.actions), favorite: this.isFavorite(e.id),
+      // Tablets only play built-in sounds: a library sound here means the general one there
+      ...(TAP_NAMES.includes(this.tapSoundOf(e.id)) || this.tapSoundOf(e.id) === 'none' ? { tapSound: this.tapSoundOf(e.id) } : {}),
     }));
   }
 
@@ -279,6 +289,19 @@ class ShardStore extends EventEmitter {
     this.mustGet(id);
     const st = { ...this.state[id] };
     if (on) st.favorite = true; else delete st.favorite;
+    this.state[id] = st;
+    this.saveState();
+    this.load();
+  }
+
+  // The shard's own sound on tap ('none', a built-in name or a library sound's id), or null for the
+  // general one. Set on the PC (the Actions window); tablets hear of it through shards-changed.
+  tapSoundOf(id) { return cleanTapSound(this.state[id]?.tapSound); }
+  setTapSound(id, value) {
+    this.mustGet(id);
+    if (value !== null && !cleanTapSound(value)) throw new Error('Invalid sound on tap');
+    const st = { ...this.state[id] };
+    if (value === null) delete st.tapSound; else st.tapSound = value;
     this.state[id] = st;
     this.saveState();
     this.load();
@@ -527,14 +550,15 @@ class ShardStore extends EventEmitter {
     this.emit('settings', id, e.settings);
   }
 
-  // Restores what a backup saved for a shard: enabled, favorite, its place in the menu and its settings
-  // values. Values that don't fit the shard's manifest (another version, a hand-edited file) are
+  // Restores what a backup saved for a shard: enabled, favorite, its place in the menu, its sound on
+  // tap and its settings values. Values that don't fit the shard's manifest (another version, a hand-edited file) are
   // dropped one by one instead of failing the whole shard. Never touches key approvals.
-  restoreState(id, { disabled, favorite, position, settings } = {}) {
+  restoreState(id, { disabled, favorite, position, settings, tapSound } = {}) {
     const e = this.mustGet(id);
     const st = { ...this.state[id] };
     if (disabled === true) st.disabled = true; else delete st.disabled;
     if (favorite === true) st.favorite = true; else delete st.favorite;
+    if (cleanTapSound(tapSound)) st.tapSound = tapSound; else delete st.tapSound;
     if (Number.isInteger(position) && position >= 0) st.position = position;
     if (settings && typeof settings === 'object' && !Array.isArray(settings)) {
       const clean = {};

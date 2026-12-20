@@ -399,6 +399,7 @@ function setType(b, type) {
     delete b.hours; delete b.seconds; delete b.duration; delete b.step; delete b.onLong;
     // The note of an imported button says why it had no action: once it has one, it's out of date
     if (type !== 'none') delete b.note;
+    if (!KEYED.includes(type) && type !== 'toggle') delete b.tapSound;
     if (type !== 'toggle') delete b.alt;
     if (KEYED.includes(type)) b.action = keeps ? first : newAction();
     if (type === 'repeat') b.repeat = 100;
@@ -830,6 +831,12 @@ function renderButtonProps(box) {
       S.panel.pages.map((p) => h('option', { value: p.id, selected: b.page === p.id }, p.name)),
       ['back', 'next', 'prev'].map((v) => h('option', { value: v, selected: b.page === v }, t('editor.page.' + v))))));
   } else if (WIDGETS.includes(b.type)) action.push(widgetFields(b));
+  // Its own sound on tap: the shard's (set on the PC), none, or a built-in one
+  if (KEYED.includes(b.type) || b.type === 'toggle') {
+    action.push(field('editor.tapSound', h('select', { onchange: (e) => change(() => { if (e.target.value) b.tapSound = e.target.value; else delete b.tapSound; }) },
+      ['', 'none', 'tap', 'click', 'soft'].map((v) => h('option', { value: v, selected: (b.tapSound || '') === v }, t('editor.tapSound.' + (v || 'shard'))))),
+    t('editor.tapSoundHint')));
+  }
   const typeHint = t('editor.typeHint.' + b.type) + (WIDGETS.includes(b.type) ? ' ' + t('editor.widgetHint') : '');
   fill(box,
     h('div', { class: 'ed-props-head' },

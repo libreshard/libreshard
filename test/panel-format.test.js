@@ -42,10 +42,10 @@ const FULL = {
     {
       id: 'p1', name: 'Main', layout: 'grid',
       buttons: [
-        { id: 'copy', col: 0, row: 0, w: 1, h: 1, type: 'press', action: 'copy', label: 'Copy', labelPos: 'bottom', labelSize: 'm', icon: { kind: 'builtin', name: 'copy' }, color: '#1a3150', textColor: '#e6eef7', bgImage: 'images/0123456789ab.png' },
+        { id: 'copy', col: 0, row: 0, w: 1, h: 1, type: 'press', action: 'copy', tapSound: 'click', label: 'Copy', labelPos: 'bottom', labelSize: 'm', icon: { kind: 'builtin', name: 'copy' }, color: '#1a3150', textColor: '#e6eef7', bgImage: 'images/0123456789ab.png' },
         { id: 'alt', col: 1, row: 0, w: 1, h: 1, type: 'hold', action: 'alt' },
         { id: 'vol', col: 2, row: 0, w: 1, h: 1, type: 'repeat', action: 'vol', repeat: 200, icon: { kind: 'emoji', text: '🔊' } },
-        { id: 'mic', col: 3, row: 0, w: 2, h: 2, type: 'toggle', actions: ['mic-on', 'mic-off'], label: 'Mic on', icon: { kind: 'image', file: 'images/0123456789ab.png', imported: 'streamdeck' }, alt: { label: 'Mic off', color: '#7f1d1d' } },
+        { id: 'mic', col: 3, row: 0, w: 2, h: 2, type: 'toggle', actions: ['mic-on', 'mic-off'], tapSound: 'none', label: 'Mic on', icon: { kind: 'image', file: 'images/0123456789ab.png', imported: 'streamdeck' }, alt: { label: 'Mic off', color: '#7f1d1d' } },
         { id: 'go2', col: 0, row: 1, w: 1, h: 1, type: 'page', page: 'p2', label: 'More' },
         { id: 'clock', col: 1, row: 1, w: 1, h: 1, type: 'clock', hours: 12, seconds: true },
         { id: 'count', col: 2, row: 1, w: 1, h: 1, type: 'counter', step: 5, onLong: 'reset', label: 'Kills' },
@@ -153,6 +153,16 @@ test('a press button can run other actions on a long press and a double tap; oth
   assert.deepEqual(actionLabels(r.panel, es), { tap: 'Mic', long: 'Mic (pulsación larga)', twice: 'Mic (doble toque)', held: 'SHIFT' });
   const bare = { ...r.panel, pages: [{ ...r.panel.pages[0], buttons: [{ ...a, label: undefined }] }] };
   assert.deepEqual(actionLabels(bare, es), { tap: 'F13', long: 'F14', twice: 'Sonido', held: 'SHIFT' }, 'without text: the key, or what kind of action it is');
+});
+
+test('a button that presses can have its own sound on tap, only a built-in one or none', () => {
+  const r = validatePanel(panelWith([
+    btn({ id: 'a', tapSound: 'soft' }),
+    btn({ id: 'b', col: 1, tapSound: '0123456789abcdef' }),
+    btn({ id: 'c', col: 2, type: 'label', label: 'Hi', tapSound: 'tap' }),
+    btn({ id: 'd', col: 3, type: 'hold', tapSound: 'none' }),
+  ]));
+  assert.deepEqual(r.panel.pages[0].buttons.map((b) => b.tapSound), ['soft', undefined, undefined, 'none'], 'never a library sound, never on a label');
 });
 
 test('widgets: clock, timer, stopwatch and counter keep their settings, run no action and get defaults', () => {

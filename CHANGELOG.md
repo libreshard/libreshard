@@ -6,6 +6,15 @@ All notable changes to LibreShard are listed here. The format follows
 
 ## [Unreleased]
 
+### Shards
+
+- **Sound on tap.** Each press can make a short sound to confirm it: on the PC, on the tablet or
+  nowhere (the default). Choose it in **Settings → Sound on tap**, with three built-in sounds or one
+  of your own, and its volume. On the PC it plays once the press is accepted, through the sounds'
+  output; on the tablet it plays at once. A shard can have its own in its **Actions** window, and a
+  button made in the shard editor its own too. A long press and a double tap sound different, a
+  repeating button only sounds on its first press, and nothing sounds while LibreShard is paused.
+
 ## [0.7.1] - 2026-12-20
 
 ### Fixed

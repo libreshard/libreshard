@@ -102,6 +102,7 @@ function connect(mode) {
       $('lock').classList.remove('on');
       $('offline').hidden = true;
       setPaused(m.paused);
+      setTapSound(m.tapSound);
       checkVersion(m.version);
       fixedUrl = fixedOrigin(m.fixedUrl);
       updateMove();
@@ -114,6 +115,7 @@ function connect(mode) {
     }
     if (m.type === 'pending') $('msg').textContent = t('viewer.pending');
     if (m.type === 'paused') setPaused(m.value);
+    if (m.type === 'tap-sound') setTapSound(m);
     if (m.type === 'shards-changed') refreshShards();
     if (m.type === 'settings') onSettings(m.shard, m.values);
     if (m.type === 'actions') onActions(m.shard, m.actions);
@@ -860,6 +862,40 @@ document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') { closePanel(); setDeviceSheet(false); }
 });
 
+/* ---------- Sound on tap ---------- */
+// Set on the PC (Ajustes). "On the tablet": each press sounds here at once, without waiting for the
+// PC, made with Web Audio (tap-sounds.js). Never on the This PC panel: there the PC is the tablet,
+// and "on the PC" covers it. Nothing while the PC is paused.
+const TAP = window.LS_TAP_SOUNDS;
+const tapName = (v) => (v === 'none' || (TAP && TAP.NAMES.includes(v)) ? v : null);
+let tapSound = { where: 'none', sound: 'tap', volume: 1 };
+function setTapSound(v) {
+  if (!v || typeof v !== 'object') return;
+  tapSound = {
+    where: ['none', 'pc', 'tablet'].includes(v.where) ? v.where : 'none',
+    sound: tapName(v.sound) && v.sound !== 'none' ? v.sound : 'tap',
+    volume: typeof v.volume === 'number' && v.volume >= 0 && v.volume <= 1 ? v.volume : 1,
+  };
+}
+// Made on the first sound. Browsers only let a page play after the user touched it; a tap in the
+// shard's frame counts for this page too.
+let audio = null;
+function audioContext() {
+  const AC = window.AudioContext || window.webkitAudioContext;
+  if (!audio && AC) audio = new AC();
+  if (audio && audio.state === 'suspended') audio.resume().catch(() => {});
+  return audio;
+}
+// The button's own sound wins over the shard's, which wins over the general one
+function playTap(d) {
+  if (embedded || tapSound.where !== 'tablet' || !TAP || !$('paused').hidden) return;
+  const s = shards.find((x) => x.id === current);
+  const sound = tapName(d.tapSound) || (s && tapName(s.tapSound)) || tapSound.sound;
+  if (sound === 'none') return;
+  const ctx = audioContext();
+  if (ctx) TAP.play(ctx, sound, { volume: tapSound.volume, variant: d.long === true ? 'long' : d.double === true ? 'double' : undefined });
+}
+
 /* ---------- Shard → PC bridge ---------- */
 const DATA_MAX = 64 * 1024; // limit on the data each shard can save
 const ALARM_MS = 3000;
@@ -904,7 +940,16 @@ window.addEventListener('message', (e) => {
   if (d.t === 'up') held.delete(key);
   // A long press gets a longer pulse: the finger is still down, waiting to feel it
   if (d.t !== 'up' && vibrateOnPress()) navigator.vibrate(d.long === true ? 40 : 15);
-  send({ type: d.t, ...msg });
+  // The sound on tap: here, or on the PC, which needs the button's choice, the gesture and whether
+  // it's a repeat (only a repeating button's first press sounds)
+  const extra = {};
+  if (d.t !== 'up') {
+    if (tapName(d.tapSound)) extra.tapSound = d.tapSound;
+    if (d.long === true || d.double === true) extra.gesture = d.long === true ? 'long' : 'double';
+    if (d.repeat === true) extra.repeat = true;
+    else playTap(d);
+  }
+  send({ type: d.t, ...msg, ...extra });
 });
 
 /* ---------- Moving to the fixed address ---------- */
