@@ -38,6 +38,10 @@ body.editor { height: 100vh; overflow: hidden; }
 .ed-warnings .warnbox { font-size: 13px; padding: 7px 10px; }
 .ed-warnings .warnbox p { margin: 0 0 4px; }
 .ed-warnings .warnbox.import, .ed-warnings .warnbox.copy { background: rgba(34, 211, 238, .08); border: 1px solid rgba(34, 211, 238, .45); }
+/* What an imported profile's Open actions open: one row each, with "Use" and "Leave unassigned" */
+.ed-targets { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 6px; }
+.ed-targets li { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.ed-targets .mono { font-family: ui-monospace, Consolas, monospace; font-size: 12px; overflow-wrap: anywhere; color: var(--muted); }
 .ed-warnings .warnbox p:last-child { margin-bottom: 0; }
 
 /* Properties */

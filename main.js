@@ -1297,7 +1297,7 @@ async function start() {
       return;
     }
     if (imported) {
-      editing = { id: null, meta: imported.meta, panel: imported.panel, images: imported.images, warnings: imported.warnings, imported: { report: imported.report, marks: imported.marks } };
+      editing = { id: null, meta: imported.meta, panel: imported.panel, images: imported.images, warnings: imported.warnings, imported: { report: imported.report, marks: imported.marks, targets: imported.targets || {} } };
     } else if (id) {
       const e = entry(id);
       if (!e.panel) throw new Error('Not a panel');
@@ -1392,10 +1392,14 @@ async function start() {
       for (const b of p.buttons) {
         const m = r.marks[b.id];
         if (m && m.kind === 'none') b.note = t('import.reason.' + m.reason, { detail: m.detail || '' });
+        if (m && m.reason === 'partial') b.note = t('import.reason.partial', { detail: m.detail || '' });
       }
     });
     const v = validatePanel(streamdeck.resolveImages(r.panel, files), { files: new Set(pngs.keys()) });
     if (!v.ok) throw new Error(v.errors.join('\n'));
+    // What the profile's Open actions open, where it's on this PC: the editor lists each one for the
+    // user to use or leave, and saving accepts it like something picked in a dialog
+    for (const p of Object.values(r.targets)) if (p.open && p.open.kind !== 'url') pickedTargets.add(pickKey(p.open));
     const images = {};
     for (const f of imagesOf(v.panel)) images[f] = 'data:image/png;base64,' + pngs.get(f).toString('base64');
     for (const f of [...pngs.keys()]) if (!images[f]) pngs.delete(f);
@@ -1405,7 +1409,7 @@ async function start() {
     });
     openEditor(null, {
       meta: { name: r.name || t('import.defaultName'), icon: '', apps: r.apps.length ? r.apps : undefined },
-      panel: v.panel, images, warnings: v.warnings, pngs, report: r.report, marks: r.marks,
+      panel: v.panel, images, warnings: v.warnings, pngs, report: r.report, marks: r.marks, targets: r.targets,
     });
     return { ok: true };
   }
@@ -1473,15 +1477,16 @@ async function start() {
   editorHandle('editor:sound-play', (id) => (typeof id === 'string' ? soundHost.play(id) : { ok: false }));
   editorHandle('editor:dirty', (on) => { if (editing) editing.dirty = on === true; });
   editorHandle('editor:close', () => { editor.close(); });
-  // What the editor picked for "open" and "sound" actions: { actionId: { open } | { sound } }, only
-  // what this session listed or a dialog returned (or a typed web address), and sounds that exist
+  // What the editor picked for "open" and "sound" actions: { actionId: { open } | { sound } | { none } },
+  // only what this session listed, a dialog returned or an imported profile proposed (or a typed web
+  // address), and sounds that exist. { none: true } leaves the action unassigned on purpose.
   function cleanTargets(raw) {
     if (raw === undefined || raw === null) return {};
     if (typeof raw !== 'object' || Array.isArray(raw) || Object.keys(raw).length > PANEL_LIMITS.actions) throw new Error('Invalid targets');
     const out = {};
     for (const [actionId, b] of Object.entries(raw)) {
       const clean = cleanBinding(b);
-      if (!clean || !(clean.open || clean.sound)) throw new Error('Invalid targets');
+      if (!clean || !(clean.open || clean.sound || clean.none)) throw new Error('Invalid targets');
       if (clean.open && clean.open.kind !== 'url' && !pickedTargets.has(pickKey(clean.open))) throw new Error(t('editor.pickAgain'));
       if (clean.sound && !sounds.has(clean.sound)) throw new Error(t('sound.missing'));
       out[actionId] = clean;
@@ -1529,7 +1534,7 @@ async function start() {
       // What the editor picked to open or play, for actions of that kind
       for (const a of checked.manifest.actions) {
         const b = targets[a.id];
-        if (b && ((a.kind === 'open' && b.open) || (a.kind === 'sound' && b.sound))) store.setBinding(built.manifest.id, a.id, b);
+        if (b && ((a.kind === 'open' && (b.open || b.none)) || (a.kind === 'sound' && (b.sound || b.none)))) store.setBinding(built.manifest.id, a.id, b);
       }
     } catch (e) {
       log.error('panel-save-failed', { shard: built.manifest.id, error: e });

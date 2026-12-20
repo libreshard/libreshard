@@ -415,5 +415,9 @@ it ([how](ai-assistant.md)).
 
 **From a Stream Deck profile:** "Import Stream Deck profile…" in the Shards tab (or dropping a
 `.streamDeckProfile` file on the window) opens a profile exported from the Stream Deck app as a
-new, unsaved shard: pages, folders, labels, images, hotkeys, hotkey switches and media keys. Buttons
-it can't import keep their label and image, marked in the editor with the reason in their note.
+new, unsaved shard: pages, folders, labels, images, hotkeys, hotkey switches and media keys. Text,
+key sequences and Multi Actions become macros, Key Logic's double and long presses the button's
+double tap and long press, and Open and Website actions open the same thing on your PC: the
+import's summary lists each program, file or address, to **Use** or **Leave unassigned** (and pick
+later in **Actions**); one that isn't on this PC starts unassigned. Buttons it can't import keep
+their label and image, marked in the editor with the reason in their note.

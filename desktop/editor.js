@@ -21,7 +21,7 @@ const S = {
   page: 0, sel: null, size: 'landscape', tab: 'button',
   undo: [], redo: [], saved: '', coalesce: null,
   small: [], check: null, loadWarnings: [],
-  imported: null, // { report, marks } after importing a Stream Deck profile, until the first save
+  imported: null, // { report, marks, targets } after importing a Stream Deck profile, until the first save
   copyOf: null, // { name, version, kind } while editing someone else's panel, until the first save
   capture: null, // { done(combo) } while capturing a key
   custom: {}, // what the user chose on this PC for this panel's actions: { actionId: value }
@@ -136,9 +136,13 @@ const actionName = (a) => a.label || autoName(a) || t('editor.actionUnnamed');
 // picked in this session or before on this PC (`custom`)
 const kindOf = (a) => (a.kind === 'open' || a.kind === 'sound' ? a.kind : a.default && a.default.macro ? 'macro' : 'keys');
 const soundName = (id) => (S.sounds.find((x) => x.id === id) || {}).name || '';
+// { none: true } (here or in the Actions window): left unassigned on purpose, to pick later
 function targetOf(a) {
   const picked = S.targets[a.id];
   const custom = S.custom[a.id];
+  if ((a.kind === 'open' || a.kind === 'sound') && ((picked && picked.none) || (!picked && custom && custom.none))) {
+    return { name: t('editor.unassigned'), none: true };
+  }
   if (a.kind === 'open') {
     if (picked && picked.open) return { name: picked.open.name || picked.open.target, detail: picked.open.target };
     if (custom && custom.open) return { name: custom.open };
@@ -981,8 +985,10 @@ function actionBody(a, kind, picking, slot) {
   const target = targetOf(a);
   return h('div', { class: 'ed-prop' },
     h('div', { class: 'ed-keyrow' },
-      h('span', { class: 'key' + (target ? '' : ' empty') }, target ? (kind === 'open' ? '↗ ' : '♪ ') + target.name : t('actions.noneOpen')),
-      h('button', { class: 'btn small', onclick: () => openPicker(a, kind) }, t(kind === 'open' ? 'actions.open' : 'actions.sound'))),
+      h('span', { class: 'key' + (target && !target.none ? '' : ' empty') }, target ? (kind === 'open' ? '↗ ' : '♪ ') + target.name : t('actions.noneOpen')),
+      h('button', { class: 'btn small', onclick: () => openPicker(a, kind) }, t(kind === 'open' ? 'actions.open' : 'actions.sound')),
+      // Saving without one, to pick it later in the Actions window
+      target && target.none ? null : h('button', { class: 'btn small', onclick: () => change(() => { S.targets[a.id] = { none: true }; }) }, t('import.leave'))),
     target && target.detail ? h('div', { class: 'hint small macro-sum' }, target.detail) : null,
     h('div', { class: 'hint small' }, t('editor.targetHint')));
 }
@@ -1131,13 +1137,38 @@ const reasonList = (counts) => Object.entries(counts).map(([r, n]) => `${n} × $
 function importSummary() {
   const r = S.imported.report;
   const lines = [t('import.summary', { imported: r.imported, total: r.buttons })];
+  const opens = importTargets();
   if (Object.keys(r.notImported).length) lines.push(t('import.notImported', { list: reasonList(r.notImported) }));
   const check = { ...r.adapted };
   if (r.review) check.review = r.review;
   if (Object.keys(check).length) lines.push(t('import.toCheck', { list: reasonList(check) }));
   if (r.dials) lines.push(t('import.dials', { count: r.dials }));
   if (r.missingPages) lines.push(t('import.missingPages', { count: r.missingPages }));
-  return h('div', { class: 'warnbox import' }, lines.map((l) => h('p', null, l)));
+  return h('div', { class: 'warnbox import' }, lines.map((l) => h('p', null, l)), opens);
+}
+
+// What the profile's Open and Website actions open, one by one: "Use" assigns it on this PC, "Leave
+// unassigned" saves the action without one (to pick in Actions later). Until then the button counts
+// as incomplete. One that isn't on this PC starts unassigned.
+function importTargets() {
+  const list = S.panel.actions.filter((a) => a.kind === 'open' && S.imported.targets && S.imported.targets[a.id]);
+  if (!list.length) return null;
+  return [
+    h('p', null, t('import.targets')),
+    h('ul', { class: 'ed-targets' }, list.map((a) => {
+      const p = S.imported.targets[a.id];
+      const picked = S.targets[a.id];
+      const used = !!(picked && p.open && picked.open && picked.open.target === p.open.target);
+      const left = !!(picked && picked.none);
+      return h('li', null,
+        h('div', null, h('b', null, actionName(a)), ' ', h('span', { class: 'mono' }, p.open ? p.open.target : p.path)),
+        p.open
+          ? h('div', { class: 'row' },
+            h('button', { class: 'btn small' + (used ? ' primary' : ''), 'aria-pressed': String(used), onclick: () => change(() => { S.targets[a.id] = { open: p.open }; }) }, t('import.use')),
+            h('button', { class: 'btn small' + (left ? ' primary' : ''), 'aria-pressed': String(left), onclick: () => change(() => { S.targets[a.id] = { none: true }; }) }, t('import.leave')))
+          : h('div', { class: 'hint small' }, t('import.missing.' + p.missing)));
+    })),
+  ];
 }
 
 /* ---------- Saving and closing ---------- */
@@ -1158,7 +1189,7 @@ async function save() {
   const targets = {};
   for (const a of S.panel.actions) {
     const b = S.targets[a.id];
-    if (b && ((a.kind === 'open' && b.open) || (a.kind === 'sound' && b.sound))) targets[a.id] = b;
+    if (b && ((a.kind === 'open' && (b.open || b.none)) || (a.kind === 'sound' && (b.sound || b.none)))) targets[a.id] = b;
   }
   const r = await api.save(S.panel, S.meta, targets);
   if (!r || r.ok === false) { toast(((r && r.errors) || [t('error.generic')]).join('\n'), true); return; }
@@ -1242,6 +1273,10 @@ async function start() {
   S.images = init.images || {};
   S.loadWarnings = init.warnings || [];
   S.imported = init.imported || null;
+  // An imported Open action whose target isn't on this PC starts unassigned
+  if (S.imported && S.imported.targets) {
+    for (const [id, p] of Object.entries(S.imported.targets)) if (!p.open) S.targets[id] = { none: true };
+  }
   S.copyOf = init.copyOf || null;
   S.custom = init.custom || {};
   for (const id of Object.keys(S.custom)) S.actionIds.add(id);
