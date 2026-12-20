@@ -1,8 +1,16 @@
 // Injected into every shard. It never talks to the PC directly: it only messages the viewer.
 (() => {
   const post = (msg) => parent.postMessage(Object.assign({ __shard: true }, msg), '*');
-  const send = (t, keys) => post({ t, keys });
-  const sendAction = (t, action) => post({ t, action: String(action) });
+  // opts.tapSound: the button's own sound on tap ('none', 'tap', 'click' or 'soft'; the viewer and the
+  // PC check it). opts.repeat: a repeating button's later presses, which make no sound.
+  const extra = (opts) => {
+    const o = {};
+    if (opts && typeof opts.tapSound === 'string') o.tapSound = opts.tapSound;
+    if (opts && opts.repeat === true) o.repeat = true;
+    return o;
+  };
+  const send = (t, keys, opts) => post(Object.assign({ t, keys }, extra(opts)));
+  const sendAction = (t, action, opts) => post(Object.assign({ t, action: String(action) }, extra(opts)));
 
   // The viewer's replies to Shard.load(), Shard.settings() and Shard.actions(), and settings or
   // action keys changed on the PC
@@ -77,8 +85,8 @@
     cornerSize, // and its size in px
     t,
     translate,
-    press: (k) => send('press', k),
-    hold: (k) => send('down', k),
+    press: (k, opts) => send('press', k, opts),
+    hold: (k, opts) => send('down', k, opts),
     release: (k) => send('up', k),
     // The shard's own data (JSON, max 64 KB), stored by the viewer on the tablet.
     // load() returns a promise with the saved data or null.
@@ -89,8 +97,9 @@
     settings: () => ask({ t: 'settings' }, {}, (v) => v || {}),
     onSettings: (cb) => { if (typeof cb === 'function') listeners.settings.push(cb); },
     // Named actions declared in the manifest: the PC decides which keys each one presses
-    action: (id) => sendAction('press', id),
-    actionDown: (id) => sendAction('down', id),
+    // opts (press, hold, action, actionDown): { tapSound } for this press's sound on tap
+    action: (id, opts) => sendAction('press', id, opts),
+    actionDown: (id, opts) => sendAction('down', id, opts),
     actionUp: (id) => sendAction('up', id),
     // The keys of each action right now, as { id: { keys: 'ctrl+f13' } }, or null for an action
     // that presses nothing (unassigned, or waiting for approval). onActions(cb) calls cb when they change.
@@ -106,7 +115,9 @@
   // A button presses keys (data-key) or an action (data-action, which wins if it has both)
   const TAP = '[data-key],[data-action]';
   const isTap = (el) => el.hasAttribute('data-key') || el.hasAttribute('data-action');
-  const tap = (el) => (el.hasAttribute('data-action') ? Shard.action(el.dataset.action) : Shard.press(el.dataset.key));
+  // data-tap-sound: the button's own sound on tap ('none', 'tap', 'click' or 'soft')
+  const own = (el, more) => Object.assign(el.dataset.tapSound ? { tapSound: el.dataset.tapSound } : {}, more);
+  const tap = (el, more) => (el.hasAttribute('data-action') ? Shard.action(el.dataset.action, own(el, more)) : Shard.press(el.dataset.key, own(el, more)));
 
   // Gestures (0.7.0) on a button that presses, or on one that only has gestures:
   // data-long-action / data-long-key when the finger stays LONG_MS on it, and data-double-action /
@@ -135,12 +146,12 @@
     }
     return { long, double };
   }
-  // One press of a gesture's action or keys (the action wins). A long press says so, so the viewer
-  // can mark it with a longer pulse.
+  // One press of a gesture's action or keys (the action wins). It says which gesture, so the viewer
+  // can mark it with a longer pulse or another sound.
   function pressGesture(el, g) {
     const msg = el.hasAttribute(`data-${g}-action`) ? { t: 'press', action: String(el.dataset[g + 'Action']) } : { t: 'press', keys: el.dataset[g + 'Key'] };
-    if (g === 'long') msg.long = true;
-    post(msg);
+    msg[g] = true;
+    post(Object.assign(msg, extra(own(el))));
   }
 
   // A tap: pressed at once, or, on a button with a double tap, after DOUBLE_MS unless a second comes
@@ -236,8 +247,9 @@
     stopRepeat();
     try { el.setPointerCapture(e.pointerId); } catch {}
     const every = Math.min(1000, Math.max(50, parseInt(el.dataset.repeat, 10) || 100));
-    const fire = () => tap(el);
-    fire();
+    // Only the first press makes the sound on tap
+    const fire = () => tap(el, { repeat: true });
+    tap(el);
     repeat = { el, pointer: e.pointerId };
     repeat.timer = setTimeout(() => { if (repeat) repeat.interval = setInterval(fire, every); }, 400);
   });
@@ -257,7 +269,7 @@
     if (!el) return;
     // Capture the pointer: pointerup reaches this button even if the finger or mouse leaves it
     try { el.setPointerCapture(e.pointerId); } catch {}
-    if (el.hasAttribute('data-action-hold')) Shard.actionDown(el.dataset.actionHold); else Shard.hold(el.dataset.hold);
+    if (el.hasAttribute('data-action-hold')) Shard.actionDown(el.dataset.actionHold, own(el)); else Shard.hold(el.dataset.hold, own(el));
   });
   const up = (e) => {
     const el = e.target.closest(HOLD);

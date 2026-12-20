@@ -29,6 +29,7 @@ const { conflicts: actionConflicts, bindingKeys, bindingTypes, currentSystem, cl
 const { listApps, openTarget } = require('./open-targets');
 const { SoundLibrary, checkFile: checkSoundFile, cleanName: cleanSoundName, LIMITS: SOUND_LIMITS } = require('./sounds');
 const { createSoundHost } = require('./sound-host');
+const { NAMES: TAP_SOUNDS } = require('./viewer/tap-sounds');
 const { spawn } = require('child_process');
 const { createHotkeys } = require('./hotkeys');
 const { createLog, nullLog, shortId } = require('./log');
@@ -88,6 +89,11 @@ const SETTINGS = {
   // Where sounds play: an output's id from the sound window, '' for the system's default. Local:
   // ids are only good on this PC, so a backup leaves it out
   soundOutput: { default: '', local: true, valid: (v) => typeof v === 'string' && v.length <= 200 },
+  // The sound on tap: where it plays (nowhere, on the PC or on the tablet), which one (a built-in
+  // sound or a library sound's id; a missing one plays "tap") and how loud
+  tapSoundWhere: { default: 'none', valid: (v) => ['none', 'pc', 'tablet'].includes(v) },
+  tapSound: { default: 'tap', valid: (v) => TAP_SOUNDS.includes(v) || (typeof v === 'string' && /^[0-9a-f]{16}$/.test(v)) },
+  tapSoundVolume: { default: 0.6, valid: (v) => typeof v === 'number' && v >= 0 && v <= 1 },
   // A new version the user chose to ignore; its notice doesn't come back, a later version's does
   updateDismissed: { default: null, internal: true, valid: (v) => v === null || !!updates.parseVersion(v) },
   // The one-time "support LibreShard" notice: on how many days shards were used (counted on this PC,
@@ -340,7 +346,8 @@ async function start() {
       // "Open" actions: what the user picked in this window, checked again right before opening
       opener: (open) => openTarget(open, { shell, spawn }),
       // "Sound" actions: a library sound, by id; pausing the PC silences them all
-      player: { play: (id) => soundHost.play(id), stopAll: () => soundHost.stopAll() },
+      player: { play: (id) => soundHost.play(id), tap: (sound, opts) => soundHost.tap(sound, opts), stopAll: () => soundHost.stopAll() },
+      tapSound: () => ({ where: cfg.tapSoundWhere, sound: cfg.tapSound, volume: cfg.tapSoundVolume }),
       log,
     });
   } catch (e) {
@@ -426,7 +433,7 @@ async function start() {
         icon: e.manifest.icon, description: e.manifest.description, tags: e.manifest.tags || [], keys: e.manifest.keys,
         bundled: e.bundled, linked: e.linked, enabled: e.enabled, apps: e.apps.map(appLabel),
         appEntries: await withIcons(e.apps), customApps: e.customApps, suggestedApps: e.suggestedApps,
-        settings: e.settings, favorite: store.isFavorite(e.id), panel: e.panel,
+        settings: e.settings, favorite: store.isFavorite(e.id), tapSound: store.tapSoundOf(e.id), panel: e.panel,
         ownPanel: e.panel && isOwnPanel(store.sourceOf(e.id)), copyOf: copyOfState(e.id),
         settingsSchema: e.manifest.settings.map((item) => ({
           ...item,
@@ -451,6 +458,7 @@ async function start() {
         allowAppsFromTablet: cfg.allowAppsFromTablet, language: cfg.language,
         closeToTray: cfg.closeToTray, openAtLogin: cfg.openAtLogin, panelAlwaysOnTop: cfg.panelAlwaysOnTop, panelAutoSwitch: cfg.panelAutoSwitch,
         checkUpdates: cfg.checkUpdates, soundOutput: cfg.soundOutput,
+        tapSoundWhere: cfg.tapSoundWhere, tapSound: cfg.tapSound, tapSoundVolume: cfg.tapSoundVolume,
       },
       sounds: { list: sounds.list(), total: sounds.totalBytes(), max: SOUND_LIMITS.totalBytes, fileMax: SOUND_LIMITS.fileBytes, seconds: SOUND_LIMITS.seconds },
     };
@@ -686,6 +694,7 @@ async function start() {
     if (key === 'panelAlwaysOnTop' && panel) panel.setAlwaysOnTop(value, PANEL_TOP_LEVEL);
     if (key === 'panelAutoSwitch') server.autoSwitchChanged();
     if (key === 'soundOutput') soundHost.setSink(value);
+    if (key.startsWith('tapSound')) server.tapSoundChanged();
     push();
   }
   handle('settings:set', applySetting);
@@ -1124,6 +1133,9 @@ async function start() {
   });
   // Try it from the PC window: the same window and output the tablets use
   handle('sounds:play', (id) => (typeof id === 'string' ? soundHost.play(id) : { ok: false }));
+  // Trying a sound on tap in Ajustes: on the PC, whatever "where" says
+  handle('sounds:tap', (sound, volume) => (typeof sound === 'string' && typeof volume === 'number' && volume >= 0 && volume <= 1
+    ? soundHost.tap(sound, { volume }) : { ok: false }));
   handle('sounds:stop', () => { soundHost.stopAll(); });
   handle('sounds:outputs', () => soundHost.outputs());
 
@@ -1197,6 +1209,11 @@ async function start() {
   handle('shard:reset-apps', (id) => { store.resetRule(entry(id).id); });
   handle('shard:settings', (id, values) => { store.setSettings(entry(id).id, values); });
   handle('shard:favorite', (id, on) => { store.setFavorite(entry(id).id, on === true); });
+  // The shard's own sound on tap: null (the general one), 'none', a built-in sound or a library sound
+  handle('shard:tap-sound', (id, value) => {
+    if (value !== null && value !== 'none' && !TAP_SOUNDS.includes(value) && !sounds.has(value)) throw new Error('Unknown sound');
+    store.setTapSound(entry(id).id, value);
+  });
   handle('shard:move', (id, direction) => { store.move(entry(id).id, direction); });
   handle('shard:reset-settings', (id) => { store.resetSettings(entry(id).id); });
   // Any shard the user installed (not bundled, not a development link) as a .libreshard to share:

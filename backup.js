@@ -1,11 +1,11 @@
 // Backups: settings, app rules, each shard's state and the shards the user installed, in one zip.
 //
 // What goes in: config.json (minus internal values such as the panel's position), app-rules.json,
-// the keys the user picked for shards' actions (action-bindings.json),
-// and per shard whether it's enabled, a favorite, its place in the menu and its settings values,
-// plus the files of every shard the user installed (not bundled ones, not development links), where
-// each came from (`origins`: its source and, for a copy of someone else's panel, the shard and version
-// it was made from) and the original panel.json of each copy (originals/<id>.json).
+// the keys the user picked for shards' actions (action-bindings.json), and per shard whether it's
+// enabled, a favorite, its place in the menu, its sound on tap and its settings values, plus the
+// files of every shard the user installed (not bundled ones, not development links), where each came
+// from (`origins`: its source and, for a copy of someone else's panel, the shard and version it was
+// made from) and the original panel.json of each copy (originals/<id>.json).
 // What never goes in: paired devices (their tokens belong to that PC), key approvals (an imported
 // shard always goes through the install review again), the log, and what the tablets store.
 // The keys picked for actions need no approval once applied, so the import summary lists each one
@@ -36,6 +36,7 @@ function shardState(st = {}) {
   const out = {};
   if (st.disabled) out.disabled = true;
   if (st.favorite) out.favorite = true;
+  if (typeof st.tapSound === 'string') out.tapSound = st.tapSound;
   if (Number.isInteger(st.position)) out.position = st.position;
   if (st.settings && typeof st.settings === 'object') out.settings = st.settings;
   return out;
@@ -107,6 +108,7 @@ function checkBackup(raw, settings) {
     const s = {};
     if (v.disabled === true) s.disabled = true;
     if (v.favorite === true) s.favorite = true;
+    if (typeof v.tapSound === 'string' && v.tapSound.length <= 16) s.tapSound = v.tapSound; // checked when applied
     if (Number.isInteger(v.position) && v.position >= 0 && v.position < 10000) s.position = v.position;
     if (plainObject(v.settings)) s.settings = v.settings; // checked against the manifest when applied
     shards[id] = s;

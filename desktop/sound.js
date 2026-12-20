@@ -1,11 +1,13 @@
 // Plays the library's sounds (see sound-host.js for the messages). Each sound is decoded once and
 // kept; tapping one that is playing starts it again; at most MAX_PLAYING sounds at once (the oldest
-// stops); "stop-all" (the PC was paused) silences everything.
+// stops); "stop-all" (the PC was paused) silences everything. "synth" plays a built-in sound on tap
+// (viewer/tap-sounds.js), made on the spot, so it needs no loading.
 //
-// createPlayer() only needs an AudioContext, so test/sounds.test.js runs it with a fake one.
+// createPlayer() only needs an AudioContext (and the tap sounds), so test/sounds.test.js runs it with
+// fake ones.
 const MAX_PLAYING = 4;
 
-function createPlayer(ctx, max = MAX_PLAYING) {
+function createPlayer(ctx, max = MAX_PLAYING, tapSounds = null) {
   const buffers = new Map(); // id → AudioBuffer
   let playing = []; // [{ id, src }], oldest first
 
@@ -53,6 +55,11 @@ function createPlayer(ctx, max = MAX_PLAYING) {
         buffers.set(m.id, await ctx.decodeAudioData(arrayBuffer(m.data)));
         return { ok: true };
       case 'play': return play(m.id, m.volume);
+      case 'synth': {
+        if (!tapSounds) return { ok: false };
+        if (ctx.state !== 'running') await ctx.resume();
+        return { ok: tapSounds.play(ctx, m.name, { volume: m.volume, variant: m.variant }) };
+      }
       case 'forget':
         for (const p of playing.filter((x) => x.id === m.id)) stop(p);
         buffers.delete(m.id);
@@ -75,7 +82,7 @@ function createPlayer(ctx, max = MAX_PLAYING) {
 }
 
 if (typeof window !== 'undefined' && window.soundHost) {
-  const player = createPlayer(new AudioContext());
+  const player = createPlayer(new AudioContext(), MAX_PLAYING, window.LS_TAP_SOUNDS || null);
   window.soundHost.onMessage(async (m) => {
     let r;
     try { r = await player.handle(m, navigator.mediaDevices); } catch { r = { ok: false }; }

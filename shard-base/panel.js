@@ -417,6 +417,8 @@
       else if (b.type === 'repeat') { el.dataset.action = action; el.dataset.repeat = String(b.repeat); }
       else if (b.type === 'toggle') el.dataset.actionLabel = action;
       else if (b.type === 'none') el.setAttribute('aria-disabled', 'true');
+      // Its own sound on tap, read by the shard API (a toggle passes it itself)
+      if (b.tapSound && b.type !== 'toggle') el.dataset.tapSound = b.tapSound;
       content(el, look, imageUrl);
       if (widget) {
         // The time or count, under the label (over it when the label goes at the bottom)
@@ -437,7 +439,7 @@
         el.addEventListener('click', (e) => {
           if (afterSwipe(e)) return;
           const on = !!saved.toggles[b.id];
-          if (window.Shard) Shard.action(b.actions[on ? 1 : 0]);
+          if (window.Shard) Shard.action(b.actions[on ? 1 : 0], b.tapSound ? { tapSound: b.tapSound } : undefined);
           if (on) delete saved.toggles[b.id]; else saved.toggles[b.id] = 1;
           remember();
           el.replaceWith(button(b));

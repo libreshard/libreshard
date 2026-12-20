@@ -256,3 +256,41 @@ test('a second finger gets the gestures too, and the browser menu never opens on
   menu(button({ 'data-key': 'f1' }));
   assert.equal(prevented, 1);
 });
+
+test('a button\'s own sound on tap goes with its press, its hold and its gestures', () => {
+  const g = gestures();
+  g.click(button({ 'data-action': 'mute', 'data-tap-sound': 'soft' }));
+  const hold = button({ 'data-action-hold': 'talk', 'data-tap-sound': 'none' });
+  g.down(hold);
+  g.up(hold);
+  const twice = button({ 'data-action': 'one', 'data-double-action': 'two', 'data-tap-sound': 'click' });
+  g.tapOn(twice);
+  g.tapOn(twice);
+  const long = button({ 'data-key': 'f1', 'data-long-key': 'f2' });
+  g.down(long);
+  g.clock.advance(500);
+  g.up(long);
+  g.click(long);
+  g.Shard.action('x', { tapSound: 'tap', other: 1 });
+  const pick = ({ t, action, keys, tapSound, long: l, double, repeat }) => ({ t, what: action || keys, tapSound, long: l, double, repeat });
+  assert.deepEqual(g.posted.map(pick), [
+    { t: 'press', what: 'mute', tapSound: 'soft', long: undefined, double: undefined, repeat: undefined },
+    { t: 'down', what: 'talk', tapSound: 'none', long: undefined, double: undefined, repeat: undefined },
+    { t: 'up', what: 'talk', tapSound: undefined, long: undefined, double: undefined, repeat: undefined },
+    { t: 'press', what: 'two', tapSound: 'click', long: undefined, double: true, repeat: undefined },
+    { t: 'press', what: 'f2', tapSound: undefined, long: true, double: undefined, repeat: undefined },
+    { t: 'press', what: 'x', tapSound: 'tap', long: undefined, double: undefined, repeat: undefined },
+  ]);
+});
+
+test('a repeating button\'s first press makes the sound; the ones that follow carry repeat', () => {
+  let interval = null;
+  const live = loadLive({ setInterval: (fn) => { interval = fn; return 1; }, clearInterval() {}, setTimeout: (fn) => { fn(); return 1; } });
+  const el = button({ 'data-action': 'vol', 'data-repeat': '100', 'data-tap-sound': 'tap' });
+  live.fire('pointerdown', { target: el, pointerId: 1, isPrimary: true });
+  interval();
+  interval();
+  assert.deepEqual(live.posted.map(({ action, tapSound, repeat }) => [action, tapSound, repeat]), [
+    ['vol', 'tap', undefined], ['vol', 'tap', true], ['vol', 'tap', true],
+  ]);
+});

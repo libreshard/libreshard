@@ -43,7 +43,7 @@ test('a backup holds settings, rules, shard states and installed shards, and rea
   const a = pc();
   a.store.approve('mine');
   a.store.restoreState('mine', { favorite: true, position: 3, settings: { mode: 'b' } });
-  a.store.restoreState('media', { disabled: true });
+  a.store.restoreState('media', { disabled: true, tapSound: 'soft' });
   const rules = { mine: { mode: 'only', apps: [{ exe: 'game.exe' }] } };
   const zip = createBackup({
     appVersion: '0.3.0', config: { port: 7900, confirmDevices: true, language: 'es' }, rules,
@@ -57,7 +57,7 @@ test('a backup holds settings, rules, shard states and installed shards, and rea
     assert.ok(r.ok, r.errors && r.errors.join());
     assert.deepEqual(r.data.config, { port: 7900, confirmDevices: true, language: 'es' });
     assert.deepEqual(r.data.appRules, { mine: { mode: 'only', apps: cleanRule(rules.mine).apps } });
-    assert.deepEqual(r.data.shards, { mine: { favorite: true, position: 3, settings: { mode: 'b' } }, media: { disabled: true } });
+    assert.deepEqual(r.data.shards, { mine: { favorite: true, position: 3, settings: { mode: 'b' } }, media: { disabled: true, tapSound: 'soft' } });
     assert.deepEqual(r.data.installed, ['mine'], 'only the shards the user installed, never bundled ones');
     assert.equal(r.data.appVersion, '0.3.0');
     assert.equal(r.data.createdAt, '2026-11-12T10:00:00.000Z');
@@ -92,7 +92,7 @@ test('reading trusts nothing: unknown, internal or invalid values are dropped', 
     app: 'LibreShard', format: 1, appVersion: 'x'.repeat(100), createdAt: 'yesterday',
     config: { port: 80, confirmDevices: 'yes', language: 'en', panelBounds: { x: 1 }, devices: [{ token: 'x' }], approved: ['f13'] },
     appRules: { mine: { mode: 'only', apps: ['notepad'] }, '../evil': { mode: 'any' }, bad: { mode: 'sometimes' } },
-    shards: { mine: { disabled: 'no', favorite: true, position: -1, settings: { mode: 'b' }, approved: ['ctrl+alt+del'] }, 'Bad Id': {} },
+    shards: { mine: { disabled: 'no', favorite: true, position: -1, settings: { mode: 'b' }, approved: ['ctrl+alt+del'], tapSound: 'x'.repeat(40) }, 'Bad Id': {} },
     installed: ['mine', '../../etc', 42, 'mine'],
   }, SETTINGS);
   assert.ok(r.ok);
@@ -198,8 +198,13 @@ test('restoring a shard state drops settings its manifest does not accept, and n
     assert.deepEqual(a.store.get('mine').settings, { mode: 'a', on: false });
     assert.equal(a.store.isFavorite('mine'), true);
     assert.equal(a.store.get('mine').allowed.size, 0);
+    a.store.restoreState('mine', { tapSound: 'horn' });
+    assert.equal(a.store.tapSoundOf('mine'), null, 'a sound on tap that is neither built in nor a library id');
+    a.store.restoreState('mine', { tapSound: '0123456789abcdef' });
+    assert.equal(a.store.tapSoundOf('mine'), '0123456789abcdef');
     a.store.restoreState('mine', {});
     assert.equal(a.store.isFavorite('mine'), false);
+    assert.equal(a.store.tapSoundOf('mine'), null);
   } finally {
     a.cleanup();
   }

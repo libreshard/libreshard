@@ -42,6 +42,8 @@ const TYPES = ['press', 'hold', 'repeat', 'toggle', 'page', 'label', 'none', ...
 const KEYED = new Set(['press', 'hold', 'repeat']);
 const PAGE_TARGETS = ['back', 'next', 'prev'];
 const LABEL_POS = ['top', 'middle', 'bottom'];
+// A button's own sound on tap: none, or a built-in one (never a library sound: those are the PC's)
+const TAP_SOUNDS = ['none', 'tap', 'click', 'soft'];
 const SIZES = ['s', 'm', 'l'];
 const THEMES = ['libreshard', 'light', 'contrast', 'oled', 'keys'];
 const SPACING = ['compact', 'normal', 'wide'];
@@ -242,6 +244,7 @@ function cleanButton(raw, ctx) {
     if (raw.onLong === 'reset') b.onLong = 'reset';
   }
 
+  if (KEYED.has(b.type) || b.type === 'toggle') b.tapSound = oneOf(TAP_SOUNDS, raw.tapSound);
   Object.assign(b, cleanLook(raw, files));
   b.labelPos = oneOf(LABEL_POS, raw.labelPos);
   b.labelSize = oneOf(SIZES, raw.labelSize);

@@ -802,6 +802,11 @@ function drawActions() {
     h('div', { class: 'label' }, t('actions.title')),
     h('h3', null, shard.name || shard.id),
     h('div', { class: 'hint small' }, t('actions.hint')),
+    h('div', { class: 'setting' },
+      h('div', { class: 'grow' }, h('label', { for: 'actions-tap' }, t('tap.shard')),
+        h('div', { class: 'hint small' }, t(state.settings.tapSoundWhere === 'none' ? 'tap.shardOffHint' : 'tap.shardHint'))),
+      h('select', { id: 'actions-tap', onchange: (e) => call(api.setShardTapSound, v.id, e.target.value || null) },
+        tapSoundOptions(shard.tapSound || '', [['', t('tap.general')], ['none', t('tap.none')]]))),
     shard.pendingActions.length ? h('div', { class: 'warnbox warn' }, t('actions.pending', { count: shard.pendingActions.length }), ' ',
       h('button', { class: 'btn small', onclick: () => { closeActions(); review(approvalView(shard), 'approve'); } }, t('shards.review'))) : null,
     many ? h('div', { class: 'row' }, search, filter) : null,
@@ -1048,6 +1053,7 @@ function renderSettings() {
     state.platform === 'linux' ? null : toggle('panelAlwaysOnTop', t('settings.panelAlwaysOnTop'), t('settings.panelAlwaysOnTopHint')),
     toggle('panelAutoSwitch', t('settings.panelAutoSwitch'), t('settings.panelAutoSwitchHint')),
     toggle('allowPublicNetworks', t('settings.publicNetworks'), t('settings.publicNetworksHint')),
+    renderTapSound(),
     renderSounds(),
     h('h2', null, t('settings.folders')),
     h('div', { class: 'row' },
@@ -1121,6 +1127,51 @@ function renderSounds() {
   ];
 }
 
+/* ---------- Sound on tap ---------- */
+
+const TAP_SOUNDS = ['tap', 'click', 'soft'];
+// The choices for a sound on tap: the built-in ones, then the library's. `current` stays listed (as
+// "missing") if it left the library; `first` are extra options at the top ([value, text]).
+function tapSoundOptions(current, first = []) {
+  const lib = (state.sounds && state.sounds.list) || [];
+  const known = TAP_SOUNDS.includes(current) || lib.some((x) => x.id === current) || first.some(([v]) => v === current);
+  return [
+    ...first.map(([value, text]) => h('option', { value, selected: current === value }, text)),
+    ...TAP_SOUNDS.map((n) => h('option', { value: n, selected: current === n }, t('tap.sound.' + n))),
+    lib.length ? h('optgroup', { label: t('tap.library') }, lib.map((x) => h('option', { value: x.id, selected: current === x.id }, x.name))) : null,
+    !known && current ? h('option', { value: current, selected: true }, t('sound.missing')) : null,
+  ];
+}
+
+// Ajustes → Sound on tap: where it plays (nowhere by default), which sound and how loud, and a way to
+// try it here on the PC
+function renderTapSound() {
+  const S = state.settings;
+  const where = S.tapSoundWhere || 'none';
+  const tryIt = async () => {
+    const r = await api.tryTapSound(S.tapSound, S.tapSoundVolume).catch(() => null);
+    if (!r || !r.ok) toast(t('sound.playFailed'), true);
+  };
+  return [
+    h('h2', null, t('tap.title')),
+    h('p', { class: 'hint small' }, t('tap.hint')),
+    h('div', { class: 'setting' },
+      h('div', { class: 'grow' }, h('label', { for: 'set-tapSoundWhere' }, t('tap.where')),
+        h('div', { class: 'hint small' }, t('tap.where.' + where + 'Hint'))),
+      h('select', { id: 'set-tapSoundWhere', onchange: (e) => call(api.setSetting, 'tapSoundWhere', e.target.value) },
+        ['none', 'pc', 'tablet'].map((w) => h('option', { value: w, selected: where === w }, t('tap.where.' + w))))),
+    where === 'none' ? null : h('div', { class: 'setting' },
+      h('div', { class: 'grow' }, h('label', { for: 'set-tapSound' }, t('tap.sound')),
+        where === 'tablet' ? h('div', { class: 'hint small' }, t('tap.soundTabletHint')) : null),
+      h('select', { id: 'set-tapSound', onchange: (e) => call(api.setSetting, 'tapSound', e.target.value) }, tapSoundOptions(S.tapSound)),
+      h('button', { class: 'btn small', 'aria-label': t('tap.try'), title: t('tap.try'), onclick: tryIt }, '▶')),
+    where === 'none' ? null : h('div', { class: 'setting' },
+      h('div', { class: 'grow' }, h('label', { for: 'set-tapSoundVolume' }, t('sound.volume'))),
+      h('input', { id: 'set-tapSoundVolume', type: 'range', min: '0', max: '100', step: '5', value: String(Math.round(S.tapSoundVolume * 100)),
+        onchange: (e) => call(api.setSetting, 'tapSoundVolume', Number(e.target.value) / 100) })),
+  ];
+}
+
 /* ---------- Backups ---------- */
 
 // With sounds in the library, first ask whether they go in (ticked by default; they can be large)
@@ -1145,10 +1196,15 @@ async function saveBackup(opts) {
 
 // Settings that change who can reach this PC or what tablets may do: flagged in the summary
 const SECURITY_SETTINGS = ['port', 'allowPublicNetworks', 'confirmDevices', 'allowAppsFromTablet'];
-const settingLabel = (key) => t({ allowPublicNetworks: 'settings.publicNetworks' }[key] || 'settings.' + key);
+const settingLabel = (key) => t({
+  allowPublicNetworks: 'settings.publicNetworks', tapSoundWhere: 'tap.where', tapSound: 'tap.soundSetting', tapSoundVolume: 'tap.volumeSetting',
+}[key] || 'settings.' + key);
 function settingValue(key, v) {
   if (typeof v === 'boolean') return v ? t('backup.on') : t('backup.off');
   if (key === 'language') return t('settings.language.' + v);
+  if (key === 'tapSoundWhere') return t('tap.where.' + v);
+  if (key === 'tapSound') return TAP_SOUNDS.includes(v) ? t('tap.sound.' + v) : ((state.sounds?.list || []).find((x) => x.id === v)?.name || t('sound.missing'));
+  if (key === 'tapSoundVolume') return v.toLocaleString(state.locale, { style: 'percent' });
   return String(v);
 }
 

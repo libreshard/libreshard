@@ -233,3 +233,64 @@ test(`the player: at most ${MAX_PLAYING} sounds at once, a sound tapped again st
   ] };
   assert.deepEqual(await p.handle({ type: 'outputs' }, devices), { ok: true, outputs: [{ id: 'abc', label: 'Speakers' }] });
 });
+
+/* ---------- The sound on tap ---------- */
+
+test('a sound on tap: a built-in one is made in the window, a library one plays at the tap volume, a missing one is "tap"', async () => {
+  const f = fakeWindow();
+  const host = createSoundHost({ open: f.open, library: fakeLibrary([A]) });
+  assert.deepEqual(await host.tap('click', { volume: 0.4, variant: 'long' }), { ok: true });
+  assert.deepEqual(await host.tap(A.id, { volume: 0.5 }), { ok: true });
+  assert.deepEqual(await host.tap('0000000000000000', { volume: 1 }), { ok: true });
+  assert.deepEqual(f.sent.map(({ type, name, id, volume, variant }) => ({ type, name, id, volume, variant })), [
+    { type: 'synth', name: 'click', id: undefined, volume: 0.4, variant: 'long' },
+    { type: 'load', name: undefined, id: A.id, volume: undefined, variant: undefined },
+    { type: 'play', name: undefined, id: A.id, volume: 0.25, variant: undefined },
+    { type: 'synth', name: 'tap', id: undefined, volume: 1, variant: undefined },
+  ]);
+});
+
+test('the player makes a built-in sound with the tap sounds it was given, and none without them', async () => {
+  const made = [];
+  const tapSounds = { play: (ctx, name, opts) => { made.push([name, opts]); return name === 'soft'; } };
+  const p = createPlayer(fakeContext(), MAX_PLAYING, tapSounds);
+  assert.deepEqual(await p.handle({ type: 'synth', name: 'soft', volume: 0.3, variant: 'double' }), { ok: true });
+  assert.deepEqual(await p.handle({ type: 'synth', name: 'nope', volume: 0.3 }), { ok: false });
+  assert.deepEqual(made, [['soft', { volume: 0.3, variant: 'double' }], ['nope', { volume: 0.3, variant: undefined }]]);
+  assert.deepEqual(await createPlayer(fakeContext()).handle({ type: 'synth', name: 'tap' }), { ok: false });
+});
+
+const TapSounds = require('../viewer/tap-sounds');
+
+// An AudioContext that records each tone: its wave, start frequency and when it starts
+function toneContext() {
+  const tones = [];
+  const param = () => ({ setValueAtTime() {}, exponentialRampToValueAtTime() {} });
+  return {
+    tones,
+    currentTime: 10,
+    destination: {},
+    createGain: () => ({ gain: param(), connect: (n) => n }),
+    createOscillator: () => {
+      const o = { frequency: { ...param() }, connect: (n) => n, stop() {} };
+      o.frequency.setValueAtTime = (hz) => { o.hz = hz; };
+      o.start = (at) => tones.push({ type: o.type, hz: o.hz, at });
+      return o;
+    },
+  };
+}
+
+test('the built-in sounds: one tone for a tap, a lower one for a long press, two for a double tap', () => {
+  assert.deepEqual(TapSounds.NAMES, ['tap', 'click', 'soft']);
+  const ctx = toneContext();
+  assert.equal(TapSounds.play(ctx, 'tap', { volume: 0.5 }), true);
+  assert.equal(TapSounds.play(ctx, 'tap', { volume: 0.5, variant: 'long' }), true);
+  assert.equal(TapSounds.play(ctx, 'soft', { volume: 0.5, variant: 'double' }), true);
+  assert.equal(ctx.tones.length, 4);
+  assert.ok(ctx.tones[1].hz < ctx.tones[0].hz, 'a long press sounds lower');
+  assert.equal(ctx.tones[2].type, 'triangle');
+  assert.ok(ctx.tones[3].at > ctx.tones[2].at, 'the second of a double tap comes after the first');
+  assert.equal(TapSounds.play(ctx, 'toString'), false, 'only its own names');
+  assert.equal(TapSounds.play(ctx, 'click', { volume: 0 }), true);
+  assert.equal(ctx.tones.length, 4, 'silent at volume 0');
+});

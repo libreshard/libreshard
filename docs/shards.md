@@ -107,6 +107,11 @@ shards with the reason.
 - Tapping a `data-key` button while another finger holds a `data-hold` button works (Alt + Tab).
 - Give buttons `touch-action: none`, or a second finger landing can start a pinch zoom that cancels
   both touches.
+- **Sound on tap** (LibreShard 0.7.2): the user can have each press make a short sound, on the PC or
+  on the tablet. A button can choose its own with `data-tap-sound="none|tap|click|soft"` (for example
+  `none` on a button that already plays a sound), and `Shard.press`, `Shard.hold`, `Shard.action` and
+  `Shard.actionDown` take `{ tapSound: 'click' }` as a second argument. Whether it sounds, and where, is
+  always the user's choice on the PC.
 - **Gestures** (LibreShard 0.7.0): `data-long-key` / `data-long-action` press something else when the
   finger stays 500 ms on the button (the tablet vibrates then, and the tap isn't pressed), and
   `data-double-key` / `data-double-action` when it's tapped twice within 250 ms. A button may have

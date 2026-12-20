@@ -1,5 +1,6 @@
 // Talks to the hidden window that plays sounds (desktop/sound.html): decoding a file to check it and
-// get its length, playing a library sound, stopping them all, and the audio outputs to pick from.
+// get its length, playing a library sound or a sound on tap, stopping them all, and the audio outputs
+// to pick from.
 //
 // The window is opened when first needed and kept (opening it takes a moment, playing must not).
 // It caches each sound once decoded; a sound's bytes are sent the first time it plays. If the
@@ -8,6 +9,7 @@
 // open({ onMessage, onGone }) is passed in (main.js makes the BrowserWindow) and returns
 // { send(msg), close() }, so the tests run with a fake window.
 const { nullLog } = require('./log');
+const { NAMES: TAP_NAMES } = require('./viewer/tap-sounds');
 
 function createSoundHost({ open, library, sink = () => '', log = nullLog, timeoutMs = 10000 }) {
   let host = null;
@@ -44,20 +46,32 @@ function createSoundHost({ open, library, sink = () => '', log = nullLog, timeou
     });
   }
 
+  // Plays a library sound at its own volume times `gain`: { ok } or { ok: false, reason }
+  async function play(id, gain = 1) {
+    const e = library.get(id);
+    if (!e) return { ok: false, reason: 'missing' };
+    const h = ensure();
+    if (!h.loaded.has(id)) {
+      const data = library.read(id);
+      const r = await request({ type: 'load', id, data });
+      if (!r.ok) return { ok: false, reason: 'failed' };
+      if (host === h) h.loaded.add(id);
+    }
+    const r = await request({ type: 'play', id, volume: e.volume * gain });
+    return r.ok ? { ok: true } : { ok: false, reason: r.reason === 'missing' ? 'missing' : 'failed' };
+  }
+
   return {
     // Plays a library sound: { ok } or { ok: false, reason: 'missing' | 'failed' }
-    async play(id) {
-      const e = library.get(id);
-      if (!e) return { ok: false, reason: 'missing' };
-      const h = ensure();
-      if (!h.loaded.has(id)) {
-        const data = library.read(id);
-        const r = await request({ type: 'load', id, data });
-        if (!r.ok) return { ok: false, reason: 'failed' };
-        if (host === h) h.loaded.add(id);
-      }
-      const r = await request({ type: 'play', id, volume: e.volume });
-      return r.ok ? { ok: true } : { ok: false, reason: r.reason === 'missing' ? 'missing' : 'failed' };
+    play: (id) => play(id),
+    // A sound on tap: a built-in one (tap-sounds.js) or a library sound, at `volume` (0–1).
+    // variant: 'long' or 'double' for those gestures (built-in sounds only). A library sound that
+    // is gone plays the built-in "tap" instead.
+    async tap(sound, { volume = 1, variant } = {}) {
+      const name = TAP_NAMES.includes(sound) ? sound : library.get(sound) ? null : 'tap';
+      if (!name) return play(sound, volume);
+      const r = await request({ type: 'synth', name, volume, variant });
+      return r.ok ? { ok: true } : { ok: false, reason: 'failed' };
     },
     // Only if the window is open: nothing plays otherwise
     stopAll() { if (host) host.send({ type: 'stop-all' }); },
