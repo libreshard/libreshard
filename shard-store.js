@@ -15,7 +15,7 @@ const { EventEmitter } = require('events');
 const { validateManifest } = require('./manifest');
 const { normalizeApp, appLabel, exeKey } = require('./focus/apps');
 const { resolveValues, checkValues, cleanValue } = require('./shard-settings');
-const { currentSystem, resolveActions, resolveDefault, publicActions, cleanBinding, loadBindings, saveBindings, bindingKey } = require('./actions');
+const { currentSystem, resolveActions, resolveDefault, publicActions, cleanBinding, loadBindings, saveBindings, bindingKey, fitsKind } = require('./actions');
 const { nullLog } = require('./log');
 const { NAMES: TAP_NAMES } = require('./viewer/tap-sounds');
 
@@ -470,7 +470,8 @@ class ShardStore extends EventEmitter {
     this.setRule(id, { mode: 'only', apps: [...e.apps, entry] });
   }
 
-  // The key the user picked for one action ({ keys } or { none: true }), or null to go back to the
+  // What the user picked for one action ({ keys }, { macro }, { open }, { sound }, { builtin } or
+  // { none: true }), or null to go back to the
   // shard's default. Emits 'actions' with the shard id and what the tablet should now get.
   setBinding(id, actionId, binding) {
     const e = this.mustGet(id);
@@ -480,6 +481,8 @@ class ShardStore extends EventEmitter {
     if (binding !== null) {
       clean = cleanBinding(binding);
       if (!clean) throw new Error('Invalid key');
+      // A value action only goes to one of the PC's targets, and nothing else does
+      if (!clean.none && !fitsKind(e.actionMap.get(actionId).kind, clean)) throw new Error('This action can\'t do that');
     }
     // Read again first: never lose what's on disk because of an older copy in memory
     this.readBindings();

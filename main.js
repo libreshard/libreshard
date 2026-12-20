@@ -291,7 +291,10 @@ async function start() {
   const sounds = new SoundLibrary({ dir: dataFile('sounds') });
   const soundHost = createSoundHost({ open: (h) => openSoundWindow(h), library: sounds, sink: () => cfg.soundOutput, log });
   // Live data for shards (permissions.state), read only while a tablet's shard watches it
-  const liveData = createLiveData({ sources: defaultSources({ focus }), log });
+  const liveSources = defaultSources({ focus });
+  const liveData = createLiveData({ sources: liveSources, log });
+  // The PC's own targets for value actions: the master volume, set through the same source that reads it
+  const valueTargets = liveSources.volume && liveSources.volume.set ? { volume: (level) => liveSources.volume.set(level) } : {};
   if (cfg.pcId === null) {
     cfg.pcId = crypto.randomBytes(16).toString('hex');
     saveConfig(cfg);
@@ -352,6 +355,7 @@ async function start() {
       player: { play: (id) => soundHost.play(id), tap: (sound, opts) => soundHost.tap(sound, opts), stopAll: () => soundHost.stopAll() },
       tapSound: () => ({ where: cfg.tapSoundWhere, sound: cfg.tapSound, volume: cfg.tapSoundVolume }),
       liveData,
+      targets: valueTargets,
       log,
     });
   } catch (e) {
@@ -449,6 +453,7 @@ async function start() {
         actions: e.actions.map((a) => ({
           id: a.id, label: labelFor(a.label, locale), group: a.group ? labelFor(a.group, locale) : null, kind: a.kind,
           default: a.default, binding: a.binding, custom: a.custom, pending: a.pending,
+          ...(a.kind === 'value' ? { min: a.min, max: a.max, step: a.step } : {}),
         })),
         conflicts: actionConflicts(e.actions),
       }))),
@@ -988,7 +993,7 @@ async function start() {
       const label = here(sid)?.actionMap.get(action)?.label;
       return {
         shard: here(sid)?.manifest.name || sid, action: label ? labelFor(label, locale) : action,
-        keys: b.keys || null, macro: b.macro || null, open: b.open || null, sound: b.sound || null,
+        keys: b.keys || null, macro: b.macro || null, open: b.open || null, sound: b.sound || null, builtin: b.builtin || null,
         soundName: b.sound ? (d.sounds.find((x) => x.id === b.sound) || sounds.get(b.sound))?.name || null : null,
       };
     }));
@@ -1062,7 +1067,7 @@ async function start() {
     const open = binding && binding.open;
     if (open && open.kind !== 'url' && !pickedTargets.has(pickKey(open))) throw new Error('Pick it again');
     store.setBinding(e.id, actionId, binding);
-    log.info('action-key', { shard: e.id, custom: binding !== null, kind: !binding ? null : binding.macro ? 'macro' : open ? 'open-' + open.kind : binding.none ? 'none' : 'keys' });
+    log.info('action-key', { shard: e.id, custom: binding !== null, kind: !binding ? null : binding.macro ? 'macro' : open ? 'open-' + open.kind : binding.none ? 'none' : binding.sound ? 'sound' : binding.builtin ? 'builtin-' + binding.builtin : 'keys' });
   });
 
   // "Open": the installed apps, and a file, folder or program from a dialog. What's returned here
@@ -1463,7 +1468,8 @@ async function start() {
     if (!id || !store.get(id)) return {};
     const out = {};
     for (const [actionId, b] of Object.entries(store.bindingsOf(id))) {
-      out[actionId] = b.none ? { none: true } : b.keys !== undefined ? { keys: b.keys } : b.open ? { open: b.open.name } : b.sound ? { sound: b.sound } : { macro: true };
+      out[actionId] = b.none ? { none: true } : b.keys !== undefined ? { keys: b.keys } : b.open ? { open: b.open.name } : b.sound ? { sound: b.sound }
+        : b.builtin ? { builtin: b.builtin } : { macro: true };
     }
     return out;
   }
@@ -1531,7 +1537,7 @@ async function start() {
     const built = buildShard({
       panel: r.panel, meta: { ...editing.meta, id: editing.id || undefined, name, icon, tags }, template,
       names: {
-        key: (combo) => Keycodes.label(combo, process.platform), macro: 'Macro', open: t('editor.kind.open'), sound: t('editor.kind.sound'),
+        key: (combo) => Keycodes.label(combo, process.platform), macro: 'Macro', open: t('editor.kind.open'), sound: t('editor.kind.sound'), value: t('editor.type.slider'),
         long: (label) => t('editor.nameLong', { label }), double: (label) => t('editor.nameDouble', { label }),
       },
     });

@@ -208,6 +208,7 @@ the user decides on the PC which key it presses.
   { "id": "boost", "label": "Afterburner" },
   { "id": "music", "label": "Music player", "kind": "open" },
   { "id": "horn", "label": "Air horn", "kind": "sound" },
+  { "id": "vol", "label": "Volume", "kind": "value", "default": { "builtin": "volume" } },
   { "id": "sign", "label": "Signature",
     "default": { "macro": [ { "keys": "ctrl+end" }, { "wait": 100 }, { "text": "Regards, Ana" } ] } }
 ]
@@ -217,6 +218,7 @@ the user decides on the PC which key it presses.
 <button data-action="mute">Mute</button>             <!-- one press per tap -->
 <button data-action-hold="talk">Push to talk</button> <!-- held while the finger is on it -->
 <button data-action="zoom-in" data-repeat>+</button>  <!-- repeats while held -->
+<input type="range" data-action-value="vol">          <!-- a value action: each move sends the value -->
 ```
 
 ```js
@@ -224,6 +226,7 @@ Shard.action('mute');                 // press and release
 Shard.actionDown('talk'); Shard.actionUp('talk');
 const keys = await Shard.actions();   // { mute: { keys: 'ctrl+shift+f13' }, sign: { macro: true }, music: { open: 'Spotify' }, horn: { sound: true }, boost: null, … }
 Shard.onActions((keys) => { /* show the keys on the buttons, dim the ones with none */ });
+Shard.set('vol', 40);                 // a value action (since 0.7.2)
 ```
 
 - `id`: lowercase letters, digits and `- _ . /` (up to 80; not starting with `.` or `/`), unique.
@@ -254,6 +257,17 @@ Shard.onActions((keys) => { /* show the keys on the buttons, dim the ones with n
   30 s each) and picks one with **Sound…** in the Actions window. Each tap plays it from the start,
   through the output chosen in the PC's settings; pausing LibreShard silences it. The tablet only
   learns that the action plays a sound (`{ sound: true }`).
+- **`"kind": "value"`** (LibreShard 0.7.2) takes a number instead of a tap: a slider, a knob.
+  Send it with `Shard.set(id, value)` or an `<input type="range" data-action-value="id">`; both
+  send at most one value every 50 ms per action, always ending with the last one. `min`, `max` and
+  `step` (0, 100 and 1 when left out) say which values it takes: the PC ignores any other. It never
+  presses keys: its target is one of the PC's own, chosen in the Actions window or as the
+  `default`, which can only be `{ "builtin": "volume" }`, the master volume (Windows and Linux; the
+  range is mapped onto 0–100 %). The PC applies only the latest value of each action, not while
+  LibreShard is paused or a shard limited to some apps is blocked. The tablet learns the target
+  (`{ builtin: 'volume' }`); to show the volume as it changes, ask for `volume` in
+  `permissions.state`. Older versions reject a manifest with a `value` action: set `minAppVersion`
+  to `"0.7.2"`.
 - **Defaults need approval** like `permissions.keys`: the install review lists every action with the
   key it would press or the steps of its macro, and a new version that changes a default asks again.
   What the user picks in the Actions window (keys, a macro of their own, something to open or a sound) needs no approval.
@@ -387,7 +401,8 @@ So a shard:
 - runs in a sandboxed iframe: it can't read the viewer, other shards or the tablet's storage;
 - can only ask the viewer to press keys from its own manifest, and the PC checks that again;
 - only gets the live data the user approved for it, and never a window's title;
-- can't run programs or commands on the PC.
+- can't run programs or commands on the PC, and a value action only sends a number to a target the
+  user approved or chose on the PC.
 
 Two side effects: `mask-image` with a file from the shard may fail (embed masks as `data:` URLs;
 `<img>` and `background-image` work with files), and `localStorage` throws (use `Shard.save()`).

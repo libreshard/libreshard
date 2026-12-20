@@ -118,6 +118,16 @@ function createLiveData({ sources = {}, every = EVERY, firstWaitMs = FIRST_WAIT_
     };
   }
 
+  // Reads a watched kind again now (a value action just changed it), instead of at its next tick
+  function refresh(kind) {
+    const k = kinds.get(kind);
+    if (!k || !k.subs.size || !sources[kind]) return;
+    k.gen++;
+    clearTimeout(k.timer);
+    k.timer = null;
+    poll(kind);
+  }
+
   // The current values of the kinds in `list` that have been read: { kind: value or null }
   const values = (list) => Object.fromEntries(list.filter((kind) => kinds.get(kind)?.has).map((kind) => [kind, kinds.get(kind).value]));
 
@@ -137,7 +147,7 @@ function createLiveData({ sources = {}, every = EVERY, firstWaitMs = FIRST_WAIT_
     }
   };
 
-  return { watch, values, cover, close };
+  return { watch, values, cover, refresh, close };
 }
 
 module.exports = { KINDS, EVERY, createLiveData, defaultSources, appSource };

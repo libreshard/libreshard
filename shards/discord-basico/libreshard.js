@@ -53,16 +53,17 @@
   // Without a key the label reads `none` and the button gets .is-unbound (dimmed); a tap on it still
   // reaches the PC, so the tablet says where to pick a key. Labels with .hint keep their text.
   function showActions(values, none = '') {
-    for (const el of document.querySelectorAll('[data-action],[data-action-hold],[data-action-label]')) {
-      const v = values[el.dataset.action || el.dataset.actionHold || el.dataset.actionLabel];
+    for (const el of document.querySelectorAll('[data-action],[data-action-hold],[data-action-label],[data-action-value]')) {
+      const v = values[el.dataset.action || el.dataset.actionHold || el.dataset.actionLabel || el.dataset.actionValue];
       el.classList.toggle('is-unbound', !v);
       const label = el.querySelector('.ls-key:not(.hint)');
       if (label) label.textContent = actionLabel(v, none);
     }
   }
 
-  // What an action does on this PC, for a label: its keys, "Macro", what it opens, ♪ for a sound, or `none`
-  const actionLabel = (v, none = '') => (!v ? none : v.keys ? keyLabel(v.keys) : v.open ? '↗ ' + v.open : v.sound ? '♪' : 'Macro');
+  // What an action does on this PC, for a label: its keys, "Macro", what it opens, ♪ for a sound,
+  // nothing for a value action (a slider shows itself), or `none`
+  const actionLabel = (v, none = '') => (!v ? none : v.keys ? keyLabel(v.keys) : v.open ? '↗ ' + v.open : v.sound ? '♪' : v.builtin ? '' : 'Macro');
 
   // Two-tap confirmation for buttons that shouldn't fire by accident: the first tap arms the
   // button (.is-armed, label from data-armed-i18n), a second one within `ms` runs `action`.

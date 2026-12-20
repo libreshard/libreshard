@@ -9,7 +9,7 @@ const { parse, normalize, unavailable, withLayout } = require('./keys');
 const { hostAllowed, isLoopback, isPrivateAddress } = require('./net');
 const { Pairing, Devices, RateLimiter, cleanName, safeEqual } = require('./pairing');
 const { ShardStore } = require('./shard-store');
-const { ID: ACTION_ID } = require('./actions');
+const { ID: ACTION_ID, valueFits, toPercent } = require('./actions');
 const { appLabel, appMatches, exeKey, isSelfApp } = require('./focus/apps');
 const i18n = require('./i18n');
 const { nullLog, once, shortId } = require('./log');
@@ -38,6 +38,7 @@ const TAP_WHERE = ['none', 'pc', 'tablet']; // where the sound on tap plays
 const ALLOW_WINDOW_MS = 60000; // how long after a block the tablet may answer "allow here too"
 const FOCUS_POLL_MS = 500; // how often the foreground app is checked while a restricted shard is open or a tablet auto-switches
 const STATE_EVERY_MS = 250; // live data goes to a tablet at most 4 times a second (the latest values win)
+const SET_NOTICE_MS = 1000; // at most one "blocked" or "set-failed" notice a second per shard for value actions
 // HTTP requests per minute per address. A shard loads all its files at once and a tablet may open
 // several in a row, so this is far above normal use; it only stops floods that would keep the
 // file system busy.
@@ -166,6 +167,8 @@ function cleanCarry(carry) {
 //   server.tapSoundChanged(), in a 'tap-sound' message; played here when it's 'pc'.
 // - liveData: live/index.js createLiveData(), for shards with permissions.state ({ watch, values,
 //   cover }). Without one, 'watch' is ignored and shards get no live data.
+// - targets: the PC's own targets for value actions, { volume: async (level 0–100) → { ok } or
+//   { ok: false, reason } } (main.js: live/volume-*.js). Without one, setting it fails.
 // - log: where events and errors go (log.js); by default nowhere. Never device names, IPs or keys typed.
 // The returned server also has releaseAll(), setPaused(on) and isPaused().
 function startServer({
@@ -176,7 +179,7 @@ function startServer({
   fixedUrl = () => null, moveTtlMs = MOVE_TTL_MS, pcId = null,
   confirmTimeoutMs = CONFIRM_TIMEOUT_MS, onShardOpened, layoutModifiers, textInput, opener = async () => ({ ok: false, reason: 'failed' }),
   player = { play: async () => ({ ok: false, reason: 'failed' }), stopAll: () => {} },
-  tapSound = () => null, liveData = null,
+  tapSound = () => null, liveData = null, targets = {},
 }) {
   const warnOnce = once(log);
   // The sound on tap as tablets get it: they only play built-in sounds, so a library one is "tap" there
@@ -644,6 +647,67 @@ function startServer({
       }).catch((e) => log.error('sound-failed', { shard: shard.id, error: e }));
     }
 
+    // Value actions ('set', 0.7.2): a slider sends many values. Only the latest of each action is
+    // kept, and they're applied one at a time beside the queue, so a slow target never holds the
+    // messages behind it.
+    const sets = new Map(); // "shard\naction" → the latest value
+    let setting = false;
+    // A slider that can't set anything (denied, unassigned, blocked, no sound device) would say so on
+    // every move: the tablet hears it at most once every SET_NOTICE_MS per shard
+    const setNotices = new Map(); // shard id → when it was last told
+    const setNotice = (shardId, msg) => {
+      const now = Date.now();
+      if (now - (setNotices.get(shardId) || 0) < SET_NOTICE_MS) return;
+      setNotices.set(shardId, now);
+      send(msg);
+    };
+    function queueSet(msg) {
+      if (paused || stopping) return;
+      if (!validField(msg.shard) || typeof msg.action !== 'string' || !ACTION_ID.test(msg.action)) return;
+      if (typeof msg.value !== 'number' || !Number.isFinite(msg.value)) return;
+      sets.set(msg.shard + '\n' + msg.action, msg.value);
+      if (!setting) runSets();
+    }
+    async function runSets() {
+      setting = true;
+      try {
+        while (sets.size && !c.closed) {
+          const [key, value] = sets.entries().next().value;
+          sets.delete(key);
+          const [shardId, actionId] = key.split('\n');
+          await applySet(shardId, actionId, value).catch((e) => log.error('set-failed', { shard: shardId, error: e }));
+        }
+      } finally { setting = false; }
+    }
+    // The same checks as "open": the action approved and bound, then the shard's apps (nothing
+    // reaches the window in front). The value must fit the action's range and steps.
+    async function applySet(shardId, actionId, value) {
+      if (paused || stopping) return;
+      const shard = store.get(shardId);
+      if (!shard) return;
+      const action = shard.actionMap.get(actionId);
+      if (!action || action.pending || action.kind !== 'value') {
+        warnOnce('denied', { shard: shardId, device: shortId(c.device.id) });
+        return setNotice(shardId, { type: 'denied', shard: shardId, action: actionId });
+      }
+      // `value`: the tablet says "this slider sets nothing yet", not "has no key"
+      if (!action.binding || !action.binding.builtin) return setNotice(shardId, { type: 'unbound', shard: shardId, action: actionId, value: true });
+      if (!valueFits(action, value)) return warnOnce('value-out-of-range', { shard: shardId });
+      const target = targets[action.binding.builtin];
+      if (typeof target !== 'function') return setNotice(shardId, { type: 'error', code: 'set-failed', reason: 'unavailable' });
+      const block = await frontBlock(shard, '', { appsOnly: true });
+      if (block) return setNotice(shardId, block);
+      let r;
+      try { r = await target(toPercent(action, value)); } catch (e) {
+        log.error('set-failed', { shard: shardId, error: e });
+        r = { ok: false, reason: 'failed' };
+      }
+      if (r && r.ok) return liveData?.refresh?.(action.binding.builtin);
+      const reason = (r && r.reason) || 'failed';
+      warnOnce('set-failed', { shard: shardId, reason });
+      setNotice(shardId, { type: 'error', code: 'set-failed', reason });
+    }
+
     // Before each step: stopped if the PC was paused, the app is quitting, the tablet left or the
     // shard is gone, and the app in front checked again (it may have changed during a wait). Each
     // keys step comes up before the next one, so a macro cut short leaves nothing pressed.
@@ -828,6 +892,8 @@ function startServer({
         try { store.addApp(b.shard, b.app); } catch { return send({ type: 'error', code: 'allow-failed' }); }
         return send({ type: 'allowed', shard: b.shard, app: b.app.name });
       }
+
+      if (msg.type === 'set') return queueSet(msg);
 
       if (stopping || !['press', 'down', 'up'].includes(msg.type)) return;
       // A key message names keys, or one of the shard's actions (the PC decides its keys)

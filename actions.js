@@ -20,10 +20,16 @@
 // only guides the PC window; the user can bind any action to anything. "open" and "sound" actions
 // have no default: what they open or play is only ever chosen on the PC.
 //
+// "kind": "value" (0.7.2) is different: the tablet sends a number ("set"), from "min" to "max" in
+// "step"s (0, 100 and 1 when left out), and the action goes to one of the PC's own targets, never to
+// keys: { "builtin": "volume" } (the master volume; the range is mapped onto 0–100). That is also
+// its only possible default, and it's approved like a key.
+//
 // The user's choices live in <userData>/action-bindings.json: { "shard-id": { "action-id": binding } },
 // where a binding is { "keys": "ctrl+f13" }, { "macro": [steps] }, { "open": { kind, target, name } }
 // (an app, file, folder or web page the user picked on the PC), { "sound": id } (a sound of the PC's
-// library, by its hash: sounds.js) or { "none": true } (left unassigned on purpose).
+// library, by its hash: sounds.js), { "builtin": "volume" } (a value action's target) or
+// { "none": true } (left unassigned on purpose).
 const fs = require('fs');
 const path = require('path');
 const { parse, normalize } = require('./keys');
@@ -38,7 +44,10 @@ const MAX_COMBO = 64; // the server refuses longer combos
 const MACRO = { steps: 50, waitMin: 10, waitMax: 5000, waitTotal: 10000, text: 500 };
 // Text steps are one line of printable text: no control characters (Enter is a keys step)
 const CONTROL = /[\u0000-\u001f\u007f-\u009f]/;
-const KINDS = ['keys', 'open', 'sound'];
+const KINDS = ['keys', 'open', 'sound', 'value'];
+// The PC's own targets for value actions
+const BUILTINS = ['volume'];
+const VALUE_LIMIT = 1e6; // min and max of a value action stay within ±this
 // A sound of the library: the first 16 hex characters of its sha256 (sounds.js)
 const SOUND_ID = /^[0-9a-f]{16}$/;
 // "Open": what it opens and the name the tablet sees ("Firefox", "report.pdf")
@@ -142,9 +151,19 @@ function validateActions(list) {
     if (!KINDS.includes(kind)) { errors.push(`action "${raw.id}": "kind" must be one of ${KINDS.join(', ')}`); continue; }
     if (kind === 'open' && raw.default !== undefined) { errors.push(`action "${raw.id}": an "open" action can't have a default (the user picks what it opens)`); continue; }
     if (kind === 'sound' && raw.default !== undefined) { errors.push(`action "${raw.id}": a "sound" action can't have a default (the user picks the sound)`); continue; }
-    const def = cleanDefault(raw.default);
-    if (def.error) { errors.push(`action "${raw.id}": ${def.error}`); continue; }
     const action = { id: raw.id, label, kind };
+    if (kind === 'value') {
+      const range = cleanRange(raw);
+      if (range.error) { errors.push(`action "${raw.id}": ${range.error}`); continue; }
+      Object.assign(action, range.value);
+      if (raw.default !== undefined) {
+        const d = cleanBuiltin(raw.default);
+        if (!d) { errors.push(`action "${raw.id}": a "value" action's default must be { "builtin": "${BUILTINS.join('" | "')}" }`); continue; }
+        action.default = d;
+      }
+    }
+    const def = kind === 'value' ? { value: action.default } : cleanDefault(raw.default);
+    if (def.error) { errors.push(`action "${raw.id}": ${def.error}`); continue; }
     if (raw.group !== undefined) {
       const group = cleanLabel(raw.group);
       if (!group) { errors.push(`action "${raw.id}": "group" must be text or an object by language`); continue; }
@@ -155,6 +174,36 @@ function validateActions(list) {
   }
   return { errors, actions };
 }
+
+// A value action's range: { min, max, step }, 0, 100 and 1 when left out. Returns { value } or { error }.
+function cleanRange(raw) {
+  const num = (v, dflt) => (v === undefined ? dflt : typeof v === 'number' && Number.isFinite(v) && Math.abs(v) <= VALUE_LIMIT ? v : NaN);
+  const min = num(raw.min, 0);
+  const max = num(raw.max, 100);
+  const step = num(raw.step, 1);
+  if ([min, max, step].some(Number.isNaN)) return { error: '"min", "max" and "step" must be numbers' };
+  if (!(min < max)) return { error: '"min" must be less than "max"' };
+  if (!(step > 0) || step > max - min) return { error: '"step" must be more than 0 and fit between "min" and "max"' };
+  return { value: { min, max, step } };
+}
+
+// { builtin } naming one of the PC's targets, or null
+const cleanBuiltin = (v) => (v && typeof v === 'object' && !Array.isArray(v) && Object.keys(v).length === 1 && BUILTINS.includes(v.builtin) ? { builtin: v.builtin } : null);
+
+// Whether a value is one a value action takes: a number in its range, on one of its steps (with
+// room for floating point)
+function valueFits(action, v) {
+  if (typeof v !== 'number' || !Number.isFinite(v) || v < action.min || v > action.max) return false;
+  const steps = (v - action.min) / action.step;
+  return Math.abs(steps - Math.round(steps)) < 1e-6 || v === action.max;
+}
+
+// A value of the action's range on the 0–100 scale of a builtin target
+const toPercent = (action, v) => Math.max(0, Math.min(100, ((v - action.min) / (action.max - action.min)) * 100));
+
+// Whether a binding can serve an action of this kind: a value action only goes to a builtin target,
+// and nothing else ever does
+const fitsKind = (kind, b) => (b && b.builtin ? kind === 'value' : kind !== 'value');
 
 // This PC's system and, on Linux, its desktop: { os: 'windows' | 'linux' | 'mac' | other, desktop }.
 // XDG_CURRENT_DESKTOP is a list ("ubuntu:GNOME", "Budgie:GNOME", "X-Cinnamon"); its first known
@@ -207,6 +256,7 @@ function cleanBinding(v) {
     return open ? { open } : null;
   }
   if (Object.keys(v).length === 1 && 'sound' in v) return typeof v.sound === 'string' && SOUND_ID.test(v.sound) ? { sound: v.sound } : null;
+  if ('builtin' in v) return cleanBuiltin(v);
   const r = cleanAssignment(v);
   return r.error ? null : r.value;
 }
@@ -214,7 +264,7 @@ function cleanBinding(v) {
 // A binding as one string, to compare and to keep as approved: the combo itself for keys (so what
 // was approved before macros existed still matches), "macro:" and its steps for a macro
 const bindingKey = (b) => (!b ? null : b.keys !== undefined ? b.keys : b.open ? 'open:' + JSON.stringify(b.open)
-  : b.sound ? 'sound:' + b.sound : 'macro:' + JSON.stringify(b.macro));
+  : b.sound ? 'sound:' + b.sound : b.builtin ? 'builtin:' + b.builtin : 'macro:' + JSON.stringify(b.macro));
 
 // Every combo a binding presses, and whether it types text
 const bindingKeys = (b) => (!b ? [] : b.keys !== undefined ? [b.keys] : (b.macro || []).filter((st) => st.keys).map((st) => st.keys));
@@ -261,7 +311,9 @@ function resolveActions(actions, { system, bindings = new Map(), approved = {}, 
     const def = resolveDefault(a, system);
     const own = bindings.get(a.id);
     const out = { id: a.id, label: a.label, group: a.group, kind: a.kind, default: def, custom: !!own, pending: false };
-    if (own) out.binding = own.none ? null : own;
+    if (a.kind === 'value') Object.assign(out, { min: a.min, max: a.max, step: a.step });
+    // A binding saved for another kind (the shard changed the action's kind) doesn't apply
+    if (own) out.binding = own.none || !fitsKind(a.kind, own) ? null : own;
     else if (def) {
       out.binding = def;
       out.pending = !approveAll && approved[a.id] !== bindingKey(def);
@@ -270,11 +322,13 @@ function resolveActions(actions, { system, bindings = new Map(), approved = {}, 
   });
 }
 
-// What the tablet gets: { actionId: { keys } | { macro: true } | { open: name } | null }, null when
+// What the tablet gets: { actionId: { keys } | { macro: true } | { open: name } | { sound: true } |
+// { builtin: 'volume' } | null }, null when
 // the action can't run now (unassigned, or its default still waits for approval). A macro's steps and
 // what an action opens (its path or address) stay on the PC: the tablet only gets a name to show.
 function publicActions(resolved) {
-  const pub = (b) => (b.keys !== undefined ? { keys: b.keys } : b.open ? { open: b.open.name } : b.sound ? { sound: true } : { macro: true });
+  const pub = (b) => (b.keys !== undefined ? { keys: b.keys } : b.open ? { open: b.open.name } : b.sound ? { sound: true }
+    : b.builtin ? { builtin: b.builtin } : { macro: true });
   return Object.fromEntries(resolved.map((a) => [a.id, a.binding && !a.pending ? pub(a.binding) : null]));
 }
 
@@ -292,6 +346,6 @@ function conflicts(resolved) {
 
 module.exports = {
   validateActions, currentSystem, resolveDefault, cleanBinding, cleanCombo, cleanMacro, cleanOpen, loadBindings, saveBindings,
-  resolveActions, publicActions, conflicts, bindingKey, bindingKeys, bindingTypes, isOpen,
-  ID, MAX_ACTIONS, MACRO, OPEN_KINDS, SOUND_ID, SYSTEMS, DESKTOPS,
+  resolveActions, publicActions, conflicts, bindingKey, bindingKeys, bindingTypes, isOpen, valueFits, toPercent, fitsKind,
+  ID, MAX_ACTIONS, MACRO, OPEN_KINDS, SOUND_ID, SYSTEMS, DESKTOPS, BUILTINS,
 };
