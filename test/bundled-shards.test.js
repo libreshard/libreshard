@@ -73,7 +73,7 @@ test('every action a shard\'s page or script names is declared in its manifest',
     const html = fs.readFileSync(path.join(dir, 'index.html'), 'utf8');
     const js = fs.existsSync(path.join(dir, 'shard.js')) ? fs.readFileSync(path.join(dir, 'shard.js'), 'utf8') : '';
     const named = [
-      ...[...html.matchAll(/data-action(?:-hold|-label)?="([^"]+)"/g)].map((m) => m[1]),
+      ...[...html.matchAll(/data-(?:action(?:-hold|-label)?|long-action|double-action)="([^"]+)"/g)].map((m) => m[1]),
       ...[...js.matchAll(/Shard\.action(?:Down|Up)?\('([^']+)'\)/g)].map((m) => m[1]),
     ];
     for (const a of named) assert.ok(declared.has(a), `${id}: "${a}" isn't declared`);

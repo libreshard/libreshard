@@ -99,12 +99,21 @@ shards with the reason.
 <button data-hold="space">Hand tool</button>           <!-- held while the finger is on it -->
 <button data-key="volup" data-repeat>Vol +</button>    <!-- repeats while held (every 100 ms) -->
 <button data-key="rbracket" data-repeat="150">Brush +</button> <!-- every 150 ms (50–1000) -->
+<button data-key="ctrl+z" data-long-key="ctrl+shift+z">Undo</button> <!-- held 500 ms: redo instead -->
+<button data-key="f5" data-double-key="ctrl+f5">Reload</button> <!-- two taps within 250 ms -->
 ```
 
 - `data-hold` captures the pointer, so the key is released even if the finger slides off the button.
 - Tapping a `data-key` button while another finger holds a `data-hold` button works (Alt + Tab).
 - Give buttons `touch-action: none`, or a second finger landing can start a pinch zoom that cancels
   both touches.
+- **Gestures** (LibreShard 0.7.0): `data-long-key` / `data-long-action` press something else when the
+  finger stays 500 ms on the button (the tablet vibrates then, and the tap isn't pressed), and
+  `data-double-key` / `data-double-action` when it's tapped twice within 250 ms. A button may have
+  only gestures. A button with a double tap waits 250 ms before its single tap, so use it where that
+  delay doesn't matter. They're ignored on `data-hold`, `data-action-hold` and `data-repeat` buttons,
+  with a warning in the console. Keys in `data-long-key` and `data-double-key` go in
+  `permissions.keys` like any other, and older versions of LibreShard ignore the gestures.
 
 ### From JavaScript
 
