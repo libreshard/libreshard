@@ -108,7 +108,7 @@ function measure(dir) {
 }
 
 // Each action with its default on this system ({ keys }, { macro } or null): [{ id, label, group, default }]
-const actionsOn = (manifest, system) => (manifest.actions || []).map((a) => ({ id: a.id, label: a.label, group: a.group, default: resolveDefault(a, system) }));
+const actionsOn = (manifest, system) => (manifest.actions || []).map((a) => ({ id: a.id, label: a.label, group: a.group, kind: a.kind, default: resolveDefault(a, system) }));
 
 // Every key a shard can press: its declared keys and its actions' defaults on this system
 function shardKeys(manifest, system) {

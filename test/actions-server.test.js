@@ -143,10 +143,10 @@ test('restoring keys from a backup keeps those of actions the shard has, and rep
 
 /* ---------- Server ---------- */
 
-async function withServer(fn, storeOpts = () => ({})) {
+async function withServer(fn, storeOpts = () => ({}), serverOpts = {}) {
   const t = setup();
   const store = t.make(storeOpts(t));
-  const s = await start({ store });
+  const s = await start({ store, ...serverOpts });
   try {
     await fn({ ...s, store, t });
   } finally {
@@ -386,3 +386,98 @@ test('a macro stops when its tablet leaves, and quitting waits for its current s
   await s.server.releaseAll();
   assert.equal(s.keyboard.events.length, 4, 'nothing after quitting began');
 }));
+
+/* ---------- Open ---------- */
+
+// An opener that records what it was asked to open and answers as told
+function fakeOpener(answer = { ok: true }) {
+  const calls = [];
+  const opener = async (open) => { calls.push(open); return answer; };
+  return { calls, opener };
+}
+const NOTES = { kind: 'file', target: 'C:\\Users\\me\\notes.txt', name: 'notes.txt' };
+
+test('an "open" action opens what the PC picked, once per press; the tablet only learns its name', () => {
+  const o = fakeOpener();
+  return withServer(async (s) => {
+    const c = await authed(s);
+    s.store.setBinding('disc', 'boost', { open: NOTES });
+    assert.deepEqual((await c.next()).actions.boost, { open: 'notes.txt' });
+    c.send({ type: 'down', shard: 'disc', action: 'boost' });
+    c.send({ type: 'up', shard: 'disc', action: 'boost' });
+    await waitFor(() => o.calls.length === 1);
+    await sleep(80);
+    assert.deepEqual(o.calls, [NOTES]);
+    assert.equal(s.keyboard.events.length, 0, 'no key is pressed');
+  }, undefined, { opener: o.opener });
+});
+
+test('an "open" action runs at most once a second per action', () => {
+  const o = fakeOpener();
+  return withServer(async (s) => {
+    const c = await authed(s);
+    s.store.setBinding('disc', 'boost', { open: NOTES });
+    await c.next();
+    for (let i = 0; i < 5; i++) c.send({ type: 'press', shard: 'disc', action: 'boost' });
+    await waitFor(() => o.calls.length === 1);
+    await sleep(150);
+    assert.equal(o.calls.length, 1);
+    await sleep(1000);
+    c.send({ type: 'press', shard: 'disc', action: 'boost' });
+    await waitFor(() => o.calls.length === 2);
+  }, undefined, { opener: o.opener });
+});
+
+test('what could not be opened is told to the tablet, with the name and why', () => {
+  const o = fakeOpener({ ok: false, reason: 'missing' });
+  return withServer(async (s) => {
+    const c = await authed(s);
+    s.store.setBinding('disc', 'boost', { open: NOTES });
+    await c.next();
+    c.send({ type: 'press', shard: 'disc', action: 'boost' });
+    assert.deepEqual(await c.next(), { type: 'error', code: 'open-failed', name: 'notes.txt', reason: 'missing' });
+  }, undefined, { opener: o.opener });
+});
+
+test('pausing the PC stops "open"; LibreShard in front does not, since no key goes to the window', () => {
+  const o = fakeOpener();
+  return withServer(async (s) => {
+    const c = await authed(s);
+    s.store.setBinding('disc', 'boost', { open: NOTES });
+    await c.next();
+    await s.server.setPaused(true);
+    c.send({ type: 'press', shard: 'disc', action: 'boost' });
+    await sleep(80);
+    assert.equal(o.calls.length, 0);
+    await s.server.setPaused(false);
+    s.focus.app = { exe: 'libreshard.exe', name: 'LibreShard' };
+    c.send({ type: 'press', shard: 'disc', action: 'boost' });
+    await waitFor(() => o.calls.length === 1);
+  }, undefined, { opener: o.opener, isSelf: (app) => !!app && app.exe === 'libreshard.exe' });
+});
+
+test('a shard limited to apps can\'t open anything while another app is in front', () => {
+  const t = setup();
+  t.writeManifest({ id: 'mine', apps: ['photoshop'], actions: ACTIONS });
+  const o = fakeOpener();
+  return (async () => {
+    const store = t.make();
+    store.approve('mine');
+    const { fakeFocus } = require('./helpers');
+    const s = await start({ store, opener: o.opener, focus: fakeFocus({ ok: false, reason: 'wrong-app', active: 'Spotify' }) });
+    try {
+      const c = await authed(s);
+      store.setBinding('mine', 'boost', { open: NOTES });
+      await c.next();
+      c.send({ type: 'press', shard: 'mine', action: 'boost' });
+      assert.equal((await c.next()).type, 'blocked');
+      assert.equal(o.calls.length, 0);
+    } finally {
+      closeClients();
+      s.pairing.stop();
+      await new Promise((r) => s.server.close(r));
+      store.close();
+      t.cleanup();
+    }
+  })();
+});
