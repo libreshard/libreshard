@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: MIT-0
 // Draws a panel made with LibreShard's editor. The panel comes from layout.js (window.LS_PANEL,
 // generated from panel.json); the editor's preview calls LibrePanel.render() with its own copy.
-// Buttons get data-key / data-hold / data-repeat, so the viewer's shard API presses the keys; only
-// toggles and page buttons are handled here. Texts always go in with textContent, never as HTML.
+// Buttons get data-action / data-action-hold / data-repeat, so the viewer's shard API runs their
+// actions (panel format 2: panel-format.js); only toggles and page buttons are handled here.
+// A button with no text or icon shows what its action does: its default in the editor's preview,
+// and on the tablet whatever the user chose for it on the PC. Texts always go in with textContent, never as HTML.
 // window.Shard is injected after this script and doesn't exist in the editor's preview, so drawing
 // never needs it: only tapping a toggle and remembering its state do.
 (() => {
@@ -32,6 +34,10 @@
   function keyLabel(combo) {
     return window.LS && LS.keyLabel ? LS.keyLabel(combo) : combo;
   }
+  // What an action does by default, for a label: its keys, "Macro", or ↗ and ♪ for an action that
+  // opens something or plays a sound (picked on the PC)
+  const defaultLabel = (a) => (!a ? '' : typeof a.default === 'string' ? keyLabel(a.default) : a.default ? 'Macro'
+    : a.kind === 'open' ? '↗' : a.kind === 'sound' ? '♪' : '');
 
   // The panel's look as variables on <html>: its theme's base colors (--ls-*, from themes.js) and
   // its settings (panel.json "style" over the theme's, as --lsp-*); the background goes on <body>.
@@ -91,9 +97,9 @@
       const label = make('span', 'lsp-text', look.label);
       if (look.labelSize && look.labelSize !== 'm') label.classList.add('lsp-' + look.labelSize);
       if (look.labelPos === 'top') parts.unshift(label); else parts.push(label);
-    } else if (!icon && look.key) {
-      // Nothing else to show: the key itself
-      parts.push(make('span', 'ls-key', keyLabel(look.key)));
+    } else if (!icon && look.does !== undefined && (look.does || window.Shard)) {
+      // Nothing else to show: what the action does (on the tablet, filled in once the PC says)
+      parts.push(make('span', 'ls-key', look.does));
     }
     // Where the text goes: over an image at the bottom unless chosen otherwise; without an image
     // the icon and text stay together, in the middle unless a position was chosen
@@ -111,6 +117,8 @@
   }
 
   let panelStyle = {};
+  let onActions = () => {};
+  let listening = false;
 
   // A finished touch as a page step: 1 next, -1 previous, 0 none. dx and dy in px (where the finger
   // lifted minus where it touched), ms how long it took, width the panel's. Mostly sideways, and
@@ -147,7 +155,7 @@
       if (!e.isPrimary) { touch = null; return; }
       touch = null;
       if (!swiper || !win.Shard || e.pointerType === 'mouse') return;
-      if (e.target.closest && e.target.closest('[data-hold], [data-repeat], .lsp-tabs')) return;
+      if (e.target.closest && e.target.closest('[data-action-hold], [data-repeat], .lsp-tabs')) return;
       touch = { id: e.pointerId, x: e.clientX, y: e.clientY, t: e.timeStamp };
     });
     doc.addEventListener('pointerup', (e) => {
@@ -175,6 +183,9 @@
     const images = opts.images || {};
     const imageUrl = (file) => images[file] || file;
     const pages = panel.pages;
+    const actions = new Map((panel.actions || []).map((a) => [a.id, a]));
+    // What each action does on this PC, once the viewer says (null: not known yet)
+    let values = null;
     panelStyle = {};
     const saved = { toggles: {}, page: null };
     const history = [];
@@ -214,6 +225,9 @@
 
     function button(b) {
       let look = b.type === 'toggle' && saved.toggles[b.id] && b.alt ? { ...b, ...b.alt } : b;
+      // The action this button runs now (a toggle's depends on its state)
+      const action = b.action || (b.actions && b.actions[saved.toggles[b.id] ? 1 : 0]);
+      if (action) look = { ...look, does: defaultLabel(actions.get(action)) };
       // A page button with nothing to show says where it goes
       if (b.type === 'page' && !look.label && !look.icon) {
         const target = { back: '↩', next: '→', prev: '←' }[b.page] || '→ ' + (pages.find((p) => p.id === b.page)?.name || '');
@@ -225,24 +239,26 @@
       el.style.gridColumn = `${b.col + 1} / span ${b.w}`;
       el.style.gridRow = `${b.row + 1} / span ${b.h}`;
       if (tag === 'button') el.type = 'button';
-      if (b.type === 'press') el.dataset.key = b.key;
-      else if (b.type === 'hold') el.dataset.hold = b.key;
-      else if (b.type === 'repeat') { el.dataset.key = b.key; el.dataset.repeat = String(b.repeat); }
+      if (b.type === 'press') el.dataset.action = action;
+      else if (b.type === 'hold') el.dataset.actionHold = action;
+      else if (b.type === 'repeat') { el.dataset.action = action; el.dataset.repeat = String(b.repeat); }
+      else if (b.type === 'toggle') el.dataset.actionLabel = action;
       else if (b.type === 'none') el.setAttribute('aria-disabled', 'true');
       content(el, look, imageUrl);
       if (!look.label && tag === 'button') {
-        const what = b.key || (b.keys && b.keys[saved.toggles[b.id] ? 1 : 0]) || (b.type === 'page' ? b.page : '');
-        if (what) el.setAttribute('aria-label', keyLabel(what));
+        const what = action ? actions.get(action)?.label || look.does : b.type === 'page' ? b.page : '';
+        if (what) el.setAttribute('aria-label', what);
       }
       if (b.type === 'toggle') {
         el.setAttribute('aria-pressed', String(!!saved.toggles[b.id]));
         el.addEventListener('click', (e) => {
           if (afterSwipe(e)) return;
           const on = !!saved.toggles[b.id];
-          if (window.Shard) Shard.press(b.keys[on ? 1 : 0]);
+          if (window.Shard) Shard.action(b.actions[on ? 1 : 0]);
           if (on) delete saved.toggles[b.id]; else saved.toggles[b.id] = 1;
           remember();
           el.replaceWith(button(b));
+          showActions();
         });
       } else if (b.type === 'page') {
         el.addEventListener('click', (e) => {
@@ -256,8 +272,12 @@
       return el;
     }
 
+    // On the tablet the labels show what the user chose on the PC, and unassigned actions are dimmed
+    const showActions = () => { if (values && window.LS && LS.showActions) LS.showActions(values, '—'); };
+
     function draw() {
       grid.replaceChildren(...pages[current].buttons.map(button));
+      showActions();
       for (const [i, tab] of [...tabs.children].entries()) tab.setAttribute('aria-pressed', String(i === current));
     }
 
@@ -287,6 +307,13 @@
       },
     } : null;
     listenForSwipes(doc);
+
+    // Now and whenever the user changes them on the PC (one listener, for the panel drawn last)
+    onActions = (v) => { values = v && typeof v === 'object' ? v : {}; showActions(); };
+    if (window.Shard && actions.size) {
+      if (!listening) { listening = true; Shard.onActions((v) => onActions(v)); }
+      Shard.actions().then((v) => onActions(v)).catch(() => {});
+    }
 
     // The page and toggles this tablet had, once the viewer answers (the redraw is cheap)
     if (window.Shard && opts.restore !== false) {

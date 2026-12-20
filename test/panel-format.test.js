@@ -1,22 +1,26 @@
-// Panels made with the editor: panel.json validation, the keys and images a panel uses, and the
-// shard folder generated from it (which must install like any other shard).
+// Panels made with the editor: panel.json validation (format 2, and format 1 read as format 2), the
+// actions, keys and images a panel uses, and the shard folder generated from it (which must install
+// like any other shard).
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const vm = require('vm');
-const { validatePanel, keysOf, imagesOf, imageFile, buildShard, panelId, nextVersion, isOwnPanel, copyName, copyOfPanel, LIMITS } = require('../panel-format');
+const { validatePanel, upgradePanel, keysOf, actionLabels, imagesOf, imageFile, buildShard, panelId, nextVersion, isOwnPanel, copyName, copyOfPanel, LIMITS } = require('../panel-format');
 const { validateManifest } = require('../manifest');
 const installer = require('../installer');
 const { PANEL_TEMPLATE } = require('../tools/build-shard-base');
 
+// Most cases are written as format 1 panels (a key on each button), which validatePanel reads as
+// format 2: each different key becomes an action a1, a2… in the order the buttons use them
 const btn = (o) => ({ col: 0, row: 0, type: 'press', key: 'f13', ...o });
 const panelWith = (buttons, extra = {}) => ({ format: 1, grid: { cols: 5, rows: 3 }, pages: [{ id: 'p1', name: 'Main', buttons }], ...extra });
+const firstButton = (r) => r.panel.pages[0].buttons[0];
 
 // One of everything the format allows
 const FULL = {
-  format: 1,
+  format: 2,
   grid: { cols: 5, rows: 3 },
   pageBar: true,
   style: {
@@ -26,17 +30,26 @@ const FULL = {
     spacing: 'wide',
     text: { color: '#e6eef7', size: 'l', font: 'mono' },
   },
+  actions: [
+    { id: 'copy', label: 'Copy to clipboard', default: 'ctrl+c' },
+    { id: 'alt', default: 'alt' },
+    { id: 'vol', default: 'volup' },
+    { id: 'mic-on', default: 'f14' },
+    { id: 'mic-off', default: { macro: [{ keys: 'f15' }, { wait: 100 }, { text: 'Muted' }] } },
+    { id: 'browser', label: 'Browser', kind: 'open' },
+  ],
   pages: [
     {
       id: 'p1', name: 'Main', layout: 'grid',
       buttons: [
-        { id: 'copy', col: 0, row: 0, w: 1, h: 1, type: 'press', key: 'ctrl+c', label: 'Copy', labelPos: 'bottom', labelSize: 'm', icon: { kind: 'builtin', name: 'copy' }, color: '#1a3150', textColor: '#e6eef7', bgImage: 'images/0123456789ab.png' },
-        { id: 'alt', col: 1, row: 0, w: 1, h: 1, type: 'hold', key: 'alt' },
-        { id: 'vol', col: 2, row: 0, w: 1, h: 1, type: 'repeat', key: 'volup', repeat: 200, icon: { kind: 'emoji', text: '🔊' } },
-        { id: 'mic', col: 3, row: 0, w: 2, h: 2, type: 'toggle', keys: ['f14', 'f15'], label: 'Mic on', icon: { kind: 'image', file: 'images/0123456789ab.png', imported: 'streamdeck' }, alt: { label: 'Mic off', color: '#7f1d1d' } },
+        { id: 'copy', col: 0, row: 0, w: 1, h: 1, type: 'press', action: 'copy', label: 'Copy', labelPos: 'bottom', labelSize: 'm', icon: { kind: 'builtin', name: 'copy' }, color: '#1a3150', textColor: '#e6eef7', bgImage: 'images/0123456789ab.png' },
+        { id: 'alt', col: 1, row: 0, w: 1, h: 1, type: 'hold', action: 'alt' },
+        { id: 'vol', col: 2, row: 0, w: 1, h: 1, type: 'repeat', action: 'vol', repeat: 200, icon: { kind: 'emoji', text: '🔊' } },
+        { id: 'mic', col: 3, row: 0, w: 2, h: 2, type: 'toggle', actions: ['mic-on', 'mic-off'], label: 'Mic on', icon: { kind: 'image', file: 'images/0123456789ab.png', imported: 'streamdeck' }, alt: { label: 'Mic off', color: '#7f1d1d' } },
         { id: 'go2', col: 0, row: 1, w: 1, h: 1, type: 'page', page: 'p2', label: 'More' },
         { id: 'title', col: 0, row: 2, w: 3, h: 1, type: 'label', label: 'Streaming\ntools' },
         { id: 'web', col: 3, row: 2, w: 1, h: 1, type: 'none', label: 'Website', note: 'Opening websites is not supported' },
+        { id: 'ff', col: 4, row: 2, w: 1, h: 1, type: 'press', action: 'browser', icon: { kind: 'emoji', text: '🦊' } },
       ],
     },
     { id: 'p2', name: 'More', layout: 'grid', buttons: [{ id: 'back', col: 0, row: 0, w: 1, h: 1, type: 'page', page: 'back' }] },
@@ -58,9 +71,59 @@ test('defaults: missing layout, size and repeat are filled in; unknown fields ar
   });
   assert.deepEqual(r.warnings, []);
   assert.deepEqual(r.panel, {
-    format: 1, grid: { cols: 2, rows: 2 },
-    pages: [{ id: 'p1', name: '1', layout: 'grid', buttons: [{ id: 'r', col: 0, row: 0, w: 1, h: 1, type: 'repeat', key: 'volup', repeat: 100 }] }],
+    format: 2, grid: { cols: 2, rows: 2 }, actions: [{ id: 'a1', default: 'volup' }],
+    pages: [{ id: 'p1', name: '1', layout: 'grid', buttons: [{ id: 'r', col: 0, row: 0, w: 1, h: 1, type: 'repeat', action: 'a1', repeat: 100 }] }],
   });
+});
+
+test('a format 1 panel becomes format 2: one action per different key, in the order buttons use them', () => {
+  const v1 = panelWith([
+    btn({ id: 'm', key: 'Ctrl + M', label: 'Mute' }),
+    btn({ id: 't', col: 1, type: 'toggle', keys: ['f14', 'ctrl+m'], label: 'Cam on', alt: { label: 'Cam off' } }),
+    btn({ id: 'h', col: 2, type: 'hold', key: 'shift' }),
+    btn({ id: 'p', col: 3, type: 'page', page: 'p1' }),
+  ]);
+  const copy = JSON.parse(JSON.stringify(v1));
+  const up = upgradePanel(v1);
+  assert.deepEqual(v1, copy, 'the original is left as it was');
+  assert.equal(up.format, 2);
+  const r = validatePanel(v1);
+  assert.deepEqual(r.warnings, []);
+  assert.deepEqual(r.panel.actions, [{ id: 'a1', default: 'ctrl+m' }, { id: 'a2', default: 'f14' }, { id: 'a3', default: 'shift' }]);
+  assert.deepEqual(r.panel.pages[0].buttons.map((b) => [b.id, b.action, b.actions, b.key, b.keys]), [
+    ['m', 'a1', undefined, undefined, undefined],
+    ['t', undefined, ['a2', 'a1'], undefined, undefined],
+    ['h', 'a3', undefined, undefined, undefined],
+    ['p', undefined, undefined, undefined, undefined],
+  ]);
+  // The names in the PC's Actions window: the first button's text, else the key
+  assert.deepEqual(actionLabels(r.panel), { a1: 'Mute', a2: 'Cam on', a3: 'shift' });
+  assert.deepEqual(validatePanel(r.panel).panel, r.panel, 'format 2 validates to itself');
+});
+
+test('actions: ids, kinds and defaults are checked; actions no button uses are dropped', () => {
+  const panel = (actions, buttons) => ({ format: 2, grid: { cols: 5, rows: 1 }, actions, pages: [{ id: 'p1', buttons }] });
+  const press = (action, col = 0) => ({ col, row: 0, type: 'press', action });
+  const r = validatePanel(panel([
+    { id: 'ok', label: ' Two\nlines ', default: 'Ctrl+S' },
+    { id: 'Bad Id', default: 'f1' },
+    { id: 'ok', default: 'f2' },
+    { id: 'snd', kind: 'sound', default: 'f3' },
+    { id: 'what', kind: 'launch' },
+    { id: 'nokey', default: 'ctrl+nosuchkey' },
+    { id: 'macro', default: { macro: [{ wait: 50 }] } },
+    { id: 'unused', default: 'f4' },
+  ], [press('ok'), press('snd', 1), press('what', 2), press('nokey', 3), press('macro', 4)]));
+  assert.deepEqual(r.panel.actions, [
+    { id: 'ok', label: 'Two lines', default: 'ctrl+s' },
+    { id: 'snd', kind: 'sound' },
+    { id: 'nokey' },
+    { id: 'macro' },
+  ]);
+  assert.deepEqual(r.panel.pages[0].buttons.map((b) => b.type), ['press', 'press', 'none', 'press', 'press']);
+  // Bad Id, the repeated ok, a sound with a default, the unknown kind (and its button), the unknown key, the macro with only waits
+  assert.equal(r.warnings.length, 7, r.warnings.join('\n'));
+  assert.equal(validatePanel({ ...panel([], []), actions: 'x' }).ok, false);
 });
 
 test('problems with the panel as a whole make it invalid', () => {
@@ -72,7 +135,7 @@ test('problems with the panel as a whole make it invalid', () => {
   };
   bad(null, /object/);
   bad([], /object/);
-  bad({ ...panelWith([]), format: 2 }, /newer version/);
+  bad({ ...panelWith([]), format: 3 }, /newer version/);
   bad({ ...panelWith([]), format: '1' }, /format/);
   bad({ ...panelWith([]), grid: { cols: 0, rows: 3 } }, /grid/);
   bad({ ...panelWith([]), grid: { cols: 25, rows: 3 } }, /grid/);
@@ -106,7 +169,7 @@ test('an action that cannot work becomes a button without action, keeping its lo
     btn({ id: 'p', col: 2, type: 'page', page: 'missing', label: 'Nowhere' }),
     btn({ id: 'u', col: 3, type: 'launch', label: 'Unknown type' }),
   ]));
-  assert.deepEqual(r.panel.pages[0].buttons.map((b) => [b.type, b.label, b.key, b.keys, b.page]), [
+  assert.deepEqual(r.panel.pages[0].buttons.map((b) => [b.type, b.label, b.action, b.actions, b.page]), [
     ['none', 'Bad key', undefined, undefined, undefined],
     ['none', 'One key', undefined, undefined, undefined],
     ['none', 'Nowhere', undefined, undefined, undefined],
@@ -116,12 +179,12 @@ test('an action that cannot work becomes a button without action, keeping its lo
 });
 
 test('a combo can have several keys in order, up to the 64 characters the server accepts', () => {
-  const keyOf = (key) => validatePanel(panelWith([btn({ key })])).panel.pages[0].buttons[0];
-  assert.equal(keyOf('alt+numpad1+numpad6+numpad4').key, 'alt+numpad1+numpad6+numpad4');
-  assert.equal(keyOf('ctrl+shift+win+b').key, 'ctrl+shift+win+b');
+  const keyOf = (key) => validatePanel(panelWith([btn({ key })])).panel.actions[0]?.default;
+  assert.equal(keyOf('alt+numpad1+numpad6+numpad4'), 'alt+numpad1+numpad6+numpad4');
+  assert.equal(keyOf('ctrl+shift+win+b'), 'ctrl+shift+win+b');
   const long = 'ctrl+shift+alt+win+numpad1+numpad2+numpad3+numpad4+numpad5+numpad6';
   assert.ok(long.length > 64);
-  assert.equal(keyOf(long).type, 'none');
+  assert.equal(firstButton(validatePanel(panelWith([btn({ key: long })]))).type, 'none');
 });
 
 test('texts, emoji, colors and repeat values are cleaned', () => {
@@ -222,7 +285,7 @@ test('style values are checked one by one: bad ones are dropped, good ones stay'
   assert.equal(bg({ kind: 'image', file: 'images/abc.png' }, new Set()), undefined);
 });
 
-test(`a panel can use at most ${LIMITS.keys} different keys (the manifest limit)`, () => {
+test(`a panel can have at most ${LIMITS.actions} actions (the manifest limit)`, () => {
   const keyFor = (i) => ['', 'ctrl+', 'shift+', 'alt+', 'ctrl+shift+', 'ctrl+alt+', 'shift+alt+', 'ctrl+shift+alt+'][Math.floor(i / 24) % 8] +
     (Math.floor(i / 192) ? 'win+' : '') + 'f' + ((i % 24) + 1);
   const page = (from, n) => Array.from({ length: n }, (_, i) => btn({ col: i % 24, row: Math.floor(i / 24), key: keyFor(from + i) }));
@@ -231,12 +294,12 @@ test(`a panel can use at most ${LIMITS.keys} different keys (the manifest limit)
   assert.equal(keysOf(ok.panel).length, 300);
   const tooMany = validatePanel({ format: 1, grid: { cols: 24, rows: 24 }, pages: [{ id: 'p1', buttons: page(0, 300) }, { id: 'p2', buttons: page(300, 1) }] });
   assert.equal(tooMany.ok, false);
-  assert.match(tooMany.errors[0], /301 different keys/);
+  assert.match(tooMany.errors[0], /301 actions/);
 });
 
 test('keysOf lists each key once, normalized; imagesOf finds every image', () => {
   const { panel } = validatePanel(FULL);
-  assert.deepEqual(keysOf(panel), ['ctrl+c', 'alt', 'volup', 'f14', 'f15']);
+  assert.deepEqual(keysOf(panel), ['ctrl+c', 'alt', 'volup', 'f14', 'f15'], 'macro steps too');
   assert.deepEqual(keysOf(validatePanel(panelWith([btn({ key: 'Ctrl + C' }), btn({ col: 1, key: 'ctrl+c' })])).panel), ['ctrl+c']);
   const withBg = validatePanel({ ...FULL, style: { background: { kind: 'image', file: 'images/bg.png' } } }).panel;
   assert.deepEqual(imagesOf(withBg), ['images/0123456789ab.png', 'images/bg.png']);
@@ -267,9 +330,10 @@ test('buildShard writes a valid manifest and a layout.js that cannot break out o
   const { manifest, files } = buildShard({ panel, meta: { name: 'Mi panel </script>', icon: '🎛️', apps: ['obs64.exe'] } });
   assert.match(manifest.id, /^panel-mi-panel-script-[0-9a-f]{4}$/);
   assert.equal(manifest.version, '1.0.0');
-  assert.equal(manifest.minAppVersion, '0.4.0');
-  assert.deepEqual(manifest.permissions.keys, ['ctrl+c']);
-  const checked = validateManifest(JSON.parse(files['manifest.json']), { appVersion: '0.4.0' });
+  assert.equal(manifest.minAppVersion, '0.7.0');
+  assert.equal(manifest.permissions, undefined, 'a panel presses its actions, never keys of its own');
+  assert.deepEqual(manifest.actions, [{ id: 'a1', label: '</script><script>alert(1)</script> x', default: 'ctrl+c' }], 'one line');
+  const checked = validateManifest(JSON.parse(files['manifest.json']), { appVersion: '0.7.0' });
   assert.deepEqual(checked.errors, []);
   assert.deepEqual(checked.manifest.apps, ['obs64.exe']);
   assert.equal(manifest.tags, undefined, 'no tags chosen: no field');
@@ -282,6 +346,22 @@ test('buildShard writes a valid manifest and a layout.js that cannot break out o
   vm.runInNewContext(files['layout.js'], sandbox);
   assert.deepEqual(JSON.parse(JSON.stringify(sandbox.window.LS_PANEL)), panel);
   assert.equal(sandbox.window.LS_PANEL_NAME, 'Mi panel </script>');
+});
+
+test('the manifest lists every action with a name, its kind and its default', () => {
+  const keyLabel = (combo) => combo.toUpperCase();
+  const { manifest } = buildShard({ panel: validatePanel(FULL).panel, meta: { name: 'Stream' }, keyLabel });
+  assert.deepEqual(manifest.actions, [
+    { id: 'copy', label: 'Copy to clipboard', default: 'ctrl+c' },
+    { id: 'alt', label: 'ALT', default: 'alt' },
+    { id: 'vol', label: 'VOLUP', default: 'volup' },
+    { id: 'mic-on', label: 'Mic on', default: 'f14' },
+    { id: 'mic-off', label: 'Mic off', default: { macro: [{ keys: 'f15' }, { wait: 100 }, { text: 'Muted' }] } },
+    { id: 'browser', label: 'Browser', kind: 'open' },
+  ]);
+  const checked = validateManifest(manifest, { appVersion: '0.7.0' });
+  assert.deepEqual(checked.errors, []);
+  assert.equal(checked.manifest.actions.length, 6);
 });
 
 test('saving an existing panel keeps its id and manifest details and raises the version', () => {
@@ -337,10 +417,10 @@ test('a generated panel folder with the template passes the install review', () 
     const { panel } = validatePanel(FULL);
     const { manifest, files } = buildShard({ panel, meta: { name: 'Stream' }, template });
     for (const [name, content] of Object.entries(files)) fs.writeFileSync(path.join(dir, name), content);
-    const r = installer.describe(dir, { appVersion: '0.4.0' });
+    const r = installer.describe(dir, { appVersion: '0.7.0' });
     assert.deepEqual(r.errors, undefined);
     assert.equal(r.manifest.id, manifest.id);
-    assert.deepEqual(r.manifest.keys, ['ctrl+c', 'alt', 'volup', 'f14', 'f15']);
-    assert.equal(installer.describe(dir, { appVersion: '0.3.0' }).ok, false, 'older apps refuse panels');
+    assert.deepEqual(r.manifest.actions.map((a) => a.id), ['copy', 'alt', 'vol', 'mic-on', 'mic-off', 'browser']);
+    assert.equal(installer.describe(dir, { appVersion: '0.6.0' }).ok, false, 'older apps refuse format 2 panels');
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });

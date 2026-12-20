@@ -107,9 +107,9 @@ test('an exported panel installs again, and a panel with Stream Deck images is r
 
     const file = path.join(out, 'panel.libreshard');
     fs.writeFileSync(file, shardZip(src));
-    prepared = await installer.prepare(file, { appVersion: '0.4.0' });
+    prepared = await installer.prepare(file, { appVersion: '0.7.0' });
     assert.equal(prepared.ok, true, JSON.stringify(prepared.errors));
-    assert.deepEqual(prepared.manifest.keys, ['f13', 'f14']);
+    assert.deepEqual(prepared.manifest.actions.map((a) => a.default), [{ keys: 'f13' }, { keys: 'f14' }]);
     assert.deepEqual(filesUnder(prepared.root).sort(), filesUnder(src).sort());
     const back = JSON.parse(fs.readFileSync(path.join(prepared.root, 'panel.json'), 'utf8'));
     assert.deepEqual(validatePanel(back, { files: new Set(['images/aaaaaaaaaaaa.png', 'images/bbbbbbbbbbbb.png']) }).panel, panel);

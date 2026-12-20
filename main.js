@@ -11,6 +11,7 @@ const { Pairing, Devices, RateLimiter } = require('./pairing');
 const { ShardStore } = require('./shard-store');
 const moved = require('./moved');
 const { classifyKeys, validateManifest, httpsUrl, TAGS, MAX_TAGS, cleanTags } = require('./manifest');
+const Keycodes = require('./desktop/keycodes');
 const { validatePanel, imagesOf, importedImages, imageFile, buildShard, isOwnPanel, copyOfPanel, LIMITS: PANEL_LIMITS } = require('./panel-format');
 const zip = require('./zip');
 const download = require('./download');
@@ -1280,7 +1281,7 @@ async function start() {
     return { panel: r.panel, warnings: r.warnings, images, file };
   }
   const newPanel = () => ({
-    format: 1, grid: { cols: 5, rows: 3 },
+    format: 2, grid: { cols: 5, rows: 3 }, actions: [],
     pages: [{ id: 'p1', name: t('editor.pageName', { n: 1 }), layout: 'grid', buttons: [] }],
   });
 
@@ -1422,7 +1423,18 @@ async function start() {
     id: editing.id, meta: { name: editing.meta.name || '', icon: editing.meta.icon || '', tags: editing.meta.tags || [] }, tags: TAGS, maxTags: MAX_TAGS,
     panel: editing.panel, images: editing.images, warnings: editing.warnings, imported: editing.imported || null,
     copyOf: editing.copy ? { name: editing.copy.name, version: editing.copy.from.version, kind: editing.copy.kind } : null,
+    custom: customOf(editing.id),
   }));
+  // What the user chose on this PC (Actions window) for the actions of the panel being edited, as
+  // the tablet would see it, plus { none: true } for an action left unassigned: { actionId: value }
+  function customOf(id) {
+    if (!id || !store.get(id)) return {};
+    const out = {};
+    for (const [actionId, b] of Object.entries(store.bindingsOf(id))) {
+      out[actionId] = b.none ? { none: true } : b.keys !== undefined ? { keys: b.keys } : b.open ? { open: b.open.name } : b.sound ? { sound: true } : { macro: true };
+    }
+    return out;
+  }
   // The live warnings: the install review's risk classes, and keys this system can't press
   editorHandle('editor:check', (combos) => {
     if (!Array.isArray(combos) || combos.length > 1000 || combos.some((c) => typeof c !== 'string')) throw new Error('Invalid keys');
@@ -1459,9 +1471,17 @@ async function start() {
     const tags = Array.isArray(meta?.tags) ? cleanTags(meta.tags.filter((x) => typeof x === 'string')) : [];
     const template = {};
     for (const f of fs.readdirSync(PANEL_TEMPLATE)) template[f] = fs.readFileSync(path.join(PANEL_TEMPLATE, f), 'utf8');
-    const built = buildShard({ panel: r.panel, meta: { ...editing.meta, id: editing.id || undefined, name, icon, tags }, template });
+    const built = buildShard({
+      panel: r.panel, meta: { ...editing.meta, id: editing.id || undefined, name, icon, tags }, template,
+      keyLabel: (combo) => Keycodes.label(combo, process.platform),
+    });
     const checked = validateManifest(built.manifest, { appVersion: app.getVersion() });
     if (!checked.ok) throw new Error(checked.errors.join('\n'));
+    // Actions whose default changed in the editor: what the user picked for them in the Actions
+    // window goes, so the keys just chosen here are the ones that work. So does what was picked for
+    // actions the panel no longer has (pruneBindings), whose ids a new action may take.
+    const before = new Map((editing.id && store.get(editing.id) ? store.get(editing.id).manifest.actions : []).map((a) => [a.id, JSON.stringify(a.default)]));
+    const changed = checked.manifest.actions.filter((a) => before.has(a.id) && before.get(a.id) !== JSON.stringify(a.default)).map((a) => a.id);
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'libreshard-save-'));
     try {
       for (const [f, content] of Object.entries(built.files)) fs.writeFileSync(path.join(dir, f), content);
@@ -1470,6 +1490,9 @@ async function start() {
       for (const f of images) fs.copyFileSync(path.join(editing.draft, f), path.join(dir, f));
       // Whatever it was before 0.5.1, a panel saved here is now the user's own
       store.install(dir, checked.manifest, { source: { kind: 'editor' } });
+      store.pruneBindings(built.manifest.id);
+      const own = store.bindingsOf(built.manifest.id);
+      for (const actionId of changed) if (own[actionId]) store.setBinding(built.manifest.id, actionId, null);
     } catch (e) {
       log.error('panel-save-failed', { shard: built.manifest.id, error: e });
       throw e;
@@ -1487,6 +1510,7 @@ async function start() {
     // Tablets showing this panel reload it (like a development shard); new ones see it in the menu
     store.emit('files', built.manifest.id);
     log.info('panel-saved', {
+      actions: checked.manifest.actions.length, reset: changed.length || undefined,
       shard: built.manifest.id, version: built.manifest.version, new: !editing.id, copyOf: copy?.from.id,
       pages: r.panel.pages.length, buttons: r.panel.pages.reduce((n, p) => n + p.buttons.length, 0),
     });
@@ -1496,7 +1520,7 @@ async function start() {
     editing.copy = null; // from now on the copy is the user's own and saves in place
     editing.dirty = false;
     push(); // the PC window shows the new shard and what it's a copy of
-    return { ok: true, id: built.manifest.id, version: built.manifest.version, name: built.manifest.name, copied: !!copy };
+    return { ok: true, id: built.manifest.id, version: built.manifest.version, name: built.manifest.name, copied: !!copy, custom: customOf(built.manifest.id) };
   });
 
   /* ---------- Local panel ("This PC") ---------- */

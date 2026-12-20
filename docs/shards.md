@@ -382,6 +382,10 @@ You don't need any of the above for a grid of buttons: **New shard** in the Shar
 shard editor, where you place buttons, choose their keys, texts, icons and colors, add pages and
 pick its categories.
 Saving installs it like any other shard, ready on the tablet; its card shows an "Editor" badge.
+Each button runs an action, named after its text unless you give it another name, so **Actions**
+on its card lets you change any button's keys later without opening the editor. Several buttons
+can share one action. If you change an action's keys in the editor, saving uses them, even if you
+had picked others for it in **Actions**.
 
 **Edit** on its card opens it again. A shard made in the editor that you got from someone else (from
 the gallery, a web address or a file) says **Edit a copy** instead: saving it creates a new shard of
@@ -391,6 +395,8 @@ as it is and keeps getting its updates.
 Its folder has one extra file, `panel.json`, which is what the editor reads back; the
 rest (`index.html`, `layout.js`, the styles and scripts) is generated from it, so editing those
 files by hand is lost on the next save. `panel.json` may still change before LibreShard 1.0.
+Since 0.7.0 the editor saves format 2, with actions, which needs LibreShard 0.7.0 or newer; it opens
+shards made with earlier versions and converts them when you save them.
 For anything beyond a grid, write a shard as described in this guide, or let an AI assistant write
 it ([how](ai-assistant.md)).
 

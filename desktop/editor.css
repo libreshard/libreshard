@@ -67,6 +67,12 @@ body.editor { height: 100vh; overflow: hidden; }
 .ed-keyrow { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .ed-keyrow .key { font-size: 13px; padding: 4px 9px; }
 .ed-keyrow .key.empty { color: var(--gold); border-color: var(--gold); font-family: inherit; }
+/* Actions */
+.ed-props h3 { margin: 4px 0 0; font-size: 13px; font-weight: 600; }
+.ed-action { display: grid; gap: 10px; padding: 10px; border: 1px solid var(--line); border-radius: 10px; }
+.ed-actions { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; font-size: 13px; }
+.ed-actions .key { font-size: 12px; padding: 2px 7px; }
+.ed-actions .key.empty { color: var(--gold); border-color: var(--gold); font-family: inherit; }
 .ed-chooser { display: grid; gap: 8px; padding: 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--cell); }
 .ed-chooser select { width: 100%; }
 .ed-keyrow .btn.on { border-color: var(--accent); background: #0e3442; }

@@ -103,6 +103,22 @@ test('the user picks a key, leaves an action unassigned or restores it; each cha
   } finally { t.cleanup(); }
 });
 
+test('pruneBindings forgets what was picked for actions the shard no longer has, and nothing else', () => {
+  const t = setup();
+  try {
+    const s = t.make();
+    s.setBinding('mine', 'mute', { keys: 'f21' });
+    s.setBinding('mine', 'boost', { keys: 'f20' });
+    s.setBinding('disc', 'talk', { keys: 'f22' });
+    t.writeManifest({ id: 'mine', version: '1.0.1', actions: ACTIONS.filter((a) => a.id !== 'boost') });
+    s.load();
+    assert.deepEqual(s.bindingsOf('mine'), { mute: { keys: 'f21' }, boost: { keys: 'f20' } }, 'loading alone keeps them');
+    s.pruneBindings('mine');
+    assert.deepEqual(s.bindingsOf('mine'), { mute: { keys: 'f21' } });
+    assert.deepEqual(JSON.parse(fs.readFileSync(t.bindingsFile, 'utf8')), { mine: { mute: { keys: 'f21' } }, disc: { talk: { keys: 'f22' } } });
+  } finally { t.cleanup(); }
+});
+
 test('invalid bindings and unknown actions are refused without touching the file', () => {
   const t = setup();
   try {

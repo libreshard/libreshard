@@ -5,12 +5,26 @@
 // known fields survive, texts are trimmed, colors and keys are checked. Problems with one button or
 // one style value drop just that (listed in `warnings`); problems with the panel as a whole make it
 // invalid (`errors`). The editor's own output never has warnings, so saving treats them as errors.
+//
+// Format 2 (0.7.0): the panel lists its actions, and buttons name an action instead of a key, so the
+// user can give each one other keys on the PC (actions.js) and a panel isn't tied to one keyboard.
+//
+//   "actions": [{ "id": "a1", "label": "Mute", "default": "ctrl+m" },
+//               { "id": "a2", "default": { "macro": [{ "keys": "ctrl+a" }, { "text": "Hi" }] } }]
+//   buttons: { "type": "press", "action": "a1" } · { "type": "toggle", "actions": ["a1", "a2"] }
+//
+// An action's "label" is optional: without one the manifest gets the label of the first button
+// that uses it (actionLabels). "kind" is "open" or "sound" for an action whose target the user
+// picks on the PC; those have no default. Format 1 (0.4–0.6) panels, with "key" and "keys" on the
+// buttons, are read as format 2 (upgradePanel) and saved as format 2.
 const crypto = require('crypto');
 const { parse, normalize } = require('./keys');
+const { cleanMacro, ID: ACTION_ID, MAX_ACTIONS } = require('./actions');
 
-const FORMAT = 1;
-const MIN_APP_VERSION = '0.4.0';
-const LIMITS = { grid: 24, pages: 50, text: 60, note: 120, keys: 300, combo: 64, image: 288, buttonImage: 640, background: 1920, repeat: [50, 1000] };
+const FORMAT = 2;
+const MIN_APP_VERSION = '0.7.0';
+const LIMITS = { grid: 24, pages: 50, text: 60, note: 120, actions: MAX_ACTIONS, combo: 64, image: 288, buttonImage: 640, background: 1920, repeat: [50, 1000] };
+const ACTION_KINDS = ['keys', 'open', 'sound'];
 
 const TYPES = ['press', 'hold', 'repeat', 'toggle', 'page', 'label', 'none'];
 const KEYED = new Set(['press', 'hold', 'repeat']);
@@ -185,14 +199,16 @@ function cleanButton(raw, ctx) {
   if (!type) { warn(`${where}: unknown type`); type = 'none'; }
   const b = { id: raw.id, col, row, w, h, type };
 
+  const known = (id) => typeof id === 'string' && ctx.actions.has(id);
   if (KEYED.has(type)) {
-    b.key = key(raw.key);
-    if (!b.key) { warn(`${where}: unknown key`); b.type = 'none'; delete b.key; }
-    else if (type === 'repeat') b.repeat = intIn(raw.repeat, ...LIMITS.repeat) ?? 100;
+    if (!known(raw.action)) { warn(`${where}: unknown action`); b.type = 'none'; }
+    else {
+      b.action = raw.action;
+      if (type === 'repeat') b.repeat = intIn(raw.repeat, ...LIMITS.repeat) ?? 100;
+    }
   } else if (type === 'toggle') {
-    const keys = Array.isArray(raw.keys) && raw.keys.length === 2 ? raw.keys.map(key) : [];
-    if (keys.length !== 2 || keys.some((k) => !k)) { warn(`${where}: a toggle needs two known keys`); b.type = 'none'; }
-    else b.keys = keys;
+    if (!Array.isArray(raw.actions) || raw.actions.length !== 2 || !raw.actions.every(known)) { warn(`${where}: a toggle needs two known actions`); b.type = 'none'; }
+    else b.actions = [...raw.actions];
   } else if (type === 'page') {
     if (PAGE_TARGETS.includes(raw.page) || (typeof raw.page === 'string' && ctx.pageIds.has(raw.page))) b.page = raw.page;
     else { warn(`${where}: the page it opens doesn't exist`); b.type = 'none'; }
@@ -209,6 +225,60 @@ function cleanButton(raw, ctx) {
   return compact(b);
 }
 
+// One entry of "actions", or null to drop it (with a warning). A default that can't work is dropped
+// alone: the action stays, unassigned, and the editor asks for keys before saving.
+function cleanAction(raw, warn, where) {
+  if (!isObject(raw) || typeof raw.id !== 'string' || !ACTION_ID.test(raw.id)) { warn(`${where}: needs an "id" (lowercase letters, digits, - _ . /)`); return null; }
+  const kind = raw.kind === undefined ? 'keys' : oneOf(ACTION_KINDS, raw.kind);
+  if (!kind) { warn(`action "${raw.id}": unknown kind`); return null; }
+  // One line: it's the action's name in the PC's Actions window
+  const label = text(raw.label)?.replace(/\s+/g, ' ');
+  const a = { id: raw.id, label, kind: kind === 'keys' ? undefined : kind };
+  const d = raw.default;
+  if (d === undefined) return compact(a);
+  if (kind !== 'keys') warn(`action "${raw.id}": an "${kind}" action has no default`);
+  else if (typeof d === 'string') {
+    a.default = key(d);
+    if (!a.default) warn(`action "${raw.id}": unknown key`);
+  } else if (isObject(d) && Object.keys(d).length === 1 && 'macro' in d) {
+    const m = cleanMacro(d.macro);
+    if (m.error) warn(`action "${raw.id}": ${m.error}`); else a.default = { macro: m.steps };
+  } else warn(`action "${raw.id}": "default" must be a combo or { "macro": [...] }`);
+  return compact(a);
+}
+
+// A format 1 panel (0.4–0.6) as format 2: each different key becomes an action, in the order the
+// buttons use them, with that key as its default and no label (the button's is used). Keys that
+// can't be pressed get no action, so their buttons become "none" with the same warning as before.
+// Returns a new object; `raw` is left as it was.
+function upgradePanel(raw) {
+  const out = { ...raw, format: FORMAT, actions: [] };
+  const byKey = new Map();
+  const actionFor = (combo) => {
+    const k = key(combo);
+    if (!k) return undefined;
+    if (!byKey.has(k)) {
+      const id = 'a' + (byKey.size + 1);
+      byKey.set(k, id);
+      out.actions.push({ id, default: k });
+    }
+    return byKey.get(k);
+  };
+  if (Array.isArray(raw.pages)) {
+    out.pages = raw.pages.map((p) => (!isObject(p) || !Array.isArray(p.buttons) ? p : {
+      ...p,
+      buttons: p.buttons.map((b) => {
+        if (!isObject(b)) return b;
+        const { key: k, keys, ...rest } = b;
+        if (KEYED.has(b.type)) return { ...rest, action: actionFor(k) };
+        if (b.type === 'toggle') return { ...rest, actions: Array.isArray(keys) ? keys.map(actionFor) : undefined };
+        return rest;
+      }),
+    }));
+  }
+  return out;
+}
+
 // Checks a parsed panel.json. `files` (a Set of "images/…" paths present in the folder) makes
 // missing images count as invalid; without it only their names are checked.
 // Returns { ok, errors, warnings, panel }.
@@ -218,7 +288,8 @@ function validatePanel(raw, { files } = {}) {
   const warn = (m) => warnings.push(m);
   const fail = (m) => ({ ok: false, errors: [m], warnings, panel: null });
   if (!isObject(raw)) return fail('panel.json must be a JSON object');
-  if (raw.format !== FORMAT) return fail(raw.format > FORMAT ? 'this panel needs a newer version of LibreShard' : '"format" must be 1');
+  if (raw.format === 1) raw = upgradePanel(raw);
+  if (raw.format !== FORMAT) return fail(raw.format > FORMAT ? 'this panel needs a newer version of LibreShard' : '"format" must be 2');
 
   const cols = intIn(raw.grid?.cols, 1, LIMITS.grid);
   const rows = intIn(raw.grid?.rows, 1, LIMITS.grid);
@@ -237,6 +308,16 @@ function validatePanel(raw, { files } = {}) {
     pageIds.add(p.id);
   }
 
+  // Actions before buttons, which name them
+  if (raw.actions !== undefined && !Array.isArray(raw.actions)) return fail('"actions" must be a list');
+  const actions = new Map();
+  for (const [n, ra] of (raw.actions || []).entries()) {
+    const a = cleanAction(ra, warn, `action ${n + 1}`);
+    if (!a) continue;
+    if (actions.has(a.id)) { warn(`action "${a.id}" is repeated`); continue; }
+    actions.set(a.id, a);
+  }
+
   const buttonIds = new Set();
   const usedIds = new Set();
   for (const p of raw.pages) for (const b of Array.isArray(p.buttons) ? p.buttons : []) if (isObject(b) && typeof b.id === 'string') usedIds.add(b.id);
@@ -249,7 +330,7 @@ function validatePanel(raw, { files } = {}) {
     const taken = new Set();
     for (const [i, rb] of (Array.isArray(p.buttons) ? p.buttons : []).entries()) {
       const where = `page "${p.id}", button ${i + 1}`;
-      const b = cleanButton(rb, { grid, files, warn, where, pageIds });
+      const b = cleanButton(rb, { grid, files, warn, where, pageIds, actions });
       if (!b) continue;
       const cells = [];
       for (let c = b.col; c < b.col + b.w; c++) for (let r = b.row; r < b.row + b.h; r++) cells.push(c + ',' + r);
@@ -263,28 +344,52 @@ function validatePanel(raw, { files } = {}) {
     return page;
   });
 
+  // Only the actions some button uses stay (in the order they were listed)
+  const used = new Set(pages.flatMap((p) => p.buttons.flatMap(actionsOfButton)));
   const panel = compact({
     format: FORMAT,
     grid,
     pageBar: typeof raw.pageBar === 'boolean' ? raw.pageBar : undefined,
     style: cleanStyle(raw.style, files, warn),
+    actions: [...actions.values()].filter((a) => used.has(a.id)),
     pages,
   });
-  const keys = keysOf(panel);
-  if (keys.length > LIMITS.keys) errors.push(`the panel uses ${keys.length} different keys; the limit is ${LIMITS.keys}`);
+  if (panel.actions.length > LIMITS.actions) errors.push(`the panel has ${panel.actions.length} actions; the limit is ${LIMITS.actions}`);
   return { ok: errors.length === 0, errors, warnings, panel: errors.length ? null : panel };
 }
 
-// Every key a (validated) panel can press, without repeats: its manifest's permissions.keys
+// The actions one button presses
+const actionsOfButton = (b) => (b.action ? [b.action] : b.actions || []);
+
+// Every key the actions of a (validated) panel press by default, without repeats (macro steps too)
 function keysOf(panel) {
   const keys = new Set();
-  for (const p of panel.pages) {
-    for (const b of p.buttons) {
-      if (b.key) keys.add(b.key);
-      if (b.keys) b.keys.forEach((k) => keys.add(k));
-    }
+  for (const a of panel.actions) {
+    if (typeof a.default === 'string') keys.add(a.default);
+    else if (a.default?.macro) a.default.macro.forEach((st) => st.keys && keys.add(st.keys));
   }
   return [...keys];
+}
+
+// The name of each action in the PC's Actions window: { id: label }. Its own label, else the label
+// of the first button that uses it (a toggle's second action, the second state's label), else its
+// key as keyLabel(combo) writes it, else "Macro" (the editor shows the same names).
+function actionLabels(panel, keyLabel = (combo) => combo) {
+  const out = {};
+  for (const p of panel.pages) {
+    for (const b of p.buttons) {
+      actionsOfButton(b).forEach((id, i) => {
+        if (out[id]) return;
+        const label = i === 1 ? b.alt?.label || b.label : b.label;
+        if (label) out[id] = label.replace(/\s+/g, ' ');
+      });
+    }
+  }
+  for (const a of panel.actions) {
+    if (a.label) out[a.id] = a.label;
+    else if (!out[a.id]) out[a.id] = typeof a.default === 'string' ? keyLabel(a.default) : a.default ? 'Macro' : a.id;
+  }
+  return out;
 }
 
 // Every image a panel uses (icons and backgrounds of buttons and toggle second states, and the panel background)
@@ -329,7 +434,7 @@ const scriptJson = (v) => JSON.stringify(v).replace(/</g, '\\u003c').replace(/\u
 
 // The files of a panel's shard folder, except its images: manifest.json, panel.json and layout.js,
 // plus the template files (index.html, libreshard.css, …) given as { name: content }.
-// `meta` is what the manifest says besides keys: { id?, name, icon, description, author, apps,
+// `meta` is what the manifest says besides its actions: { id?, name, icon, description, author, apps,
 // version, license, url } (license and url are kept as they were; the install check validates them). Without an id it's a new panel; the version goes up on every save.
 // Panels made on this PC: saved by the editor here, or installed before 0.5.1, when no source was
 // recorded. Panels from the gallery, a web address or a file belong to someone else, and the editor
@@ -353,7 +458,14 @@ function copyOfPanel({ id, meta, format }) {
   return { meta: { ...rest, name: copyName(meta.name, format) }, copiedFrom: { id, version: version || null } };
 }
 
-function buildShard({ panel, meta = {}, template = {} }) {
+// The manifest's "actions": every action with a label (actionLabels) and its default
+function manifestActions(panel, keyLabel) {
+  const labels = actionLabels(panel, keyLabel);
+  return panel.actions.map((a) => compact({ id: a.id, label: labels[a.id], kind: a.kind, default: a.default }));
+}
+
+// `keyLabel(combo)` names an action that has nothing else to be called by ("Ctrl+M")
+function buildShard({ panel, meta = {}, template = {}, keyLabel }) {
   const manifest = compact({
     id: meta.id || panelId(meta.name),
     name: text(meta.name) || 'Panel',
@@ -366,7 +478,7 @@ function buildShard({ panel, meta = {}, template = {} }) {
     minAppVersion: MIN_APP_VERSION,
     apps: Array.isArray(meta.apps) && meta.apps.length ? meta.apps : undefined,
     tags: Array.isArray(meta.tags) && meta.tags.length ? meta.tags : undefined,
-    permissions: { keys: keysOf(panel) },
+    actions: manifestActions(panel, keyLabel),
   });
   const layout = '// Generated by LibreShard from panel.json: edit the panel in the editor instead.\n' +
     `window.LS_PANEL = ${scriptJson(panel)};\nwindow.LS_PANEL_NAME = ${scriptJson(manifest.name)};\n`;
@@ -381,4 +493,4 @@ function buildShard({ panel, meta = {}, template = {} }) {
   };
 }
 
-module.exports = { validatePanel, keysOf, imagesOf, importedImages, imageFile, buildShard, panelId, nextVersion, isOwnPanel, copyName, copyOfPanel, FORMAT, LIMITS, MIN_APP_VERSION };
+module.exports = { validatePanel, upgradePanel, keysOf, actionLabels, actionsOfButton, imagesOf, importedImages, imageFile, buildShard, panelId, nextVersion, isOwnPanel, copyName, copyOfPanel, FORMAT, LIMITS, MIN_APP_VERSION };

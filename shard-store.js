@@ -473,6 +473,24 @@ class ShardStore extends EventEmitter {
     this.emit('actions', id, publicActions(e.actions));
   }
 
+  // Drops what the user chose for actions the shard no longer has. Only for panels saved in the
+  // editor, whose action ids may be used again for new actions; other shards keep them, in case an
+  // update brings the action back.
+  pruneBindings(id) {
+    const e = this.mustGet(id);
+    if (!this.bindingsFile) return;
+    this.readBindings();
+    const map = this.bindings.get(id);
+    if (!map) return;
+    const kept = new Map([...map].filter(([actionId]) => e.actionMap.has(actionId)));
+    if (kept.size === map.size) return;
+    const next = new Map(this.bindings);
+    if (kept.size) next.set(id, kept); else next.delete(id);
+    saveBindings(this.bindingsFile, next);
+    this.bindings = next;
+    this.resolveActionsOf(e);
+  }
+
   // The user's own keys for a shard's actions, as saved: { actionId: binding }
   bindingsOf(id) { return Object.fromEntries(this.bindings.get(id) || []); }
 
