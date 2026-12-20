@@ -10,7 +10,7 @@ const vm = require('vm');
 
 const context = { window: {}, document: { readyState: 'complete' } };
 vm.runInNewContext(fs.readFileSync(path.join(__dirname, '..', 'shard-base', 'panel.js'), 'utf8'), context);
-const { clockTime, cleanWidget } = context.window.LibrePanel;
+const { clockTime, cleanWidget, fillLive } = context.window.LibrePanel;
 const plain = (v) => (v === undefined ? v : JSON.parse(JSON.stringify(v))); // objects from the other context
 
 test('times: minutes and seconds, hours once there are some, tenths for the stopwatch under an hour', () => {
@@ -54,4 +54,13 @@ test('saved timers: time left, when it ends, or finished; nothing longer than it
 test('clocks and other buttons have no saved state', () => {
   assert.equal(cleanWidget({ id: 'c', type: 'clock' }, { n: 1 }), undefined);
   assert.equal(cleanWidget({ id: 'p', type: 'press' }, { n: 1 }), undefined);
+});
+
+test('live text: each token gets its value, rounded; unknown data is a dash and other braces stay', () => {
+  const d = { volume: { level: 40.4, muted: false }, system: { cpu: 7.6, ram: 51 }, media: { title: 'Song', artist: '' }, app: { name: 'Firefox' } };
+  assert.equal(fillLive('{volume}% · {cpu}% · {ram}%', d), '40% · 8% · 51%');
+  assert.equal(fillLive('{media.title} — {media.artist}', d), 'Song — —');
+  assert.equal(fillLive('{app} {media.album} {x}', d), 'Firefox {media.album} {x}');
+  assert.equal(fillLive('{volume} {app}', { volume: null }), '— —');
+  assert.equal(fillLive('{volume}', undefined), '—');
 });

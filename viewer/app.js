@@ -150,6 +150,7 @@ function connect(mode) {
     if (m.type === 'error' && m.code === 'sound-failed') showToast(t(m.reason === 'missing' ? 'viewer.soundMissing' : 'viewer.soundFailed'));
     if (m.type === 'error' && m.code === 'key-unavailable') showToast(t('viewer.keyUnavailable', { keys: m.keys.toUpperCase() }));
     if (m.type === 'error' && m.code === 'text-failed') showToast(t('viewer.textFailed'));
+    if (m.type === 'error' && m.code === 'set-failed') showToast(t('viewer.setFailed'));
   };
   ws.onclose = (e) => {
     authed = false;
@@ -981,6 +982,12 @@ window.addEventListener('message', (e) => {
     if (d.kind === 'alarm') {
       if (canVibrate && Date.now() - lastAlarm >= ALARM_MS) { lastAlarm = Date.now(); navigator.vibrate([200, 100, 200, 100, 200]); }
     } else if (vibrateOnPress()) navigator.vibrate(d.kind === 'long' ? 40 : 15);
+    return;
+  }
+
+  // A value action (Shard.set, a [data-action-value] slider): the PC checks it against the action
+  if (d.t === 'set') {
+    if (typeof d.action === 'string' && typeof d.value === 'number' && Number.isFinite(d.value)) send({ type: 'set', shard: current, action: d.action, value: d.value });
     return;
   }
 

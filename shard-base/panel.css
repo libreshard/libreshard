@@ -99,3 +99,15 @@ body.lsp-body { background: var(--lsp-bg, radial-gradient(110% 80% at 100% 0%, #
 @media (prefers-reduced-motion: reduce) {
   .lsp-done { animation: none; background: var(--lsp-active, var(--ls-cyan)); color: var(--lsp-active-text, var(--ls-navy)); }
 }
+
+/* A slider (panel.js): its text and icon over a range that fills the rest of the button. A button
+   taller than wide gets an upright one (bottom is the minimum). */
+.lsp-slider { cursor: default; gap: .4em; padding: .5em .8em; }
+.lsp-slider:active { background: var(--lsp-fill, linear-gradient(180deg, var(--ls-raised), var(--ls-surface))); border-color: var(--lsp-border-color, var(--ls-line)); color: var(--lsp-text, var(--ls-text)); transform: none; }
+.lsp-slider.lsp-has-bg:active::before { opacity: 0; }
+.lsp-slider:has(.is-unbound) { opacity: .4; }
+.lsp-range {
+  position: relative; width: 100%; min-height: 0; margin: 0; flex: 1 1 auto; max-height: 64px;
+  accent-color: var(--lsp-active, var(--ls-cyan)); touch-action: none; cursor: pointer;
+}
+.lsp-vertical .lsp-range { writing-mode: vertical-lr; direction: rtl; width: auto; height: 100%; max-height: none; max-width: 64px; }

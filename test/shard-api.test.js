@@ -152,6 +152,7 @@ function fakeClock() {
   let seq = 0;
   const timers = new Map();
   return {
+    now: () => now,
     setTimeout: (fn, ms) => { timers.set(++seq, { fn, at: now + ms }); return seq; },
     clearTimeout: (id) => timers.delete(id),
     advance(ms) {
@@ -309,4 +310,37 @@ test('a repeating button\'s first press makes the sound; the ones that follow ca
   assert.deepEqual(live.posted.map(({ action, tapSound, repeat }) => [action, tapSound, repeat]), [
     ['vol', 'tap', undefined], ['vol', 'tap', true], ['vol', 'tap', true],
   ]);
+});
+
+/* ---------- Value actions ---------- */
+
+test('Shard.set sends a value at most every 50 ms per action, always ending with the last one', () => {
+  const clock = fakeClock();
+  clock.advance(1000);
+  const { Shard, posted } = loadLive({ setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout, Date: { now: clock.now } });
+  const sets = () => posted.filter((m) => m.t === 'set').map(({ action, value }) => [action, value]);
+  Shard.set('vol', 10);
+  Shard.set('vol', 11);
+  Shard.set('vol', '12');
+  Shard.set('pan', 0.5);
+  Shard.set('vol', NaN);
+  Shard.set('vol', 'loud');
+  assert.deepEqual(sets(), [['vol', 10], ['pan', 0.5]], 'the first goes at once; each action on its own');
+  clock.advance(20);
+  Shard.set('vol', 13);
+  clock.advance(29);
+  assert.equal(sets().length, 2);
+  clock.advance(1);
+  assert.deepEqual(sets().at(-1), ['vol', 13], 'the latest, 50 ms after the first');
+  clock.advance(200);
+  assert.equal(sets().length, 3, 'nothing more');
+});
+
+test('moving an <input data-action-value> sets its action', () => {
+  const { posted, fire } = loadLive();
+  const range = button({ 'data-action-value': 'vol' });
+  range.value = '42';
+  fire('input', { target: range });
+  fire('input', { target: button({ 'data-action': 'mute' }) });
+  assert.deepEqual(posted.filter((m) => m.t === 'set').map(({ action, value }) => [action, value]), [['vol', 42]]);
 });

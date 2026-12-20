@@ -10,6 +10,10 @@
 // Widgets (clock, timer, stopwatch, counter) work here alone: they send nothing to the PC. A tap
 // starts, pauses or counts; a long press resets (or, on a counter, subtracts). Their state is saved
 // on the tablet with the toggles', so a running stopwatch or timer keeps going across reloads.
+// A slider (0.7.2) is an <input type="range" data-action-value>: the shard API sends its value. One
+// that sets the master volume follows it, except while the finger is on it. Texts with {volume},
+// {cpu}, {ram}, {media.title}, {media.artist} or {app} show that live data from the PC (Shard.onState);
+// the editor's preview shows them as written.
 (() => {
   const FONTS = { mono: 'var(--ls-mono)', serif: 'Georgia, Cambria, "Times New Roman", serif' };
   const SCALE = { s: '0.85', l: '1.2' };
@@ -39,7 +43,7 @@
   }
   // What an action does by default, for a label: its keys, "Macro", or ↗ and ♪ for an action that
   // opens something or plays a sound (picked on the PC)
-  const defaultLabel = (a) => (!a ? '' : typeof a.default === 'string' ? keyLabel(a.default) : a.default ? 'Macro'
+  const defaultLabel = (a) => (!a || a.kind === 'value' ? '' : typeof a.default === 'string' ? keyLabel(a.default) : a.default ? 'Macro'
     : a.kind === 'open' ? '↗' : a.kind === 'sound' ? '♪' : '');
 
   // The panel's look as variables on <html>: its theme's base colors (--ls-*, from themes.js) and
@@ -85,6 +89,26 @@
     return { bleed: b.imageFit === 'bleed', style: s };
   }
 
+  /* ---------- Live data ---------- */
+  const LIVE_TEXT = /\{(volume|cpu|ram|media\.title|media\.artist|app)\}/g;
+  let live = null; // the last live data from the PC ({ volume, media, system, app }), null until it comes
+  const liveTexts = new Set(); // [element, text] of the texts on screen that show live data
+  const percent = (v) => (typeof v === 'number' && Number.isFinite(v) ? String(Math.round(v)) : null);
+  // One token's value in the live data `d`; '—' while unknown (nothing playing, no sound device…)
+  function liveValue(token, d) {
+    const v = token === 'volume' ? percent(d.volume?.level)
+      : token === 'cpu' ? percent(d.system?.cpu)
+        : token === 'ram' ? percent(d.system?.ram)
+          : token === 'media.title' ? d.media?.title
+            : token === 'media.artist' ? d.media?.artist
+              : d.app?.name;
+    return typeof v === 'string' && v ? v : '—';
+  }
+  const fillLive = (text, d) => text.replace(LIVE_TEXT, (_, token) => liveValue(token, d || {}));
+  // A text with its tokens filled in; as written where there is no shard API (the editor's preview)
+  const liveText = (text) => (window.Shard ? fillLive(text, live) : text);
+  const showLive = () => { for (const [el, text] of liveTexts) el.textContent = liveText(text); };
+
   function content(btn, look, imageUrl) {
     const icon = look.icon;
     const parts = [];
@@ -97,7 +121,9 @@
     } else if (icon?.kind === 'builtin') parts.push(make('span', 'ls-i i-' + icon.name));
     else if (icon?.kind === 'emoji') parts.push(make('span', 'lsp-emoji', icon.text));
     if (look.label) {
-      const label = make('span', 'lsp-text', look.label);
+      const label = make('span', 'lsp-text', liveText(look.label));
+      LIVE_TEXT.lastIndex = 0;
+      if (LIVE_TEXT.test(look.label)) liveTexts.add([label, look.label]);
       if (look.labelSize && look.labelSize !== 'm') label.classList.add('lsp-' + look.labelSize);
       if (look.labelPos === 'top') parts.unshift(label); else parts.push(label);
     } else if (!icon && look.does !== undefined && (look.does || window.Shard)) {
@@ -122,6 +148,8 @@
   let panelStyle = {};
   let onActions = () => {};
   let listening = false;
+  let onLive = () => {};
+  let watching = false;
 
   /* ---------- Widgets ---------- */
   const WIDGETS = new Set(['clock', 'timer', 'stopwatch', 'counter']);
@@ -214,7 +242,7 @@
       if (!e.isPrimary) { touch = null; return; }
       touch = null;
       if (!swiper || !win.Shard || e.pointerType === 'mouse') return;
-      if (e.target.closest && e.target.closest('[data-action-hold], [data-repeat], .lsp-tabs')) return;
+      if (e.target.closest && e.target.closest('[data-action-hold], [data-repeat], [data-action-value], .lsp-tabs')) return;
       touch = { id: e.pointerId, x: e.clientX, y: e.clientY, t: e.timeStamp };
     });
     doc.addEventListener('pointerup', (e) => {
@@ -389,20 +417,62 @@
       });
     }
 
+    // A slider's range: the action's own (0–100 unless it says otherwise). While the finger is on it,
+    // and a moment after, the live volume doesn't move it (the PC answers a little later).
+    const sliders = new Set(); // [input, action] of the sliders on screen that follow the volume
+    let draggedAt = 0;
+    const DRAG_QUIET_MS = 800;
+    function slider(el, b, look) {
+      const a = actions.get(b.action) || {};
+      const input = make('input', 'lsp-range');
+      input.type = 'range';
+      input.min = String(a.min ?? 0);
+      input.max = String(a.max ?? 100);
+      input.step = String(a.step ?? 1);
+      input.dataset.actionValue = b.action;
+      input.setAttribute('aria-label', look.label ? liveText(look.label) : a.label || '');
+      const at = slideValue(a);
+      input.value = at === null ? String((Number(input.min) + Number(input.max)) / 2) : String(at);
+      if (window.Shard) {
+        const busy = () => { draggedAt = Infinity; };
+        const free = () => { draggedAt = Date.now(); };
+        input.addEventListener('pointerdown', busy);
+        for (const type of ['pointerup', 'pointercancel', 'change']) input.addEventListener(type, free);
+        input.addEventListener('input', () => { if (draggedAt !== Infinity) draggedAt = Date.now(); });
+        if (a.default?.builtin === 'volume') sliders.add([input, a]);
+      } else { input.tabIndex = -1; input.style.pointerEvents = 'none'; } // the editor's preview: a click selects the button
+      el.append(input);
+    }
+    // Where a slider that follows the volume stands now, in its own range (null: not known)
+    function slideValue(a) {
+      const level = a.default?.builtin === 'volume' ? live?.volume?.level : null;
+      if (typeof level !== 'number') return null;
+      const min = a.min ?? 0;
+      const max = a.max ?? 100;
+      return min + (level / 100) * (max - min);
+    }
+    function followVolume() {
+      if (Date.now() - draggedAt < DRAG_QUIET_MS) return;
+      for (const [input, a] of sliders) {
+        const v = slideValue(a);
+        if (v !== null) input.value = String(v);
+      }
+    }
+
     function button(b) {
       let look = b.type === 'toggle' && saved.toggles[b.id] && b.alt ? { ...b, ...b.alt } : b;
       // The action this button runs now (a toggle's depends on its state)
       const action = b.action || (b.actions && b.actions[saved.toggles[b.id] ? 1 : 0]);
-      if (action) look = { ...look, does: defaultLabel(actions.get(action)) };
+      if (action && b.type !== 'slider') look = { ...look, does: defaultLabel(actions.get(action)) };
       // A page button with nothing to show says where it goes
       if (b.type === 'page' && !look.label && !look.icon) {
         const target = { back: '↩', next: '→', prev: '←' }[b.page] || '→ ' + (pages.find((p) => p.id === b.page)?.name || '');
         look = { ...look, label: target };
       }
       const widget = WIDGETS.has(b.type);
-      const tag = b.type === 'label' || b.type === 'none' || b.type === 'clock' ? 'div' : 'button';
+      const tag = b.type === 'label' || b.type === 'none' || b.type === 'clock' || b.type === 'slider' ? 'div' : 'button';
       const el = make(tag, 'ls-btn lsp-btn' + (b.type === 'label' ? ' lsp-label' : b.type === 'none' ? ' lsp-none' : '') +
-        (widget ? ' lsp-widget lsp-' + b.type : ''));
+        (widget ? ' lsp-widget lsp-' + b.type : '') + (b.type === 'slider' ? ' lsp-slider' + (b.h > b.w ? ' lsp-vertical' : '') : ''));
       el.dataset.id = b.id;
       el.style.gridColumn = `${b.col + 1} / span ${b.w}`;
       el.style.gridRow = `${b.row + 1} / span ${b.h}`;
@@ -420,6 +490,7 @@
       // Its own sound on tap, read by the shard API (a toggle passes it itself)
       if (b.tapSound && b.type !== 'toggle') el.dataset.tapSound = b.tapSound;
       content(el, look, imageUrl);
+      if (b.type === 'slider') slider(el, b, look);
       if (widget) {
         // The time or count, under the label (over it when the label goes at the bottom)
         const value = make('span', 'lsp-value');
@@ -430,7 +501,7 @@
         paint(el, b);
         widgetInput(el, b);
       }
-      if (!look.label && tag === 'button' && !widget) {
+      if (!look.label && tag === 'button' && !widget && b.type !== 'slider') {
         const what = action ? actions.get(action)?.label || look.does : b.type === 'page' ? b.page : '';
         if (what) el.setAttribute('aria-label', what);
       }
@@ -462,6 +533,8 @@
 
     function draw() {
       shown.clear();
+      liveTexts.clear();
+      sliders.clear();
       grid.replaceChildren(...pages[current].buttons.map(button));
       tick();
       showActions();
@@ -502,6 +575,15 @@
       Shard.actions().then((v) => onActions(v)).catch(() => {});
     }
 
+    // Live data, when the panel shows any (the manifest asks for it; the user approved it or not)
+    const wantsLive = pages.some((p) => p.buttons.some((b) => b.type === 'slider' ||
+      [b.label, b.alt?.label].some((text) => text && text.search(LIVE_TEXT) >= 0)));
+    onLive = (d) => { live = d && typeof d === 'object' ? d : {}; showLive(); followVolume(); };
+    if (window.Shard && wantsLive && Shard.onState) {
+      if (!watching) { watching = true; Shard.onState((d) => onLive(d)); }
+      Shard.state().then((d) => onLive(d)).catch(() => {});
+    }
+
     // The page and toggles this tablet had, once the viewer answers (the redraw is cheap)
     if (window.Shard && opts.restore !== false) {
       Shard.load().then((d) => {
@@ -524,7 +606,7 @@
     return { showPage: (id) => { const i = pages.findIndex((p) => p.id === id); if (i >= 0) { current = i; draw(); } } };
   }
 
-  window.LibrePanel = { render, swipeStep, clockTime, cleanWidget };
+  window.LibrePanel = { render, swipeStep, clockTime, cleanWidget, fillLive };
 
   if (window.LS_PANEL) {
     const start = () => render(window.LS_PANEL, document.getElementById('panel'), { name: window.LS_PANEL_NAME });

@@ -12,6 +12,23 @@
   const send = (t, keys, opts) => post(Object.assign({ t, keys }, extra(opts)));
   const sendAction = (t, action, opts) => post(Object.assign({ t, action: String(action) }, extra(opts)));
 
+  // Value actions (0.7.2): a slider moves many times a second, so each action sends at most one value
+  // every SET_MS, and always the last one
+  const SET_MS = 50;
+  const setters = new Map();
+  function setValue(id, value) {
+    id = String(id);
+    value = Number(value);
+    if (!Number.isFinite(value)) return;
+    let s = setters.get(id);
+    if (!s) setters.set(id, s = { last: 0, timer: null, value });
+    s.value = value;
+    if (s.timer) return;
+    const fire = () => { s.timer = null; s.last = Date.now(); post({ t: 'set', action: id, value: s.value }); };
+    const wait = s.last + SET_MS - Date.now();
+    if (wait <= 0) fire(); else s.timer = setTimeout(fire, wait);
+  }
+
   // The viewer's replies to Shard.load(), Shard.settings(), Shard.actions() and Shard.state(), and
   // settings, action keys or live data changed on the PC
   let reqId = 0;
@@ -101,6 +118,9 @@
     action: (id, opts) => sendAction('press', id, opts),
     actionDown: (id, opts) => sendAction('down', id, opts),
     actionUp: (id) => sendAction('up', id),
+    // A value action (kind "value" in the manifest): the number goes to what the user set on the PC,
+    // such as the master volume. The PC checks it against the action's min, max and step.
+    set: setValue,
     // The keys of each action right now, as { id: { keys: 'ctrl+f13' } }, or null for an action
     // that presses nothing (unassigned, or waiting for approval). onActions(cb) calls cb when they change.
     actions: () => ask({ t: 'actions' }, {}, (v) => v || {}),
@@ -121,6 +141,12 @@
     // most one every few seconds.
     vibrate: (kind) => post({ t: 'vibrate', kind: kind === 'alarm' || kind === 'long' ? kind : 'tap' }),
   };
+
+  // <input type="range" data-action-value="vol">: each move sets that value action
+  document.addEventListener('input', (e) => {
+    const el = e.target && e.target.closest && e.target.closest('[data-action-value]');
+    if (el) setValue(el.dataset.actionValue, el.value);
+  });
 
   // A button presses keys (data-key) or an action (data-action, which wins if it has both)
   const TAP = '[data-key],[data-action]';

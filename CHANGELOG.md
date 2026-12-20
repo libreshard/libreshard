@@ -20,6 +20,14 @@ All notable changes to LibreShard are listed here. The format follows
   window's title; the review lists it under **Can see**. The PC only reads it while such a shard is
   open on a tablet. For shard authors: `Shard.state()` and `Shard.onState(cb)`, in
   [docs/shards.md](docs/shards.md#live-data-from-the-pc).
+- **Sliders and live text in the shard editor.** A new **Slider** button sets the PC's master
+  volume as you slide it, and follows the volume when it changes on the PC. A button's text can show
+  live data: `{volume}`, `{cpu}`, `{ram}`, `{media.title}`, `{media.artist}` and `{app}`. Shards
+  with either need LibreShard 0.7.2.
+- **Value actions.** For shard authors: an action of kind `value` takes a number from the tablet,
+  `Shard.set(id, value)` or `<input type="range" data-action-value="id">`, within its `min`, `max`
+  and `step`. Its target is set on the PC; for now, the master volume on Windows and Linux. The PC
+  checks each value and applies only the latest one, and pausing LibreShard stops it.
 
 ## [0.7.1] - 2026-12-20
 

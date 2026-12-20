@@ -485,8 +485,8 @@ function review(data, mode) {
   const actionRow = (a) => h('div', { class: 'action-review' + (newActions.includes(a.id) && mode !== 'view' ? ' new' : '') },
     h('span', null, a.group ? a.group + ' · ' + a.label : a.label),
     a.default
-      ? h('span', { class: 'key' + (riskyIn(a.default, data.risk) ? ' danger' : '') }, bindingLabel(a.default))
-      : h('span', { class: 'hint small' }, t({ open: 'review.opensChoice', sound: 'review.soundChoice' }[a.kind] || 'review.noActionKey')),
+      ? h('span', { class: 'key' + (a.default.builtin ? ' text' : '') + (riskyIn(a.default, data.risk) ? ' danger' : '') }, bindingLabel(a.default))
+      : h('span', { class: 'hint small' }, t({ open: 'review.opensChoice', sound: 'review.soundChoice', value: 'review.valueChoice' }[a.kind] || 'review.noActionKey')),
     a.default && a.default.macro ? h('div', { class: 'macro-sum' }, M.summary(a.default.macro, t, keyLabel)) : null);
   const warnings = [];
   if (data.risk.warning) warnings.push(h('div', { class: 'warnbox danger' }, t('risk.warning')));
@@ -623,9 +623,12 @@ const keyLabel = (combo) => K.label(combo, state.platform);
 // them is a system shortcut
 const soundOf = (id) => (state.sounds?.list || []).find((x) => x.id === id) || null;
 const bindingLabel = (b) => (!b ? '' : b.keys !== undefined ? keyLabel(b.keys) : b.open ? t('open.chip', { name: b.open.name })
-  : b.sound ? (soundOf(b.sound) ? t('sound.chip', { name: soundOf(b.sound).name }) : t('sound.missing')) : t('macro.chip', { count: b.macro.length }));
+  : b.sound ? (soundOf(b.sound) ? t('sound.chip', { name: soundOf(b.sound).name }) : t('sound.missing'))
+    : b.builtin ? t('builtin.' + b.builtin) : t('macro.chip', { count: b.macro.length }));
 // What an action of kind "open" or "sound" says while nothing is picked
-const pickKind = (a) => (a.kind === 'open' || a.kind === 'sound' ? a.kind : null);
+const pickKind = (a) => (a.kind === 'open' || a.kind === 'sound' || a.kind === 'value' ? a.kind : null);
+// What an action without a default says it waits for
+const CHOOSE = { open: 'actions.openChoose', sound: 'actions.soundChoose', value: 'actions.valueChoose' };
 // One decimal for seconds, in the page's language
 const fmtSeconds = (s) => t('sound.seconds', { n: (Math.round(s * 10) / 10).toLocaleString(state.locale) });
 const bindingCombos = (b) => (!b ? [] : b.keys !== undefined ? [b.keys] : b.macro ? b.macro.filter((st) => st.keys).map((st) => st.keys) : []);
@@ -708,12 +711,14 @@ function drawActions() {
       h('div', { class: 'action-head' },
         h('div', { class: 'grow' },
           h('div', { class: 'name' }, a.label, a.pending ? h('span', { class: 'badge warn' }, t('actions.pendingBadge')) : null),
-          h('div', { class: 'meta' }, !a.custom ? (a.default ? t('actions.byDefault') : t({ open: 'actions.openChoose', sound: 'actions.soundChoose' }[a.kind] || 'actions.noDefault'))
+          h('div', { class: 'meta' }, !a.custom ? (a.default ? t('actions.byDefault') : t(CHOOSE[a.kind] || 'actions.noDefault'))
             : !a.binding ? t('actions.cleared')
               : a.default ? t('actions.customOf', { keys: bindingLabel(a.default) }) : t('actions.customNoDefault'))),
-        h('span', { class: 'key' + (shown ? '' : ' empty') + (risky || lostSound ? ' danger' : '') },
+        h('span', { class: 'key' + (shown ? '' : ' empty') + (shown && shown.builtin ? ' text' : '') + (risky || lostSound ? ' danger' : '') },
           shown ? bindingLabel(shown) : t(pickKind(a) ? 'actions.noneOpen' : 'actions.none')),
         h('div', { class: 'action-buttons' },
+        // A value action only goes to one of the PC's own targets: offered while it goes to none
+        a.kind === 'value' ? (a.binding && a.binding.builtin === 'volume' ? null : h('button', { class: 'btn small', onclick: () => setActionKey(a.id, { builtin: 'volume' }) }, t('builtin.volume'))) : [
         h('button', { class: 'btn small' + (capturing ? ' primary' : ''), onclick: () => (capturing ? stopActionCapture() : startActionCapture(a.id)) },
           capturing ? t('editor.capturing') : t('actions.change')),
         h('button', { class: 'btn small' + (choosing ? ' on' : ''), onclick: () => { v.chooser = choosing ? null : a.id; v.macro = null; v.opener = null; v.soundPick = null; drawActions(); } }, t('editor.chooseKey')),
@@ -723,7 +728,7 @@ function drawActions() {
           v.soundPick = picking ? null : a.id;
           v.chooser = null; v.macro = null; v.opener = null; v.capture = null;
           drawActions();
-        } }, t('actions.sound')),
+        } }, t('actions.sound'))],
         // Without a default, removing it is going back to how the shard left it
         a.binding ? h('button', { class: 'btn small', onclick: () => setActionKey(a.id, a.default ? { none: true } : null) }, t('actions.clear')) : null,
         a.custom && a.default ? h('button', { class: 'btn small', onclick: () => setActionKey(a.id, null) }, t('actions.restore')) : null)),
@@ -1252,12 +1257,12 @@ async function importBackup() {
       h('div', { class: 'label' }, t('backup.actionKeys', { count: s.actionKeys.length })),
       s.riskyActionKeys.length ? h('div', { class: 'warnbox warn' }, t('backup.actionKeysRisky')) : null,
       h('div', { class: 'action-review-list' }, s.actionKeys.map((a) => {
-        const b = a.keys ? { keys: a.keys } : a.macro ? { macro: a.macro } : a.sound ? { sound: a.sound } : null;
+        const b = a.keys ? { keys: a.keys } : a.macro ? { macro: a.macro } : a.sound ? { sound: a.sound } : a.builtin ? { builtin: a.builtin } : null;
         // A sound named as the backup names it: it may not be in this PC's library yet
         const label = a.sound ? (a.soundName ? t('sound.chip', { name: a.soundName }) : t('sound.missing')) : bindingLabel(b);
         return h('div', { class: 'action-review' },
           h('span', null, a.shard + ' · ' + a.action),
-          b ? h('span', { class: 'key' + (riskyIn(b, { dangerous: s.riskyActionKeys }) ? ' danger' : '') }, label) : h('span', { class: 'hint small' }, t('review.noActionKey')),
+          b ? h('span', { class: 'key' + (b.builtin ? ' text' : '') + (riskyIn(b, { dangerous: s.riskyActionKeys }) ? ' danger' : '') }, label) : h('span', { class: 'hint small' }, t('review.noActionKey')),
           b && b.macro ? h('div', { class: 'macro-sum' }, M.summary(b.macro, t, keyLabel)) : null);
       }))) : null,
     s.actionOpens.length ? h('div', { class: 'section' },

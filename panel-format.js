@@ -25,20 +25,28 @@
 // seconds true or not), "timer" (duration in seconds), "stopwatch" and "counter" (step, and onLong
 // "reset" to reset instead of subtracting one step). panel.js keeps their state on the tablet.
 //
+// A "slider" button (0.7.2) sets a value action ("kind": "value", default { "builtin": "volume" },
+// range 0–100) as the finger moves, and follows the master volume when that's what it sets. A
+// button's text may show live data from the PC with {volume}, {cpu}, {ram}, {media.title},
+// {media.artist} and {app} (liveText). Panels that use either need LibreShard 0.7.2 and ask for
+// those kinds of data in the manifest's permissions.state (liveKinds).
+//
 // Format 1 (0.4–0.6) panels, with "key" and "keys" on the buttons, are read as format 2
 // (upgradePanel) and saved as format 2.
 const crypto = require('crypto');
 const { parse, normalize } = require('./keys');
-const { cleanMacro, ID: ACTION_ID, MAX_ACTIONS } = require('./actions');
+const { cleanMacro, ID: ACTION_ID, MAX_ACTIONS, BUILTINS } = require('./actions');
 
 const FORMAT = 2;
 const MIN_APP_VERSION = '0.7.0';
+// What a panel with a slider or live text needs
+const LIVE_APP_VERSION = '0.7.2';
 const LIMITS = { grid: 24, pages: 50, text: 60, note: 120, actions: MAX_ACTIONS, combo: 64, image: 288, buttonImage: 640, background: 1920, repeat: [50, 1000], duration: [1, 24 * 3600], step: [1, 1000] };
-const ACTION_KINDS = ['keys', 'open', 'sound'];
+const ACTION_KINDS = ['keys', 'open', 'sound', 'value'];
 // Widgets work on the tablet alone: they send nothing to the PC and need no permission
 const WIDGETS = ['clock', 'timer', 'stopwatch', 'counter'];
 
-const TYPES = ['press', 'hold', 'repeat', 'toggle', 'page', 'label', 'none', ...WIDGETS];
+const TYPES = ['press', 'hold', 'repeat', 'toggle', 'slider', 'page', 'label', 'none', ...WIDGETS];
 const KEYED = new Set(['press', 'hold', 'repeat']);
 const PAGE_TARGETS = ['back', 'next', 'prev'];
 const LABEL_POS = ['top', 'middle', 'bottom'];
@@ -51,6 +59,16 @@ const FONTS = ['system', 'mono', 'serif'];
 const FILLS = ['flat', 'gradient', 'none'];
 const IMAGE_FITS = ['inset', 'bleed'];
 const TAB_FILLS = ['flat', 'none'];
+// Live data in a button's text: {token} → the kind of data it needs (permissions.state)
+const LIVE_TOKENS = { volume: 'volume', cpu: 'system', ram: 'system', 'media.title': 'media', 'media.artist': 'media', app: 'app' };
+const LIVE_TEXT = /\{(volume|cpu|ram|media\.title|media\.artist|app)\}/g;
+// A text without its live data (and the % after it), for an action's name: nothing if only symbols
+// are left
+const LIVE_NAME = new RegExp(LIVE_TEXT.source + '%?', 'g');
+function withoutLive(s) {
+  const out = s.replace(LIVE_NAME, ' ').replace(/\s+/g, ' ').trim();
+  return /[\p{L}\p{N}]/u.test(out) ? out : '';
+}
 
 const ID = /^[A-Za-z0-9_-]{1,32}$/;
 const COLOR = /^#[0-9a-f]{6}$/i;
@@ -213,7 +231,9 @@ function cleanButton(raw, ctx) {
   if (!type) { warn(`${where}: unknown type`); type = 'none'; }
   const b = { id: raw.id, col, row, w, h, type };
 
-  const known = (id) => typeof id === 'string' && ctx.actions.has(id);
+  // Sliders set value actions; every other button runs the others
+  const value = (id) => ctx.actions.get(id).kind === 'value';
+  const known = (id) => typeof id === 'string' && ctx.actions.has(id) && value(id) === (type === 'slider');
   if (KEYED.has(type)) {
     if (!known(raw.action)) { warn(`${where}: unknown action`); b.type = 'none'; }
     else {
@@ -229,6 +249,9 @@ function cleanButton(raw, ctx) {
   } else if (type === 'toggle') {
     if (!Array.isArray(raw.actions) || raw.actions.length !== 2 || !raw.actions.every(known)) { warn(`${where}: a toggle needs two known actions`); b.type = 'none'; }
     else b.actions = [...raw.actions];
+  } else if (type === 'slider') {
+    if (!known(raw.action)) { warn(`${where}: a slider needs a known value action`); b.type = 'none'; }
+    else b.action = raw.action;
   } else if (type === 'page') {
     if (PAGE_TARGETS.includes(raw.page) || (typeof raw.page === 'string' && ctx.pageIds.has(raw.page))) b.page = raw.page;
     else { warn(`${where}: the page it opens doesn't exist`); b.type = 'none'; }
@@ -267,7 +290,11 @@ function cleanAction(raw, warn, where) {
   const a = { id: raw.id, label, kind: kind === 'keys' ? undefined : kind };
   const d = raw.default;
   if (d === undefined) return compact(a);
-  if (kind !== 'keys') warn(`action "${raw.id}": an "${kind}" action has no default`);
+  if (kind === 'value') {
+    // What it sets: for now only a built-in target, such as the master volume
+    if (isObject(d) && Object.keys(d).length === 1 && BUILTINS.includes(d.builtin)) a.default = { builtin: d.builtin };
+    else warn(`action "${raw.id}": "default" must be { "builtin": "${BUILTINS.join('" | "')}" }`);
+  } else if (kind !== 'keys') warn(`action "${raw.id}": an "${kind}" action has no default`);
   else if (typeof d === 'string') {
     a.default = key(d);
     if (!a.default) warn(`action "${raw.id}": unknown key`);
@@ -413,14 +440,15 @@ function keysOf(panel) {
 
 // How actions without a name of their own are named; main passes the user's language
 const NAMES = {
-  key: (combo) => combo, macro: 'Macro', open: 'Open', sound: 'Sound',
+  key: (combo) => combo, macro: 'Macro', open: 'Open', sound: 'Sound', value: 'Slider',
   long: (label) => `${label} (long press)`, double: (label) => `${label} (double tap)`,
 };
 
 // The name of each action in the PC's Actions window: { id: label }. Its own label, else the text
 // of the first button that runs it (a toggle's second action takes the second state's text; a long
 // press or double tap, names.long() or names.double() of it), else its key as names.key() writes
-// it, else names.macro, names.open or names.sound (the editor shows the same names).
+// it, else names.macro, names.open, names.sound or names.value (the editor shows the same names).
+// Live data ({volume}…) is left out of a button's text.
 function actionLabels(panel, names = {}) {
   const n = { ...NAMES, ...names };
   const out = {};
@@ -428,17 +456,37 @@ function actionLabels(panel, names = {}) {
     for (const b of p.buttons) {
       for (const { id, role } of usesOf(b)) {
         if (out[id]) continue;
-        const label = (role === 'second' ? b.alt?.label || b.label : b.label)?.replace(/\s+/g, ' ');
+        const text = role === 'second' ? b.alt?.label || b.label : b.label;
+        const label = text && withoutLive(text);
         if (label) out[id] = role === 'long' ? n.long(label) : role === 'double' ? n.double(label) : label;
       }
     }
   }
   for (const a of panel.actions) {
     if (a.label) out[a.id] = a.label;
-    else if (!out[a.id]) out[a.id] = typeof a.default === 'string' ? n.key(a.default) : a.default ? n.macro : a.kind === 'open' ? n.open : a.kind === 'sound' ? n.sound : a.id;
+    else if (!out[a.id]) {
+      out[a.id] = a.kind === 'value' ? n.value : typeof a.default === 'string' ? n.key(a.default) : a.default ? n.macro
+        : a.kind === 'open' ? n.open : a.kind === 'sound' ? n.sound : a.id;
+    }
   }
   return out;
 }
+
+// The live data a (validated) panel shows, as manifest permissions.state kinds in the usual order:
+// what the tokens in its buttons' texts need, and "volume" for a slider that sets it (it follows
+// the volume set some other way)
+function liveKinds(panel) {
+  const kinds = new Set();
+  const byId = new Map(panel.actions.map((a) => [a.id, a]));
+  for (const p of panel.pages) {
+    for (const b of p.buttons) {
+      for (const text of [b.label, b.alt?.label]) for (const m of (text || '').matchAll(LIVE_TEXT)) kinds.add(LIVE_TOKENS[m[1]]);
+      if (b.type === 'slider' && byId.get(b.action)?.default?.builtin === 'volume') kinds.add('volume');
+    }
+  }
+  return ['volume', 'media', 'system', 'app'].filter((k) => kinds.has(k));
+}
+const usesLive = (panel) => liveKinds(panel).length > 0 || panel.pages.some((p) => p.buttons.some((b) => b.type === 'slider'));
 
 // Every image a panel uses (icons and backgrounds of buttons and toggle second states, and the panel background)
 function imagesOf(panel) {
@@ -514,6 +562,7 @@ function manifestActions(panel, names) {
 
 // `names` (see actionLabels) names the actions that have no name of their own
 function buildShard({ panel, meta = {}, template = {}, names }) {
+  const state = liveKinds(panel);
   const manifest = compact({
     id: meta.id || panelId(meta.name),
     name: text(meta.name) || 'Panel',
@@ -523,10 +572,11 @@ function buildShard({ panel, meta = {}, template = {}, names }) {
     description: text(meta.description, 300),
     license: typeof meta.license === 'string' ? meta.license : undefined,
     url: typeof meta.url === 'string' ? meta.url : undefined,
-    minAppVersion: MIN_APP_VERSION,
+    minAppVersion: usesLive(panel) ? LIVE_APP_VERSION : MIN_APP_VERSION,
     apps: Array.isArray(meta.apps) && meta.apps.length ? meta.apps : undefined,
     tags: Array.isArray(meta.tags) && meta.tags.length ? meta.tags : undefined,
     actions: manifestActions(panel, names),
+    permissions: state.length ? { state } : undefined,
   });
   const layout = '// Generated by LibreShard from panel.json: edit the panel in the editor instead.\n' +
     `window.LS_PANEL = ${scriptJson(panel)};\nwindow.LS_PANEL_NAME = ${scriptJson(manifest.name)};\n`;
@@ -541,4 +591,4 @@ function buildShard({ panel, meta = {}, template = {}, names }) {
   };
 }
 
-module.exports = { WIDGETS, validatePanel, upgradePanel, keysOf, actionLabels, actionsOfButton, usesOf, imagesOf, importedImages, imageFile, buildShard, panelId, nextVersion, isOwnPanel, copyName, copyOfPanel, FORMAT, LIMITS, MIN_APP_VERSION };
+module.exports = { WIDGETS, LIVE_TOKENS, validatePanel, liveKinds, upgradePanel, keysOf, actionLabels, actionsOfButton, usesOf, imagesOf, importedImages, imageFile, buildShard, panelId, nextVersion, isOwnPanel, copyName, copyOfPanel, FORMAT, LIMITS, MIN_APP_VERSION };

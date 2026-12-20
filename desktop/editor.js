@@ -10,7 +10,7 @@ const M = window.Macro;
 const P = window.Pickers;
 
 const SIZES = { landscape: [1280, 800], portrait: [800, 1280], phone: [390, 844] };
-const TYPES = ['press', 'hold', 'repeat', 'toggle', 'page', 'label'];
+const TYPES = ['press', 'hold', 'repeat', 'toggle', 'slider', 'page', 'label'];
 const KEYED = ['press', 'hold', 'repeat'];
 // Buttons that work on the tablet alone (shard-base/panel.js): no action, nothing sent to the PC
 const WIDGETS = ['clock', 'timer', 'stopwatch', 'counter'];
@@ -105,7 +105,7 @@ function newAction(from) {
   for (const x of S.panel.actions) S.actionIds.add(x.id);
   const a = { id: freshId('a', S.actionIds), default: '' };
   if (from && from.kind) { a.kind = from.kind; delete a.default; }
-  else if (from) a.default = JSON.parse(JSON.stringify(from.default ?? ''));
+  if (from && (!from.kind || from.default)) a.default = JSON.parse(JSON.stringify(from.default ?? ''));
   if (from && S.targets[from.id]) S.targets[a.id] = JSON.parse(JSON.stringify(S.targets[from.id]));
   S.actionIds.add(a.id);
   S.panel.actions.push(a);
@@ -118,23 +118,30 @@ function pruneActions() {
 }
 // The buttons that run an action
 const usersOf = (id) => allButtons().filter((b) => actionsOfButton(b).includes(id));
+// A value action that sets the master volume, for a new slider
+const VOLUME = { kind: 'value', default: { builtin: 'volume' } };
+// Live data in a button's text (and the % after it), as panel-format.js LIVE_NAME: left out of an action's name
+const LIVE_TEXT = /\{(volume|cpu|ram|media\.title|media\.artist|app)\}%?/g;
 // An action's name when it has no label of its own: like actionLabels() in panel-format.js, the
 // text of the first button that runs it, else its keys, else what kind of action it is
 function autoName(a) {
   for (const b of allButtons()) {
     const use = usesOf(b).find((u) => u.id === a.id);
     if (!use) continue;
-    const label = (use.role === 'second' ? (b.alt && b.alt.label) || b.label : b.label || '').replace(/\s+/g, ' ');
+    const text = (use.role === 'second' ? (b.alt && b.alt.label) || b.label : b.label || '').replace(LIVE_TEXT, ' ').replace(/\s+/g, ' ').trim();
+    // Only symbols left ("{volume}%"): the action is named after what it is
+    const label = /[\p{L}\p{N}]/u.test(text) ? text : '';
     if (!label) continue;
     return use.role === 'long' ? t('editor.nameLong', { label }) : use.role === 'double' ? t('editor.nameDouble', { label }) : label;
   }
   if (typeof a.default === 'string') return a.default ? K.label(a.default, init.platform) : '';
+  if (a.kind === 'value') return t('editor.type.slider');
   return a.default ? 'Macro' : a.kind ? t('editor.kind.' + a.kind) : '';
 }
 const actionName = (a) => a.label || autoName(a) || t('editor.actionUnnamed');
-// What an action is set to: keys, a macro, or (for "open" and "sound") what it opens or plays,
-// picked in this session or before on this PC (`custom`)
-const kindOf = (a) => (a.kind === 'open' || a.kind === 'sound' ? a.kind : a.default && a.default.macro ? 'macro' : 'keys');
+// What an action is set to: keys, a macro, (for "open" and "sound") what it opens or plays,
+// picked in this session or before on this PC (`custom`), or a value it sets (a slider's)
+const kindOf = (a) => (a.kind === 'open' || a.kind === 'sound' || a.kind === 'value' ? a.kind : a.default && a.default.macro ? 'macro' : 'keys');
 const soundName = (id) => (S.sounds.find((x) => x.id === id) || {}).name || '';
 // { none: true } (here or in the Actions window): left unassigned on purpose, to pick later
 function targetOf(a) {
@@ -153,8 +160,10 @@ function targetOf(a) {
   }
   return null;
 }
-// What an action does, short: its keys, "Macro", ↗ and what it opens, ♪ and the sound
+// What an action does, short: its keys, "Macro", ↗ and what it opens, ♪ and the sound, or what
+// a slider sets
 function actionDoes(a) {
+  if (a.kind === 'value') return a.default ? t('builtin.' + a.default.builtin) : t('editor.unassigned');
   if (a.kind === 'open' || a.kind === 'sound') {
     const target = targetOf(a);
     return (a.kind === 'open' ? '↗' : '♪') + (target ? ' ' + target.name : '');
@@ -164,6 +173,9 @@ function actionDoes(a) {
 }
 // Whether an action can run: it has keys or a macro, or something to open or play
 const ready = (a) => !!a && (a.kind === 'open' || a.kind === 'sound' ? !!targetOf(a) : !!a.default);
+// Which actions a button of `type` can run: sliders set values; the rest never do, and hold and
+// repeat buttons only press keys
+const fitsType = (a, type) => (type === 'slider' ? kindOf(a) === 'value' : ['hold', 'repeat'].includes(type) ? kindOf(a) === 'keys' : kindOf(a) !== 'value');
 
 // Whether a rectangle is inside the grid and free on the current page (ignoring button `id`)
 function fits(col, row, w, h, id, p = page()) {
@@ -173,7 +185,7 @@ function fits(col, row, w, h, id, p = page()) {
 }
 
 // A button that can't do anything yet: saving is refused until it can
-const incomplete = (b) => ((KEYED.includes(b.type) || b.type === 'toggle') && !actionsOfButton(b).every((id) => ready(actionById(id)))) ||
+const incomplete = (b) => ((KEYED.includes(b.type) || b.type === 'toggle' || b.type === 'slider') && !actionsOfButton(b).every((id) => ready(actionById(id)))) ||
   (b.type === 'toggle' && (!b.actions || b.actions.length !== 2)) ||
   (b.type === 'page' && !b.page);
 
@@ -390,10 +402,10 @@ function moveSelected(dc, dr) {
 // first tap); one it no longer runs is dropped, unless another button runs it too.
 function setType(b, type) {
   change(() => {
-    // Hold and repeat buttons only press keys: an action that does something else stays with the
-    // other buttons that run it, and this one gets a new one
+    // Hold and repeat buttons only press keys, and only sliders set values: an action this type
+    // can't run stays with the other buttons that run it, and this one gets a new one
     const first = actionsOfButton(b)[0];
-    const keeps = first && (!['hold', 'repeat'].includes(type) || kindOf(actionById(first)) === 'keys');
+    const keeps = first && fitsType(actionById(first), type);
     b.type = type;
     delete b.action; delete b.actions; delete b.repeat; delete b.page; delete b.longAction; delete b.doubleAction;
     delete b.hours; delete b.seconds; delete b.duration; delete b.step; delete b.onLong;
@@ -402,6 +414,8 @@ function setType(b, type) {
     if (!KEYED.includes(type) && type !== 'toggle') delete b.tapSound;
     if (type !== 'toggle') delete b.alt;
     if (KEYED.includes(type)) b.action = keeps ? first : newAction();
+    // A new slider sets the master volume and shows it
+    if (type === 'slider') { b.action = keeps ? first : newAction(VOLUME); if (!b.label) b.label = '{volume}%'; }
     if (type === 'repeat') b.repeat = 100;
     if (type === 'toggle') { b.actions = [keeps ? first : newAction(), newAction()]; b.alt = {}; }
     if (type === 'page') b.page = S.panel.pages.find((p) => p.id !== page().id)?.id || 'back';
@@ -618,7 +632,7 @@ function lookFields(obj, prefix) {
     field('editor.label', h('textarea', {
       rows: '2', maxlength: String(init.limits.text), value: obj.label || '',
       oninput: (e) => change(() => { if (e.target.value.trim()) obj.label = e.target.value; else delete obj.label; }, { coalesce: prefix + 'label', props: false }),
-    })),
+    }), t('editor.liveHint')),
     iconField(obj),
     colorField('editor.buttonColor', obj, 'color', '#1a3150'),
     bgImageField(obj),
@@ -810,7 +824,7 @@ function renderButtonProps(box) {
     h('optgroup', { label: t('editor.widgets') }, WIDGETS.map(option)));
   const action = [];
   if (KEYED.includes(b.type)) {
-    action.push(actionFields(b.action, (id) => { b.action = id; }, 'key', false, b.type !== 'press'));
+    action.push(actionFields(b.action, (id) => { b.action = id; }, 'key', false, b.type));
     if (b.type === 'press') {
       action.push(h('h3', null, t('editor.gestures')), h('div', { class: 'hint small' }, t('editor.gesturesHint')));
       action.push(h('h3', null, t('editor.longPress')), actionFields(b.longAction, (id) => { if (id) b.longAction = id; else delete b.longAction; }, 'long', true));
@@ -822,6 +836,8 @@ function renderButtonProps(box) {
         onchange: (e) => change(() => { b.repeat = Math.max(50, Math.min(1000, Math.round(Number(e.target.value)) || 100)); }),
       })));
     }
+  } else if (b.type === 'slider') {
+    action.push(actionFields(b.action, (id) => { b.action = id; }, 'value', false, 'slider'));
   } else if (b.type === 'toggle') {
     action.push(h('h3', null, t('editor.toggleKey1')), actionFields(b.actions[0], (id) => { b.actions = [id, b.actions[1]]; }, 'key1'));
     action.push(h('h3', null, t('editor.toggleKey2')), actionFields(b.actions[1], (id) => { b.actions = [b.actions[0], id]; }, 'key2'));
@@ -898,18 +914,20 @@ function widgetFields(b) {
 // the PC's Actions window, and what it does: keys, a macro, something to open or a sound. `set(id)`
 // points the button at another action (null: none, for an `optional` one, a gesture); `slot` tells
 // apart the key fields of one button's actions.
-// `keysOnly`: hold and repeat buttons, where only keys make sense (a held or repeated app or sound
-// doesn't), offer only actions that press keys.
-function actionFields(id, set, slot, optional = false, keysOnly = false) {
+// `type`: the button's (fitsType): hold and repeat buttons, where only keys make sense (a held or
+// repeated app or sound doesn't), offer only actions that press keys, and sliders only value actions.
+function actionFields(id, set, slot, optional = false, type = 'press') {
+  const keysOnly = type === 'hold' || type === 'repeat';
+  const slider = type === 'slider';
   const a = id ? actionById(id) : null;
   if (!a && !optional) return null;
   const others = a ? usersOf(a.id).length - 1 : 0;
   const pick = h('select', {
     'aria-label': t('editor.action'),
-    onchange: (e) => change(() => set(e.target.value === '-' ? null : e.target.value === '' ? newAction() : e.target.value)),
+    onchange: (e) => change(() => set(e.target.value === '-' ? null : e.target.value === '' ? newAction(slider ? VOLUME : undefined) : e.target.value)),
   },
   optional ? h('option', { value: '-', selected: !a }, t('editor.noAction')) : null,
-  S.panel.actions.filter((x) => !keysOnly || kindOf(x) === 'keys' || (a && x.id === a.id)).map((x) => {
+  S.panel.actions.filter((x) => fitsType(x, type) || (a && x.id === a.id)).map((x) => {
     const name = actionName(x);
     const does = actionDoes(x);
     return h('option', { value: x.id, selected: !!a && x.id === a.id }, name === does ? name : `${name} · ${does}`);
@@ -925,7 +943,7 @@ function actionFields(id, set, slot, optional = false, keysOnly = false) {
   }, t('editor.kind.' + k))));
   // A choice made on the PC (Actions window) that no longer matches what the action is set to here
   // goes when saving; one that still matches is what the action does
-  const customNote = custom && !(kind === 'open' && custom.open) && !(kind === 'sound' && custom.sound)
+  const customNote = custom && !(kind === 'open' && custom.open) && !(kind === 'sound' && custom.sound) && !(kind === 'value' && custom.builtin)
     ? h('div', { class: 'hint small' }, t(custom.none ? 'editor.actionCustomNone' : 'editor.actionCustom', { value: customLabel(custom) })) : null;
   return h('div', { class: 'ed-action' },
     field('editor.action', pick, others ? t('editor.actionShared', { count: others }) : null),
@@ -935,7 +953,7 @@ function actionFields(id, set, slot, optional = false, keysOnly = false) {
       // Typing doesn't redraw the properties; leaving the field does, so the list shows the new name
       onchange: (e) => { change(() => { const v = e.target.value.replace(/\s+/g, ' ').trim(); if (v) a.label = v; else delete a.label; }); renderProps(); },
     }), t('editor.actionNameHint')),
-    keysOnly ? null : field('editor.actionKind', kinds),
+    keysOnly || slider ? null : field('editor.actionKind', kinds),
     actionBody(a, kind, picking, slot),
     customNote);
 }
@@ -957,6 +975,12 @@ function actionBody(a, kind, picking, slot) {
       save: (steps) => { S.picker = null; change(() => { delete a.kind; a.default = { macro: steps }; }); },
       cancel: close,
     });
+  }
+  // What a slider sets: for now only the master volume
+  if (kind === 'value') {
+    return field('editor.sliderSets', h('select', { onchange: (e) => change(() => { a.default = { builtin: e.target.value }; }) },
+      ['volume'].map((v) => h('option', { value: v, selected: !!a.default && a.default.builtin === v }, t('builtin.' + v)))),
+    t('editor.sliderHint'));
   }
   if (kind === 'keys') return keyField(typeof a.default === 'string' ? a.default : '', (v) => change(() => { a.default = v; }), 'editor.key', slot);
   if (kind === 'macro') {
@@ -1052,7 +1076,7 @@ async function loadSounds() {
 }
 
 // What the user chose on this PC for an action, short
-const customLabel = (v) => (v.keys !== undefined ? K.label(v.keys, init.platform) : v.open ? '↗ ' + v.open : v.sound ? '♪ ' + (soundName(v.sound) || '') : v.none ? '' : 'Macro');
+const customLabel = (v) => (v.keys !== undefined ? K.label(v.keys, init.platform) : v.open ? '↗ ' + v.open : v.sound ? '♪ ' + (soundName(v.sound) || '') : v.builtin ? t('builtin.' + v.builtin) : v.none ? '' : 'Macro');
 
 function resize(b, w, h2) {
   w = Math.max(1, Math.round(w) || 1);
