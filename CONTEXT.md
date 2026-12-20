@@ -808,11 +808,11 @@ The maintainer plans the work in local notes (`docs/plans/`, not published). The
 
 - A smarter menu (recent shards, search, and categories from a new `tags` field in the manifest), a floating button in any corner, larger or fading (`Shard.corner` tells shards which one), switching shards with the app in front (per tablet, and for the This PC panel from the PC's settings), a start shard and vibration per tablet, and a fixed address: `libreshard.local`, answered over mDNS by LibreShard itself, with its own QR first in the Connect tab, a way to move tablets paired by IP to it, and shards still loaded from the PC's IP. HTTPS with a local certificate was tested and moved to research; an orientation lock was dropped, since Android ignores it on tablets.
 
-**0.7: more capable shards** (next)
+**0.7: more capable shards** (0.7.0 released 2026-12-20; 0.7.1 next)
 
 Planned for 1.1 until 2026-12-16; moved before 1.0 because with keys alone LibreShard is a hotkey pad, and macros, "Open" and live state are what people use most in similar products. It ships in two steps: 0.7.0 with everything that acts when a button is pressed, and 0.7.1 with what reads or adjusts the PC.
 
-0.7.0:
+0.7.0 (released):
 
 - **Actions instead of keys:** a shard declares named actions, each with a default key (per system, and on Linux per desktop such as GNOME or XFCE, when needed). On the PC, the user assigns each action to keys, a macro, "Open" or a sound. Each shard gets an Actions window with conflict warnings: two actions on the same keys, system shortcuts and, on Windows, shortcuts another program already took. It replaces the per-system and per-program key sets that shards build by hand today, and fixes shortcuts taken by other programs. The tablet only names the action, never a key, path or target. `data-key` keeps working.
 - **Macros:** a sequence of keys, waits and text, with limits on steps and duration, stopped by the pause and when the allowed app leaves the foreground.
@@ -823,7 +823,7 @@ Planned for 1.1 until 2026-12-16; moved before 1.0 because with keys alone Libre
 - **Stream Deck import** brings Text, Open, Website, multi actions, multi-key hotkeys and Key Logic as macros, "Open" actions and gestures, confirming each target on the PC.
 - The bundled Discord, Desktop, Video calls and Development shards, and the gallery's Stream Control, Image editing and Star Citizen MFD, move to actions.
 
-0.7.1:
+0.7.1 (next):
 
 - **Live data for shards:** the master volume, what's playing (with artwork), CPU and RAM use, and the name of the app in front (never window titles). A shard only receives what it declares in `permissions.state`, shown at install time, through `Shard.onState(cb)`. Reading the volume and what's playing is tested first on Windows and Linux; if what's playing can't be read well without new dependencies, it moves to 0.8.
 - **Actions with a value:** an action can take a number in a range or one value from a list, checked by the server, so a slider can set the master volume. MIDI and OBS targets come in 0.8.

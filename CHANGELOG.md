@@ -6,6 +6,11 @@ All notable changes to LibreShard are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-20
+
+Buttons do more than press keys: each one runs an action you set on the PC, which can be keys, a
+macro, something to open or a sound.
+
 ### Shards
 
 - **Actions: keys you pick on the PC.** A shard can declare named actions ("Mute", "Push to talk")
@@ -47,8 +52,9 @@ All notable changes to LibreShard are listed here. The format follows
   one. An action can press keys, run a macro, open something or play a sound, with the same pickers
   as the Actions window, and a **Tap** button can run other actions on a long press and a double
   tap. What an action opens or plays stays on your PC: exporting or sharing the shard never carries
-  it. A shard made with an earlier version opens as before and is converted when you save it; from
-  then on it needs LibreShard 0.7.0 or newer.
+  it. An action that opens something or plays a sound can also be left unassigned, to pick later in
+  **Actions**. A shard made with an earlier version opens as before and is converted when you save
+  it; from then on it needs LibreShard 0.7.0 or newer.
 - **Widgets in the editor:** a clock (24 or 12 hours, with or without seconds), a timer, a
   stopwatch and a counter. Tap a timer or stopwatch to start or pause it and hold it to reset; at
   zero a timer vibrates and blinks until you tap it. A counter adds its step on a tap and, on a long
@@ -59,12 +65,10 @@ All notable changes to LibreShard are listed here. The format follows
   Key Logic's double and long presses become the button's double tap and long press. Open and
   Website become actions that open the same program, file, folder or address: the import's summary
   lists each one to use or leave unassigned, and one that isn't on this PC starts unassigned.
-- In the shard editor, an action that opens something or plays a sound can be **left unassigned**,
-  to pick later in **Actions**.
 - For authors: `actions` in the manifest, `data-action` and `data-action-hold` in the HTML, and
   `Shard.action()`, `Shard.actionDown()`, `Shard.actionUp()`, `Shard.actions()` and
-  `Shard.onActions()` in JavaScript. See "Actions" in `docs/shards.md`.
-  `Shard.vibrate()` makes the tablet vibrate for something a shard does on its own, such as an alarm.
+  `Shard.onActions()` in JavaScript (see "Actions" in `docs/shards.md`), and `Shard.vibrate()` to
+  make the tablet vibrate for something a shard does on its own, such as an alarm.
 
 ### App
 
@@ -431,7 +435,8 @@ First public release.
 - Linux `.deb` (with an AppArmor profile for Ubuntu 24.04 and newer) and AppImage.
 - Electron Fuses: no `ELECTRON_RUN_AS_NODE`, no inspector flags, and `app.asar` integrity checks.
 
-[Unreleased]: https://github.com/libreshard/libreshard/compare/v0.6.3...HEAD
+[Unreleased]: https://github.com/libreshard/libreshard/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/libreshard/libreshard/compare/v0.6.3...v0.7.0
 [0.6.3]: https://github.com/libreshard/libreshard/compare/v0.6.2...v0.6.3
 [0.6.2]: https://github.com/libreshard/libreshard/compare/v0.6.1...v0.6.2
 [0.6.1]: https://github.com/libreshard/libreshard/compare/v0.6.0...v0.6.1

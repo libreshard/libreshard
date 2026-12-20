@@ -36,6 +36,9 @@ share.
   reload as you save.
 - 🎛️ **Shards without code.** Place buttons, pick their keys, icons, images and a theme in the
   visual editor, or import a Stream Deck profile. Share any shard as one `.libreshard` file.
+- ⚙️ **Actions, macros and a soundboard.** Each button runs an action you set on the PC: keys, a
+  macro of keys, waits and text, opening a program, file, folder or web page, or a sound. Change
+  any of them on the PC without touching the shard.
 - 🛡️ **Safe by design.** The tablet only shows pages. The PC presses only the keys a shard declared
   **and** you approved, after a review that flags dangerous shortcuts. Shards can't reach the
   internet, your files or each other.
@@ -215,8 +218,9 @@ timeline
         0.4 : Shards without code : Visual editor and Stream Deck import
         0.5 : Shard ecosystem : Community gallery and more languages
         0.6 : Tablet experience : Smarter menu, auto-switching and a fixed address
+        0.7.0 : More capable shards : Actions, macros, Open, sounds and widgets
     section Next
-        0.7 : More capable shards : 0.7.0 actions, macros, Open and sounds : 0.7.1 live data, sliders and mouse
+        0.7.1 : Live data : Sliders, live state and mouse
     section Later
         0.8 : Connectors : OBS and other apps, with live state
         0.9 : Several PCs : One tablet for a gaming and a streaming PC
