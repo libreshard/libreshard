@@ -72,6 +72,40 @@ test('without koffi, a display or a supported system, nothing moves and every ca
   assert.deepEqual(failing.move(1, 1), { ok: false, reason: 'failed' });
 });
 
+test('on Windows, the window under the cursor is LibreShard\'s if this process owns it or it\'s one of its windows', () => {
+  let under = { id: 0x10n, pid: 7 };
+  const p = createPointer({ platform: 'win32', pid: 7, windows: () => ({ send: () => true, underCursor: () => under }) });
+  assert.equal(p.overWindows([]), true, 'a dialog or the tray menu: owned by this process');
+  under = { id: 0x20n, pid: 9 };
+  assert.equal(p.overWindows([0x10n]), false, 'another app on top, even over a LibreShard window');
+  assert.equal(p.overWindows([0x20n]), true);
+  under = null;
+  assert.equal(p.overWindows([0x20n]), null, "can't read the cursor");
+});
+
+test('on X11, it goes down from the root to the window under the pointer and checks each one', () => {
+  // root 1 → frame 2 → app window 3 (a LibreShard window is 30, under frame 20, behind)
+  const tree = { 1: 2n, 2: 3n, 3: 0n, 20: 30n };
+  const pids = { 3: 99 };
+  let trapped = 0;
+  const p = createPointer({
+    platform: 'linux', pid: 42,
+    x11: () => ({ root: () => 1n, childAt: (w) => tree[w], pidOf: (w) => pids[w] || 0, trapped: (fn) => { trapped++; return fn(); } }),
+  });
+  assert.equal(p.overWindows([30n]), false, 'another app on top');
+  assert.equal(trapped, 1, 'X errors are trapped while it looks');
+  tree[1] = 20n;
+  assert.equal(p.overWindows([30]), true, 'LibreShard on top, through its frame');
+  tree[1] = 2n;
+  pids[3] = 42;
+  assert.equal(p.overWindows([]), true, 'a window with our _NET_WM_PID (a GTK dialog or menu)');
+  tree[1] = 0n;
+  assert.equal(p.overWindows([30n]), false, 'over the bare root');
+  const failing = createPointer({ platform: 'linux', x11: () => ({ root: () => 1n, trapped: () => { throw new Error('X'); } }) });
+  assert.equal(failing.overWindows([1n]), null);
+  assert.equal(createPointer({ platform: 'darwin' }).overWindows([1n]), null, 'another system: unknown');
+});
+
 /* ---------- Manifest and approval ---------- */
 
 test('permissions.pointer is true or false; anything else is an error', () => {

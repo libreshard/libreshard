@@ -194,8 +194,9 @@ app.on('before-quit', (e) => {
 
 // The mouse (pointer.js) must never click LibreShard itself: a shard could press "Allow" on a new
 // device or "Approve" on its own review. While one of the app's dialogs (message boxes, file
-// pickers) is open, or the pointer is over one of its visible windows, the server blocks clicks.
-// Every dialog goes through Electron's `dialog`, so counting there covers them all.
+// pickers) is open, or the window under the pointer is LibreShard's, the server blocks clicks.
+// Every dialog goes through Electron's `dialog`, so counting there covers them all (a modal dialog
+// also disables its window, which the system then skips when it looks under the pointer).
 let openDialogs = 0;
 for (const name of ['showMessageBox', 'showOpenDialog', 'showSaveDialog']) {
   const show = dialog[name].bind(dialog);
@@ -204,11 +205,20 @@ for (const name of ['showMessageBox', 'showOpenDialog', 'showSaveDialog']) {
     try { return await show(...args); } finally { openDialogs--; }
   };
 }
+// A window's native handle (HWND, or the X11 window id) as a bigint
+function nativeId(w) {
+  const b = w.getNativeWindowHandle();
+  return b.length >= 8 ? b.readBigUInt64LE(0) : BigInt(b.readUInt32LE(0));
+}
 function pointerOverSelf() {
   if (openDialogs > 0) return true;
+  const wins = BrowserWindow.getAllWindows().filter((w) => !w.isDestroyed() && w.isVisible() && !w.isMinimized());
+  // The window on top under the pointer, so a LibreShard window behind another app doesn't count
+  const over = require('./pointer').overWindows(wins.map(nativeId));
+  if (over !== null) return over;
+  // Can't tell (no koffi, another system): any of its windows under the pointer, covered or not
   const p = screen.getCursorScreenPoint();
-  return BrowserWindow.getAllWindows().some((w) => {
-    if (w.isDestroyed() || !w.isVisible() || w.isMinimized()) return false;
+  return wins.some((w) => {
     const b = w.getBounds();
     return p.x >= b.x && p.x < b.x + b.width && p.y >= b.y && p.y < b.y + b.height;
   });
