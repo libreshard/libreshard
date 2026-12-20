@@ -54,6 +54,13 @@ All notable changes to LibreShard are listed here. The format follows
   zero a timer vibrates and blinks until you tap it. A counter adds its step on a tap and, on a long
   press, subtracts one step or resets, as you choose. They work on the tablet alone, need no
   permission, and each tablet remembers where they were, even after reloading the page.
+- **Stream Deck import brings more over.** Text, key sequences and Multi Actions become macros (a
+  Multi Action's parts a macro can't do, such as opening something, are left out and marked).
+  Key Logic's double and long presses become the button's double tap and long press. Open and
+  Website become actions that open the same program, file, folder or address: the import's summary
+  lists each one to use or leave unassigned, and one that isn't on this PC starts unassigned.
+- In the shard editor, an action that opens something or plays a sound can be **left unassigned**,
+  to pick later in **Actions**.
 - For authors: `actions` in the manifest, `data-action` and `data-action-hold` in the HTML, and
   `Shard.action()`, `Shard.actionDown()`, `Shard.actionUp()`, `Shard.actions()` and
   `Shard.onActions()` in JavaScript. See "Actions" in `docs/shards.md`.

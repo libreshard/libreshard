@@ -48,6 +48,13 @@ function makeProfile(dir, { format = 3, model = '20GAA9901', osType = 'Windows',
 }
 
 const byPos = (page) => Object.fromEntries(page.buttons.map((b) => [`${b.col},${b.row}`, b]));
+// What an imported action does by default: its key, { macro }, or { open } for its proposed target
+const def = (r, id) => {
+  const a = r.panel.actions.find((x) => x.id === id);
+  return !a ? undefined : a.kind === 'open' ? { open: r.targets[id] } : a.default;
+};
+// What a button does: its tap's default, or the page it opens
+const does = (r, b) => (b.action ? def(r, b.action) : b.page);
 
 test('a 3.0 profile: pages in order, keys, media, pages and folders', () => {
   const dir = tmp();
@@ -106,7 +113,7 @@ test('a 3.0 profile: pages in order, keys, media, pages and folders', () => {
     assert.equal(r.panel.pages[2].folderTitle, 'Tools folder');
 
     const main = byPos(r.panel.pages[0]);
-    const keys = Object.fromEntries(Object.entries(main).map(([k, b]) => [k, b.key || b.page]));
+    const keys = Object.fromEntries(Object.entries(main).map(([k, b]) => [k, does(r, b)]));
     assert.deepEqual(keys, {
       '0,0': 'ctrl+c', '1,0': 'ctrl+shift+alt+win+a', '2,0': 'numpad3', '3,0': 'numpaddiv', '4,0': 'f13',
       '0,1': 'apostrophe', '1,1': 'equal', '2,1': 'numpadenter', '3,1': 'volup', '4,1': 'p3', '4,2': 'next',
@@ -115,14 +122,16 @@ test('a 3.0 profile: pages in order, keys, media, pages and folders', () => {
     assert.equal(main['0,0'].labelPos, 'bottom', "the Stream Deck app's default place");
 
     const media = byPos(r.panel.pages[1]);
-    assert.equal(media['0,0'].key, 'playpause', 'no actionIdx is the first option');
-    assert.equal(media['1,0'].key, 'prev');
+    assert.equal(does(r, media['0,0']), 'playpause', 'no actionIdx is the first option');
+    assert.equal(does(r, media['1,0']), 'prev');
     assert.equal(media['2,0'].type, 'none');
-    assert.equal(media['3,0'].key, 'voldown');
-    assert.deepEqual([media['0,1'].type, media['0,1'].keys, media['0,1'].label, media['0,1'].alt.label], ['toggle', ['a', 'd'], 'A', 'D']);
-    assert.deepEqual([media['1,1'].type, media['1,1'].key], ['press', 'a'], 'a switch with the same key twice just presses it');
-    assert.equal(media['2,1'].type, 'none', 'sequences come with macros');
+    assert.equal(does(r, media['3,0']), 'voldown');
+    assert.deepEqual([media['0,1'].type, media['0,1'].actions.map((id) => def(r, id)), media['0,1'].label, media['0,1'].alt.label], ['toggle', ['a', 'd'], 'A', 'D']);
+    assert.deepEqual([media['1,1'].type, does(r, media['1,1'])], ['press', 'a'], 'a switch with the same key twice just presses it');
+    assert.deepEqual(does(r, media['2,1']), { macro: [{ keys: 'ctrl+c' }, { keys: 'ctrl+v' }] }, 'a sequence is a macro');
+    assert.deepEqual(does(r, media['3,1']), { macro: [{ text: 'hi' }] });
     assert.equal(media['0,2'].page, 'prev');
+    assert.equal(new Set(r.panel.actions.map((a) => JSON.stringify(a.default))).size, r.panel.actions.length, 'one action per different thing to do');
 
     const folder = byPos(r.panel.pages[2]);
     assert.equal(folder['0,0'].page, 'back');
@@ -130,11 +139,11 @@ test('a 3.0 profile: pages in order, keys, media, pages and folders', () => {
     assert.equal(byPos(r.panel.pages[3])['0,0'].page, 'p3');
 
     const reasons = Object.values(r.marks).map((m) => m.reason).sort();
-    assert.deepEqual(reasons, ['pageIndicator', 'plugin', 'sequence', 'stop', 'text']);
+    assert.deepEqual(reasons, ['pageIndicator', 'plugin', 'stop']);
     assert.equal(Object.values(r.marks).find((m) => m.reason === 'plugin').detail, 'Timer');
     assert.equal(r.report.buttons, 25);
-    assert.equal(r.report.imported, 20);
-    assert.deepEqual(r.report.notImported, { stop: 1, sequence: 1, text: 1, plugin: 1, pageIndicator: 1 });
+    assert.equal(r.report.imported, 22);
+    assert.deepEqual(r.report.notImported, { stop: 1, plugin: 1, pageIndicator: 1 });
 
     const v = validatePanel(sd.resolveImages(r.panel, []));
     assert.equal(v.ok, true, v.errors.join());
@@ -220,12 +229,13 @@ test('a 2.0 profile from a Mac: base32 folders, modifier flags, Cmd adapted to C
     assert.deepEqual(r.apps, ['affinity photo']);
     assert.deepEqual(r.panel.grid, { cols: 8, rows: 4 });
     const b = byPos(r.panel.pages[0]);
-    assert.deepEqual([b['0,0'].key, b['1,0'].key, b['2,0'].key, b['3,0'].key], ['ctrl+s', 'ctrl+shift+z', 'numpad3', 'h']);
+    assert.deepEqual(['0,0', '1,0', '2,0', '3,0'].map((k) => does(r, b[k])), ['ctrl+s', 'ctrl+shift+z', 'numpad3', 'h']);
     assert.deepEqual(r.report.adapted, { mac: 2 });
     assert.equal(r.report.review, 1);
     assert.equal(r.report.dials, 1);
     assert.deepEqual(Object.values(r.marks).map((m) => m.kind), ['check', 'check', 'check']);
-    assert.equal(byPos(sd.convert(dir, { target: 'darwin' }).panel.pages[0])['0,0'].key, 'cmd+s', 'on a Mac it stays Cmd');
+    const onMac = sd.convert(dir, { target: 'darwin' });
+    assert.equal(does(onMac, byPos(onMac.panel.pages[0])['0,0']), 'cmd+s', 'on a Mac it stays Cmd');
   } finally { rm(dir); }
 });
 
@@ -255,14 +265,96 @@ test('missing pages, a folder that is not there, an empty Default page and Key L
     const b = byPos(r.panel.pages[0]);
     assert.equal(b['0,0'].type, 'none');
     assert.equal(r.marks[b['0,0'].id].reason, 'missingPage');
-    assert.equal(b['1,0'].key, 's', 'Key Logic: the single press');
-    assert.equal(r.marks[b['1,0'].id].reason, 'keyLogic');
+    assert.equal(does(r, b['1,0']), 's', 'Key Logic: the single press is the tap…');
+    assert.equal(def(r, b['1,0'].doubleAction), 'shift+s', '…the double press the double tap');
+    assert.equal(b['1,0'].longAction, undefined);
+    assert.equal(r.marks[b['1,0'].id], undefined, 'all of it imported');
     assert.equal(r.marks[b['2,0'].id].reason, 'keyLogicEmpty');
-    assert.equal(b['3,0'].key, 't');
+    assert.equal(does(r, b['3,0']), 't');
     assert.equal(r.marks[b['3,0'].id], undefined, 'nothing else to mention');
     assert.equal(b['30,0'], undefined);
     assert.deepEqual(r.report.notImported, { missingPage: 1, keyLogicEmpty: 1, outside: 1 });
   } finally { rm(dir); }
+});
+
+test('Text, Open, Website and Multi Actions become macros and things to open; Key Logic, gestures', () => {
+  const dir = tmp();
+  try {
+    const multi = (...steps) => action('multiactions.routine', {}, [{}], { Actions: [{ Actions: steps }] });
+    const delay = (ms) => action('multiactions.delay', { delay: ms });
+    const text = (t, enter) => action('system.text', { Hotkey: EMPTY, isSendingEnter: enter, isTypingMode: false, pastedText: t });
+    makeProfile(dir, {
+      order: [uuid(1)],
+      pages: {
+        [uuid(1)]: {
+          actions: {
+            '0,0': text('gg wp', true),
+            '1,0': text('line 1\nline 2', false),
+            '2,0': text('', true),
+            '3,0': text('x'.repeat(501), false),
+            '4,0': action('system.open', { path: 'C:\\Tools\\app.exe' }),
+            '0,1': action('system.website', { openInBrowser: true, path: 'https://twitch.tv' }),
+            '1,1': action('system.website', { path: 'twitch.tv/me' }),
+            '2,1': action('system.website', { path: 'javascript:alert(1)' }),
+            '3,1': multi(hotkey(hk(65, 65, 2)), delay(200), text('hi', true), action('system.open', { path: 'notepad' }), action('system.multimedia', { actionIdx: 4 })),
+            '4,1': multi(delay(100), action('system.open', { path: 'notepad' })),
+            '0,2': multi(delay(99999), hotkey(hk(66, 66))),
+            '1,2': action('multiactions.routine2', {}, [{ Title: 'On' }, { Title: 'Off' }], { Actions: [{ Actions: [hotkey(hk(77, 77, 2))] }, { Actions: [text('muted', false)] }] }),
+            '2,2': action('keys.logic', {}, [{}], { Actions: [{ Actions: [hotkey(hk(70, 70))] }, { Actions: [text('twice', false)] }, { Actions: [action('system.website', { path: 'https://example.com' })] }] }),
+            '3,2': action('keys.logic', {}, [{}], { Actions: [{ Actions: [hotkey(hk(71, 71))] }, { Actions: [] }, { Actions: [{ UUID: 'com.example.x', Plugin: { Name: 'X' } }] }] }),
+            '4,2': action('multiactions.random', {}, [{}], { Actions: [{ Actions: [hotkey(hk(65, 65))] }] }),
+          },
+        },
+      },
+    });
+    const r = sd.convert(dir, { target: 'win32', stat: (f) => (f === 'C:\\Tools\\app.exe' ? { isFile: () => true, isDirectory: () => false } : null), env: {} });
+    const b = byPos(r.panel.pages[0]);
+    assert.deepEqual(does(r, b['0,0']), { macro: [{ text: 'gg wp' }, { keys: 'enter' }] }, '"Send" is Enter at the end');
+    assert.deepEqual(does(r, b['1,0']), { macro: [{ text: 'line 1' }, { keys: 'enter' }, { text: 'line 2' }] });
+    assert.deepEqual([b['2,0'].type, r.marks[b['2,0'].id].reason], ['none', 'text'], 'an empty text');
+    assert.deepEqual([b['3,0'].type, r.marks[b['3,0'].id].reason], ['none', 'text'], 'more than a macro types');
+    assert.deepEqual(does(r, b['4,0']), { open: { open: { kind: 'app', target: 'C:\\Tools\\app.exe', name: 'app' } } });
+    assert.deepEqual(does(r, b['0,1']), { open: { open: { kind: 'url', target: 'https://twitch.tv', name: 'twitch.tv' } } });
+    assert.equal(does(r, b['1,1']).open.open.target, 'https://twitch.tv/me', 'an address without a scheme is https');
+    assert.deepEqual([b['2,1'].type, r.marks[b['2,1'].id].reason], ['none', 'website'], 'only http and https');
+    assert.deepEqual(does(r, b['3,1']), { macro: [{ keys: 'ctrl+a' }, { wait: 200 }, { text: 'hi' }, { keys: 'enter' }, { keys: 'mute' }] });
+    assert.deepEqual(r.marks[b['3,1'].id], { kind: 'check', reason: 'partial', detail: 'system.open' }, 'what a macro cannot do is left out and marked');
+    assert.deepEqual([b['4,1'].type, r.marks[b['4,1'].id].reason], ['none', 'multiaction'], 'nothing in it a macro can do');
+    assert.deepEqual(does(r, b['0,2']), 'b', 'a wait alone at the start does nothing');
+    assert.deepEqual([b['1,2'].type, b['1,2'].actions.map((id) => def(r, id)), b['1,2'].alt.label], ['toggle', ['ctrl+m', { macro: [{ text: 'muted' }] }], 'Off']);
+    assert.equal(does(r, b['2,2']), 'f');
+    assert.deepEqual(def(r, b['2,2'].doubleAction), { macro: [{ text: 'twice' }] });
+    assert.equal(def(r, b['2,2'].longAction).open.open.target, 'https://example.com');
+    assert.equal(r.marks[b['2,2'].id], undefined);
+    assert.deepEqual([does(r, b['3,2']), b['3,2'].longAction, r.marks[b['3,2'].id].reason], ['g', undefined, 'keyLogic'], 'a gesture that cannot be imported is marked');
+    assert.deepEqual([b['4,2'].type, r.marks[b['4,2'].id].reason], ['none', 'multiaction'], 'a Random Action');
+    assert.deepEqual(r.report.notImported, { text: 2, website: 1, multiaction: 2 });
+    assert.deepEqual(r.report.adapted, { partial: 1, keyLogic: 1 });
+
+    const v = validatePanel(sd.resolveImages(r.panel, []));
+    assert.equal(v.ok, true, v.errors.join());
+    assert.deepEqual(v.warnings, []);
+    assert.equal(r.panel.actions.filter((a) => a.kind === 'open').length, 4);
+    assert.ok(r.panel.actions.every((a) => a.kind !== 'open' || !('default' in a)), 'what an action opens is never in the panel');
+  } finally { rm(dir); }
+});
+
+test('what an Open action opens is proposed only when it is on this PC', () => {
+  const files = { 'C:\\Git\\usr\\bin\\notepad': 'file', 'C:\\Tools\\app.exe': 'file', 'C:\\Docs': 'dir', 'C:\\Docs\\a.pdf': 'file', 'C:\\Windows\\System32\\notepad.exe': 'file', '/usr/bin/gimp': 'exe', '/home/me/a.txt': 'file' };
+  const stat = (f) => (files[f] ? { isFile: () => files[f] !== 'dir', isDirectory: () => files[f] === 'dir', mode: files[f] === 'exe' ? 0o755 : 0o644 } : null);
+  const win = { target: 'win32', stat, env: { PATH: 'C:\\Git\\usr\\bin;relative', PATHEXT: '.COM;.EXE', SystemRoot: 'C:\\Windows' } };
+  const linux = { target: 'linux', stat, env: { PATH: '/usr/bin' } };
+  assert.deepEqual(sd.proposeTarget({ path: '"C:\\Tools\\app.exe"' }, win), { open: { kind: 'app', target: 'C:\\Tools\\app.exe', name: 'app' } });
+  assert.deepEqual(sd.proposeTarget({ path: 'C:\\Docs' }, win), { open: { kind: 'folder', target: 'C:\\Docs', name: 'Docs' } });
+  assert.deepEqual(sd.proposeTarget({ path: 'C:\\Docs\\a.pdf' }, win), { open: { kind: 'file', target: 'C:\\Docs\\a.pdf', name: 'a.pdf' } });
+  assert.deepEqual(sd.proposeTarget({ path: 'notepad' }, win), { open: { kind: 'app', target: 'C:\\Windows\\System32\\notepad.exe', name: 'notepad' } }, 'a name in the system folder, with an extension Windows runs, not a Unix tool without one');
+  assert.deepEqual(sd.proposeTarget({ path: 'notepad.exe' }, win).open.target, 'C:\\Windows\\System32\\notepad.exe');
+  assert.deepEqual(sd.proposeTarget({ path: 'C:\\Other\\x.exe' }, win), { path: 'C:\\Other\\x.exe', missing: 'notFound' });
+  assert.deepEqual(sd.proposeTarget({ path: '/Applications/Spotify.app' }, win), { path: '/Applications/Spotify.app', missing: 'otherSystem' });
+  assert.deepEqual(sd.proposeTarget({ path: 'C:\\Tools\\app.exe' }, linux), { path: 'C:\\Tools\\app.exe', missing: 'otherSystem' });
+  assert.deepEqual(sd.proposeTarget({ path: 'gimp' }, linux), { open: { kind: 'app', target: '/usr/bin/gimp', name: 'gimp' } });
+  assert.deepEqual(sd.proposeTarget({ path: '/home/me/a.txt' }, linux), { open: { kind: 'file', target: '/home/me/a.txt', name: 'a.txt' } });
+  assert.deepEqual(sd.proposeTarget({ path: 'tools\\app.exe' }, win), { path: 'tools\\app.exe', missing: 'notFound' }, 'a relative path is nowhere');
 });
 
 test('what is not a usable profile says why', () => {
@@ -291,7 +383,7 @@ test('readProfile goes through the safe zip extraction and cleans up after itsel
     const good = path.join(out, 'good.streamDeckProfile');
     fs.writeFileSync(good, makeZip(entries));
     const r = await sd.readProfile(good);
-    assert.equal(r.panel.pages[0].buttons[0].key, 'a');
+    assert.equal(does(r, r.panel.pages[0].buttons[0]), 'a');
     r.cleanup();
 
     const evil = path.join(out, 'evil.streamDeckProfile');
