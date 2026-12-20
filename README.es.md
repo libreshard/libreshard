@@ -225,10 +225,10 @@ timeline
         0.5 : Ecosistema de shards : Galería comunitaria y más idiomas
         0.6 : Experiencia en la tablet : Menú mejorado, cambio automático y dirección fija
         0.7.0 : Shards más potentes : Acciones, macros, Abrir, sonidos y widgets
-    section Siguiente
         0.7.2 : Datos en vivo : Deslizadores, estado en vivo y ratón
-    section Después
+    section Siguiente
         0.8 : Conectores : OBS y otras apps, con estado en vivo
+    section Después
         0.9 : Varias PCs : Una tablet para la PC de juego y la de emisión
         1.0 : Primera versión estable : Firma y actualizaciones automáticas
         1.1 : Importar (tentativa) : Perfiles de Touch Portal y Macro Deck
