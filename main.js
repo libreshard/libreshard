@@ -29,7 +29,7 @@ const { conflicts: actionConflicts, bindingKeys, bindingTypes, currentSystem, cl
 const { listApps, openTarget } = require('./open-targets');
 const { SoundLibrary, checkFile: checkSoundFile, cleanName: cleanSoundName, LIMITS: SOUND_LIMITS } = require('./sounds');
 const { createSoundHost } = require('./sound-host');
-const { execFile } = require('child_process');
+const { spawn } = require('child_process');
 const { createHotkeys } = require('./hotkeys');
 const { createLog, nullLog, shortId } = require('./log');
 const { buildDiagnostics, systemLabel } = require('./diagnostics');
@@ -337,7 +337,7 @@ async function start() {
       language: () => cfg.language,
       appVersion: app.getVersion(),
       // "Open" actions: what the user picked in this window, checked again right before opening
-      opener: (open) => openTarget(open, { shell, execFile }),
+      opener: (open) => openTarget(open, { shell, spawn }),
       // "Sound" actions: a library sound, by id; pausing the PC silences them all
       player: { play: (id) => soundHost.play(id), stopAll: () => soundHost.stopAll() },
       log,
