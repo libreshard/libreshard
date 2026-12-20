@@ -220,7 +220,7 @@ timeline
         0.6 : Tablet experience : Smarter menu, auto-switching and a fixed address
         0.7.0 : More capable shards : Actions, macros, Open, sounds and widgets
     section Next
-        0.7.1 : Live data : Sliders, live state and mouse
+        0.7.2 : Live data : Sliders, live state and mouse
     section Later
         0.8 : Connectors : OBS and other apps, with live state
         0.9 : Several PCs : One tablet for a gaming and a streaming PC

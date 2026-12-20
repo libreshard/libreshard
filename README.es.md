@@ -226,7 +226,7 @@ timeline
         0.6 : Experiencia en la tablet : Menú mejorado, cambio automático y dirección fija
         0.7.0 : Shards más potentes : Acciones, macros, Abrir, sonidos y widgets
     section Siguiente
-        0.7.1 : Datos en vivo : Deslizadores, estado en vivo y ratón
+        0.7.2 : Datos en vivo : Deslizadores, estado en vivo y ratón
     section Después
         0.8 : Conectores : OBS y otras apps, con estado en vivo
         0.9 : Varias PCs : Una tablet para la PC de juego y la de emisión
