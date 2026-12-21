@@ -225,7 +225,7 @@ the user decides on the PC which key it presses.
 ```js
 Shard.action('mute');                 // press and release
 Shard.actionDown('talk'); Shard.actionUp('talk');
-const keys = await Shard.actions();   // { mute: { keys: 'ctrl+shift+f13' }, sign: { macro: true }, music: { open: 'Spotify' }, horn: { sound: true }, boost: null, … }
+const keys = await Shard.actions();   // { mute: { keys: 'ctrl+shift+f13' }, sign: { macro: true }, music: { open: 'Spotify' }, lights: { http: 'Lights' }, horn: { sound: true }, boost: null, … }
 Shard.onActions((keys) => { /* show the keys on the buttons, dim the ones with none */ });
 Shard.set('vol', 40);                 // a value action (since 0.7.2)
 ```

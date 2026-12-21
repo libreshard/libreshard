@@ -25,7 +25,8 @@ const elevation = require('./focus/elevation');
 const { appLabel, isSelfApp } = require('./focus/apps');
 const i18n = require('./i18n');
 const { labelFor } = require('./shard-settings');
-const { conflicts: actionConflicts, bindingKeys, bindingTypes, currentSystem, cleanBinding, connectorFits } = require('./actions');
+const { conflicts: actionConflicts, bindingKeys, bindingTypes, currentSystem, cleanBinding, cleanHttp, connectorFits } = require('./actions');
+const { sendWebRequest, WebSecrets, secretRefs } = require('./http-action');
 const { listApps, openTarget } = require('./open-targets');
 const { SoundLibrary, checkFile: checkSoundFile, cleanName: cleanSoundName, LIMITS: SOUND_LIMITS } = require('./sounds');
 const { createSoundHost } = require('./sound-host');
@@ -378,6 +379,10 @@ async function start() {
     isPaused: () => !!server && server.isPaused(),
     log,
   });
+  // "Web request" actions: the values of their secret headers, encrypted like connectors' secrets,
+  // and the request itself, never to LibreShard's own server
+  const webSecrets = new WebSecrets({ file: dataFile('web-secrets.json'), secrets: connectorSecrets(encryption) });
+  const webRequest = (http) => sendWebRequest(http, { secret: (ref) => webSecrets.get(ref), deny: isLibreShard });
   // What the server needs of connectors: shards' actions bound to them, and their state for shards
   const connectorHub = createConnectorHub({ store: connectorStore, host: connectorHost });
   // Live data for shards (permissions.state), read only while a tablet's shard watches it
@@ -441,6 +446,7 @@ async function start() {
       appVersion: app.getVersion(),
       // "Open" actions: what the user picked in this window, checked again right before opening
       opener: (open) => openTarget(open, { shell, spawn }),
+      webRequest,
       // "Sound" actions: a library sound, by id; pausing the PC silences them all
       player: { play: (id) => soundHost.play(id), tap: (sound, opts) => soundHost.tap(sound, opts), stopAll: () => soundHost.stopAll() },
       tapSound: () => ({ where: cfg.tapSoundWhere, sound: cfg.tapSound, volume: cfg.tapSoundVolume }),
@@ -564,6 +570,8 @@ async function start() {
         actions: e.actions.map((a) => ({
           id: a.id, label: labelFor(a.label, locale), group: a.group ? labelFor(a.group, locale) : null, kind: a.kind,
           default: a.default, binding: a.binding, custom: a.custom, pending: a.pending, unavailable: a.unavailable,
+          // A web request whose secret header this PC doesn't have (a backup from another PC)
+          lostSecret: !!(a.binding && a.binding.http && a.binding.http.headers.some((x) => x.secret && !webSecrets.has(x.secret))),
           ...(a.kind === 'value' ? (a.options ? { options: true } : { min: a.min, max: a.max, step: a.step }) : {}),
         })),
         conflicts: actionConflicts(e.actions),
@@ -1128,10 +1136,10 @@ async function start() {
         kept: d.installed.filter((sid) => here(sid)),
         states: Object.keys(d.shards).length,
         // Every key or macro picked for an action, listed before import: once applied they need no
-        // approval. What actions open comes from another PC's folders: listed apart, and only restored
-        // if the user ticks it (backup:apply { opens })
-        actionKeys: actionEntries(d, here).filter((a) => !a.open),
-        actionOpens: actionEntries(d, here).filter((a) => a.open),
+        // approval. What actions open comes from another PC's folders, and web requests reach out to
+        // servers: listed apart, and only restored if the user ticks it (backup:apply { opens })
+        actionKeys: actionEntries(d, here).filter((a) => !a.open && !a.http),
+        actionOpens: actionEntries(d, here).filter((a) => a.open || a.http),
         riskyActionKeys: classifyKeys(Object.values(d.actionBindings).flatMap((map) => Object.values(map).flatMap(bindingKeys))).dangerous,
         // Sounds this PC doesn't have yet
         sounds: d.sounds.filter((x) => !sounds.has(x.id)).map(({ id, name, bytes }) => ({ id, name, bytes })),
@@ -1151,13 +1159,15 @@ async function start() {
       return {
         shard: here(sid)?.manifest.name || sid, action: label ? labelFor(label, locale) : action,
         keys: b.keys || null, macro: b.macro || null, open: b.open || null, sound: b.sound || null, builtin: b.builtin || null,
+        // A web request by its name, method and address; secret headers are never in a backup
+        http: b.http ? { name: b.http.name, method: b.http.method, url: b.http.url, secrets: b.http.headers.filter((h) => h.secret).length } : null,
         connector: b.connector ? connectorLabel(b) : null,
         soundName: b.sound ? (d.sounds.find((x) => x.id === b.sound) || sounds.get(b.sound))?.name || null : null,
       };
     }));
   }
-  // A backup's bindings for one shard, without what they open unless the user asked for it
-  const bindingsToRestore = (map, opens) => Object.fromEntries(Object.entries(map).filter(([, b]) => opens || !b.open));
+  // A backup's bindings for one shard, without what they open or send unless the user asked for it
+  const bindingsToRestore = (map, opens) => Object.fromEntries(Object.entries(map).filter(([, b]) => opens || (!b.open && !b.http)));
 
   handle('backup:apply', async (id, opts) => {
     const opens = opts?.opens === true;
@@ -1216,10 +1226,37 @@ async function start() {
   }
 
   // Actions: the keys the user picks for a shard's named actions, and the warnings while picking
-  handle('shard:set-action', (id, actionId, binding) => {
+  // A "Web request" from the Actions window, ready to save: the value of each new secret header
+  // goes encrypted to webSecrets and the binding keeps only its reference. A reference given back
+  // (a header left as it was) must be one this action's request already has.
+  async function saveableHttp(http, current) {
+    const clean = cleanHttp(http, { newSecrets: true });
+    if (!clean) throw new Error('Invalid web request');
+    const known = new Set(((current && current.http && current.http.headers) || []).filter((h) => h.secret).map((h) => h.secret));
+    for (const h of clean.headers) {
+      if (h.secret === true) {
+        h.secret = await webSecrets.put(h.value);
+        delete h.value;
+      } else if (h.secret !== undefined && !known.has(h.secret)) throw new Error('Type that secret header again');
+    }
+    return clean;
+  }
+  // Not while action-bindings.json can't be read: what it names is unknown, and fixing it by hand must
+  // find its secrets still there
+  const pruneWebSecrets = () => {
+    if (store.bindingsUnread) return;
+    try { webSecrets.prune(secretRefs(store.bindings)); } catch (e) { log.warn('web-secrets-prune-failed', { error: e }); }
+  };
+  pruneWebSecrets();
+
+  handle('shard:set-action', async (id, actionId, binding) => {
     const e = entry(id);
     if (typeof actionId !== 'string' || !e.actionMap.has(actionId)) throw new Error('Unknown action');
     if (binding !== null && (!binding || typeof binding !== 'object' || Array.isArray(binding))) throw new Error('Invalid key');
+    if (binding && binding.http !== undefined) {
+      if (Object.keys(binding).length !== 1) throw new Error('Invalid web request');
+      binding = { http: await saveableHttp(binding.http, store.bindingsOf(e.id)[actionId]) };
+    }
     // An app, file or folder only if the user picked it in this window (the list or a dialog), so
     // nothing but the user's own choice can become something to open. A web address is typed there.
     const open = binding && binding.open;
@@ -1233,9 +1270,33 @@ async function start() {
     store.setBinding(e.id, actionId, binding);
     log.info('action-key', {
       shard: e.id, custom: binding !== null,
-      kind: !binding ? null : binding.macro ? 'macro' : open ? 'open-' + open.kind : binding.none ? 'none' : binding.sound ? 'sound'
+      kind: !binding ? null : binding.macro ? 'macro' : open ? 'open-' + open.kind : binding.http ? 'http' : binding.none ? 'none' : binding.sound ? 'sound'
         : binding.builtin ? 'builtin-' + binding.builtin : binding.connector ? 'connector' : 'keys',
     });
+    pruneWebSecrets();
+  });
+
+  // "Try" in the web request picker: sends what's typed, saved or not, and says what came back. A
+  // secret header is either typed now or the one this action's request already keeps.
+  handle('http:try', async (id, actionId, http) => {
+    const e = entry(id);
+    const current = typeof actionId === 'string' ? store.bindingsOf(e.id)[actionId] : null;
+    const clean = cleanHttp(http, { newSecrets: true });
+    if (!clean) throw new Error('Invalid web request');
+    const known = new Set(((current && current.http && current.http.headers) || []).filter((h) => h.secret).map((h) => h.secret));
+    const typed = new Map();
+    clean.headers = clean.headers.map((h) => {
+      if (h.secret !== true) return h;
+      const ref = crypto.randomBytes(8).toString('hex');
+      typed.set(ref, h.value);
+      return { name: h.name, secret: ref };
+    });
+    const r = await sendWebRequest(clean, {
+      secret: async (ref) => (typed.has(ref) ? typed.get(ref) : known.has(ref) ? webSecrets.get(ref) : null),
+      deny: isLibreShard,
+    });
+    log.info('web-request-try', { shard: e.id, host: new URL(clean.url).host, ok: r.ok, status: r.status, reason: r.ok ? undefined : r.reason });
+    return { ok: true, result: r };
   });
 
   // "Open": the installed apps, and a file, folder or program from a dialog. What's returned here
@@ -1501,7 +1562,7 @@ async function start() {
   // Everything above is ready: the enabled connectors start
   connectorHost.sync();
 
-  handle('shard:reset-actions', (id) => { store.resetBindings(entry(id).id); log.info('action-keys-reset', { shard: entry(id).id }); });
+  handle('shard:reset-actions', (id) => { store.resetBindings(entry(id).id); log.info('action-keys-reset', { shard: entry(id).id }); pruneWebSecrets(); });
   // Which of these combos another program took (Windows): { combo: true | false | null }
   handle('actions:taken', (combos) => {
     if (!Array.isArray(combos) || combos.length > 300 || combos.some((c) => typeof c !== 'string' || c.length > 64)) throw new Error('Invalid keys');
@@ -1778,7 +1839,7 @@ async function start() {
     if (!id || !store.get(id)) return {};
     const out = {};
     for (const [actionId, b] of Object.entries(store.bindingsOf(id))) {
-      out[actionId] = b.none ? { none: true } : b.keys !== undefined ? { keys: b.keys } : b.open ? { open: b.open.name } : b.sound ? { sound: b.sound }
+      out[actionId] = b.none ? { none: true } : b.keys !== undefined ? { keys: b.keys } : b.open ? { open: b.open.name } : b.http ? { http: b.http.name } : b.sound ? { sound: b.sound }
         : b.builtin ? { builtin: b.builtin } : b.connector ? { connector: connectorLabel(b) } : { macro: true };
     }
     return out;

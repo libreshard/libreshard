@@ -190,4 +190,4 @@ function socket(value, { targets, deny, protocols, limits = LIMITS, lookup, WebS
   });
 }
 
-module.exports = { resolveTargets, match, request, socket, guardedLookup, addressFits, cleanHeaders, NetError, LIMITS };
+module.exports = { resolveTargets, match, request, socket, send, guardedLookup, addressFits, checkLiteral, cleanHeaders, NetError, LIMITS };

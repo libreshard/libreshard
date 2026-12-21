@@ -168,6 +168,9 @@ function cleanCarry(carry) {
 // - opener(open): opens what an "open" action's binding names ({ kind, target, name }) and resolves
 //   { ok } or { ok: false, reason } (main.js: open-targets.js with Electron's shell). Without one,
 //   "open" actions fail.
+// - webRequest(http): sends what a "Web request" binding names ({ method, url, headers, body, name },
+//   http-action.js) and resolves { ok, status } or { ok: false, reason, status? }. Without one, web
+//   requests fail.
 // - player: { play(id), tap(sound, { volume, variant }), stopAll() } for "sound" actions and the sound
 //   on tap: play resolves { ok } or { ok: false, reason } ('missing' when the sound left the library);
 //   tap plays a built-in sound (tap-sounds.js) or a library one; stopAll() when the PC is paused.
@@ -196,7 +199,7 @@ function startServer({
   allowAppsFromTablet = false, autoSwitchLocal = () => false, unavailableKeys = unavailable, language = 'auto',
   platform = shardPlatform(process.platform), isSelf = isSelfApp, isElevated, httpRate = HTTP_RATE, sessionGraceMs = SESSION_GRACE_MS, focusPollMs = FOCUS_POLL_MS, log = nullLog,
   fixedUrl = () => null, moveTtlMs = MOVE_TTL_MS, pcId = null,
-  confirmTimeoutMs = CONFIRM_TIMEOUT_MS, onShardOpened, layoutModifiers, textInput, opener = async () => ({ ok: false, reason: 'failed' }),
+  confirmTimeoutMs = CONFIRM_TIMEOUT_MS, onShardOpened, layoutModifiers, textInput, opener = async () => ({ ok: false, reason: 'failed' }), webRequest = async () => ({ ok: false, reason: 'network' }),
   player = { play: async () => ({ ok: false, reason: 'failed' }), stopAll: () => {} },
   tapSound = () => null, liveData = null, targets = {}, pointer, isOverSelf = () => false, connectors = null,
 }) {
@@ -679,6 +682,25 @@ function startServer({
       }).catch((e) => log.error('open-failed', { shard: shard.id, error: e }));
     }
 
+    // "Web request": what the user typed on the PC for this action. The same checks and pace as
+    // "open"; it runs beside the queue (a server can take up to 10 s to answer). The log keeps the
+    // host only: addresses often carry tokens.
+    async function startHttp(shard, actionId, http, msg) {
+      const key = shard.id + '\n' + actionId;
+      const now = Date.now();
+      if (now - (lastOpen.get(key) || 0) < OPEN_EVERY_MS) return;
+      lastOpen.set(key, now);
+      const block = await frontBlock(shard, '', { appsOnly: true });
+      if (block) return send(block);
+      tapFeedback(shard, msg);
+      let host = '';
+      try { host = new URL(http.url).host; } catch { /* checked when saved */ }
+      Promise.resolve(webRequest(http)).then((r) => {
+        log.info('web-request', { shard: shard.id, host, ok: !!(r && r.ok), status: r && r.status, reason: r && !r.ok ? r.reason : undefined });
+        if (!r || !r.ok) send({ type: 'error', code: 'http-failed', name: http.name, reason: (r && r.reason) || 'network', ...(r && r.status ? { status: r.status } : {}) });
+      }).catch((e) => log.error('web-request-failed', { shard: shard.id, error: e }));
+    }
+
     // A sound: the same checks as "open" (no key reaches the window in front). Tapping again while it
     // plays starts it over, in the player; the message rate limit is the only limit needed here.
     async function startSound(shard, id, msg) {
@@ -1096,9 +1118,10 @@ function startServer({
           return send({ type: 'denied', shard: msg.shard, action: msg.action });
         }
         if (!action.binding) return send({ type: 'unbound', shard: msg.shard, action: msg.action });
-        // A macro or an "open" runs once, on 'press' or 'down' (its 'up' has nothing to release)
+        // A macro, an "open" or a web request runs once, on 'press' or 'down' (its 'up' has nothing to release)
         if (action.binding.macro) return startMacro(shard, action.binding.macro, msg);
         if (action.binding.open) return startOpen(shard, msg.action, action.binding.open, msg);
+        if (action.binding.http) return startHttp(shard, msg.action, action.binding.http, msg);
         if (action.binding.sound) return startSound(shard, action.binding.sound, msg);
         if (action.binding.connector) return startConnector(shard, action, msg);
         combo = action.binding.keys;

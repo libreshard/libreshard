@@ -139,9 +139,13 @@ class ShardStore extends EventEmitter {
     fs.writeFileSync(this.stateFile, JSON.stringify(this.state, null, 2) + '\n');
   }
 
-  // Keeps the previous bindings if the file has invalid JSON
+  // Keeps the previous bindings if the file has invalid JSON (`bindingsUnread` says so until a read works)
   readBindings() {
-    try { this.bindings = loadBindings(this.bindingsFile); } catch (e) {
+    try {
+      this.bindings = loadBindings(this.bindingsFile);
+      this.bindingsUnread = false;
+    } catch (e) {
+      this.bindingsUnread = true;
       this.log.warn('action-bindings-invalid', { error: e });
     }
   }

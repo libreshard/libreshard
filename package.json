@@ -71,6 +71,7 @@
       "actions.js",
       "hotkeys.js",
       "open-targets.js",
+      "http-action.js",
       "sounds.js",
       "sound-host.js",
       "keys.js",

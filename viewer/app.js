@@ -148,6 +148,8 @@ function connect(mode) {
     if (m.type === 'error' && m.code === 'allow-failed') showToast(t('viewer.allowFailed'));
     if (m.type === 'error' && m.code === 'busy') showToast(t('viewer.busy'));
     if (m.type === 'error' && m.code === 'open-failed') showToast(t(m.reason === 'missing' ? 'viewer.openMissing' : 'viewer.openFailed', { name: m.name || '?' }));
+    // A web request that failed: by its name and, when the server answered, the status it gave
+    if (m.type === 'error' && m.code === 'http-failed') showToast(t(m.status ? 'viewer.httpStatus' : 'viewer.httpFailed', { name: m.name || '?', status: m.status }));
     if (m.type === 'error' && m.code === 'sound-failed') showToast(t(m.reason === 'missing' ? 'viewer.soundMissing' : 'viewer.soundFailed'));
     if (m.type === 'error' && m.code === 'key-unavailable') showToast(t('viewer.keyUnavailable', { keys: m.keys.toUpperCase() }));
     if (m.type === 'error' && m.code === 'text-failed') showToast(t('viewer.textFailed'));
