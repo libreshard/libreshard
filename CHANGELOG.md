@@ -11,7 +11,7 @@ All notable changes to LibreShard are listed here. The format follows
 - **Connectors, the base of 0.8.** A connector is a small program that runs on the PC and talks to
   another app (OBS, for example) for your shards: it offers actions and publishes state. It comes as
   a `.libreshard` file with `"type": "connector"` and is installed only on the PC, from a file or a
-  web address. Shards can't use connectors yet; that comes next in 0.8.0.
+  web address.
 - **Isolated, with no network of its own.** Each connector runs in a hidden, sandboxed page with no
   access to your files. LibreShard opens every connection for it, only to the destinations its
   manifest declares or the address you type in its settings, checked when connecting and on every
@@ -26,6 +26,20 @@ All notable changes to LibreShard are listed here. The format follows
 - For connector authors: `window.Connector` (settings, actions, state, status, `fetch`, WebSockets,
   its own saved data, log). See [CONTEXT.md](CONTEXT.md#3-project-structure) until the authors'
   guide arrives.
+
+### Shards
+
+- **Shards use connectors.** Any action of a shard can go to a connector's action: in its
+  **Actions** window, **Connector…** picks the connector, the action and what it needs (the source to
+  mute, from the connector's current list) or, for a button, the value it sets (the scene it picks).
+  It works whatever app is in front, but not while LibreShard is paused, and the tablet says why when
+  it fails.
+- A shard can come with connector actions as defaults (approved like keys) and read what a connector
+  publishes (`permissions.connectors`, shown in the review and approved there): `Shard.state()`
+  gives `connectors` and `connectorStatus`. A `value` action with `"options": true` takes a text,
+  one of a connector's lists (`Shard.set('scene', 'Gaming')`), and a slider's number is mapped onto
+  the connector's range. An action whose connector is missing or off does nothing, and the PC says
+  which connector it needs. See [docs/shards.md](docs/shards.md#using-connectors).
 
 ### App
 

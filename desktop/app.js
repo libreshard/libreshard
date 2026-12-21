@@ -7,7 +7,8 @@ let clockOffset = 0; // main process clock minus ours, for the code countdown
 
 const $ = (id) => document.getElementById(id);
 // Something of the shard waits for the user's approval: keys, or actions' default keys
-const isPending = (s) => s.pendingKeys.length > 0 || s.pendingActions.length > 0 || s.pendingState.length > 0 || s.pendingPointer;
+const isPending = (s) => s.pendingKeys.length > 0 || s.pendingActions.length > 0 || s.pendingState.length > 0 || s.pendingPointer
+  || (s.pendingConnectors || []).length > 0;
 
 function t(key, vars = {}) {
   const s = (state && state.strings[key]) || key;
@@ -286,7 +287,7 @@ function shardCard(s) {
 }
 
 const approvalView = (s) => ({
-  manifest: { id: s.id, name: s.name, author: s.author, version: s.version, icon: s.icon, description: s.description, apps: s.apps, keys: s.keys, state: s.state, pointer: s.pointer, license: s.license, url: s.url },
+  manifest: { id: s.id, name: s.name, author: s.author, version: s.version, icon: s.icon, description: s.description, apps: s.apps, keys: s.keys, state: s.state, pointer: s.pointer, connectors: s.connectors, license: s.license, url: s.url },
   // What each action presses now: the user's key, or its default (which approving approves)
   actions: s.actions.map((a) => ({ id: a.id, label: a.label, group: a.group, kind: a.kind, default: a.binding })),
   risk: s.risk,
@@ -294,6 +295,7 @@ const approvalView = (s) => ({
   newActions: s.pendingActions,
   newState: s.pendingState,
   newPointer: s.pendingPointer,
+  newConnectors: s.pendingConnectors || [],
   linked: s.linked,
 });
 
@@ -484,11 +486,15 @@ function review(data, mode) {
   const liveKinds = m.state || [];
   const newState = data.newState || data.update?.addedState || [];
   const stateNames = (list) => list.map((k) => t('state.' + k)).join(', ');
+  // Connectors whose state it may read (permissions.connectors), by name when installed here
+  const readsConnectors = m.connectors || [];
+  const newConnectors = data.newConnectors || data.update?.addedConnectors || [];
+  const connectorNames = (list) => list.map((id) => connectorOf(id)?.name || id).join(', ');
   // One line per action: its name, then what it does here (keys, a macro and its steps, or "unassigned")
   const actionRow = (a) => h('div', { class: 'action-review' + (newActions.includes(a.id) && mode !== 'view' ? ' new' : '') },
     h('span', null, a.group ? a.group + ' · ' + a.label : a.label),
     a.default
-      ? h('span', { class: 'key' + (a.default.builtin ? ' text' : '') + (riskyIn(a.default, data.risk) ? ' danger' : '') }, bindingLabel(a.default))
+      ? h('span', { class: 'key' + (a.default.builtin || a.default.connector ? ' text' : '') + (riskyIn(a.default, data.risk) ? ' danger' : '') }, bindingLabel(a.default))
       : h('span', { class: 'hint small' }, t({ open: 'review.opensChoice', sound: 'review.soundChoice', value: 'review.valueChoice' }[a.kind] || 'review.noActionKey')),
     a.default && a.default.macro ? h('div', { class: 'macro-sum' }, M.summary(a.default.macro, t, keyLabel)) : null);
   const warnings = [];
@@ -530,17 +536,19 @@ function review(data, mode) {
       data.update.removedKeys.length ? h('div', null, t('review.removedKeys', { keys: data.update.removedKeys.join(', ') })) : null,
       data.update.changedActions && data.update.changedActions.length ? h('div', null, t('review.changedActions', { count: data.update.changedActions.length })) : null,
       data.update.addedState && data.update.addedState.length ? h('div', null, t('review.addedState', { list: stateNames(data.update.addedState) })) : null,
-      data.update.addedPointer ? h('div', null, t('review.addedPointer')) : null) : null,
+      data.update.addedPointer ? h('div', null, t('review.addedPointer')) : null,
+      data.update.addedConnectors && data.update.addedConnectors.length ? h('div', null, t('review.addedConnectors', { list: connectorNames(data.update.addedConnectors) })) : null) : null,
     mode === 'approve' && data.newKeys.length ? h('div', { class: 'warnbox warn' }, t('review.pendingKeys', { count: data.newKeys.length })) : null,
     mode === 'approve' && data.newActions && data.newActions.length ? h('div', { class: 'warnbox warn' }, t('review.pendingActions', { count: data.newActions.length })) : null,
     mode === 'approve' && data.newState && data.newState.length ? h('div', { class: 'warnbox warn' }, t('review.pendingState', { list: stateNames(data.newState) })) : null,
     mode === 'approve' && data.newPointer ? h('div', { class: 'warnbox warn' }, t('review.pendingPointer')) : null,
+    mode === 'approve' && data.newConnectors && data.newConnectors.length ? h('div', { class: 'warnbox warn' }, t('review.pendingConnectors', { list: connectorNames(data.newConnectors) })) : null,
     ...warnings,
     actions.length ? h('div', { class: 'section' },
       h('div', { class: 'label' }, t('review.actions', { count: actions.length })),
       h('div', { class: 'hint small' }, t('review.actionsHint')),
       h('div', { class: 'action-review-list' }, actions.map(actionRow))) : null,
-    m.keys.length || (!actions.length && !liveKinds.length && !m.pointer) ? h('div', { class: 'section' },
+    m.keys.length || (!actions.length && !liveKinds.length && !m.pointer && !readsConnectors.length) ? h('div', { class: 'section' },
       h('div', { class: 'label' }, t('review.keys', { count: m.keys.length })),
       m.keys.length ? h('div', { class: 'keys' },
         data.risk.dangerous.filter((k) => m.keys.includes(k)).map((k) => keyChip(k, true)),
@@ -554,6 +562,11 @@ function review(data, mode) {
       h('div', { class: 'label' }, t('review.pointer')),
       h('div', { class: 'keys' }, h('span', { class: 'key text' + ((data.newPointer || data.update?.addedPointer) && mode !== 'view' ? ' new' : '') }, t('review.pointerChip'))),
       h('div', { class: 'hint small' }, t('review.pointerHint'))) : null,
+    readsConnectors.length ? h('div', { class: 'section' },
+      h('div', { class: 'label' }, t('review.connectors')),
+      h('div', { class: 'hint small' }, t('review.connectorsHint')),
+      h('div', { class: 'keys' }, readsConnectors.map((id) => h('span', { class: 'key text' + (newConnectors.includes(id) && mode !== 'view' ? ' new' : '') },
+        connectorOf(id) ? connectorOf(id).name : t('review.connectorMissing', { id }))))) : null,
     h('div', { class: 'section' },
       h('div', { class: 'label' }, t('review.apps')),
       h('div', null, m.apps && m.apps.length ? m.apps.join(', ') : t('shards.anyApp'))),
@@ -876,7 +889,19 @@ const keyLabel = (combo) => K.label(combo, state.platform);
 const soundOf = (id) => (state.sounds?.list || []).find((x) => x.id === id) || null;
 const bindingLabel = (b) => (!b ? '' : b.keys !== undefined ? keyLabel(b.keys) : b.open ? t('open.chip', { name: b.open.name })
   : b.sound ? (soundOf(b.sound) ? t('sound.chip', { name: soundOf(b.sound).name }) : t('sound.missing'))
-    : b.builtin ? t('builtin.' + b.builtin) : t('macro.chip', { count: b.macro.length }));
+    : b.builtin ? t('builtin.' + b.builtin) : b.connector ? connectorChip(b) : t('macro.chip', { count: b.macro.length }));
+// A connector binding: "OBS: Scene · Gaming", by the connector's name and its action's label
+const connectorOf = (id) => (state.connectors || []).find((c) => c.id === id) || null;
+const connectorActionOf = (b) => connectorOf(b.connector)?.manifest.actions.find((a) => a.id === b.action) || null;
+function connectorChip(b) {
+  const c = connectorOf(b.connector);
+  const a = connectorActionOf(b);
+  const extra = [...Object.values(b.params || {}), ...(b.value !== undefined ? [String(b.value)] : [])];
+  return `${c ? c.name : b.connector}: ${a ? a.label : b.action}${extra.length ? ' · ' + extra.join(' · ') : ''}`;
+}
+// Whether a connector's action can serve a shard's action: a slider goes to a value action of the
+// same sort (texts or numbers), a button to any (a value action then with a fixed value)
+const connectorServes = (a, ca) => (a.kind === 'value' ? ca.kind === 'value' && !!a.options === !!ca.options : true);
 // What an action of kind "open" or "sound" says while nothing is picked
 const pickKind = (a) => (a.kind === 'open' || a.kind === 'sound' || a.kind === 'value' ? a.kind : null);
 // What an action without a default says it waits for
@@ -891,10 +916,12 @@ const fold = P.fold;
 // macro: the macro being edited, { action, steps, chooser (a step's index) }; nothing is saved until "Save macro"
 // opener: the "Open" picker, { action, tab, apps (null while loading), url, name }
 // soundPick: the action whose "Sound" picker is open
+// connPick: the "Connector" picker, { action, connector, act, params, value, lists (the connector's
+// published lists, null while loading) }
 let actionsView = null;
 
 function actionsEditor(shard) {
-  actionsView = { id: shard.id, query: '', filter: 'all', open: new Set(), closed: new Set(), capture: null, chooser: null, macro: null, opener: null, soundPick: null, taken: {} };
+  actionsView = { id: shard.id, query: '', filter: 'all', open: new Set(), closed: new Set(), capture: null, chooser: null, macro: null, opener: null, soundPick: null, connPick: null, taken: {} };
   drawActions();
   checkTaken();
   $('modal').hidden = false;
@@ -915,6 +942,36 @@ async function checkTaken() {
   if (!combos.length) return;
   const r = await call(api.actionsTaken, combos);
   if (r && r.ok && actionsView === v) { v.taken = { ...v.taken, ...r.taken }; drawActions(); }
+}
+
+// The "Connector" picker starts from what the action goes to now, or the first connector that fits
+function openConnectorPick(a) {
+  const v = actionsView;
+  const b = a.binding && a.binding.connector ? a.binding : null;
+  const first = (state.connectors || []).find((c) => c.manifest.actions.some((ca) => connectorServes(a, ca)));
+  v.connPick = {
+    action: a.id, connector: b ? b.connector : first && first.id, act: b ? b.action : null,
+    params: b && b.params ? { ...b.params } : {}, value: b ? b.value : undefined, lists: null,
+  };
+  v.chooser = null; v.macro = null; v.opener = null; v.soundPick = null; v.capture = null;
+  loadConnectorLists();
+  drawActions();
+}
+function closeConnectorPick() {
+  if (!actionsView) return;
+  actionsView.connPick = null;
+  drawActions();
+}
+// The lists the connector publishes now (a connector that isn't connected has none yet)
+async function loadConnectorLists() {
+  const v = actionsView;
+  const p = v && v.connPick;
+  if (!p || !p.connector) return;
+  const id = p.connector;
+  const r = await api.connectorDetails(id).catch(() => null);
+  if (actionsView !== v || v.connPick !== p || p.connector !== id) return;
+  p.lists = r && r.ok ? r.state : {};
+  drawActions();
 }
 
 async function setActionKey(actionId, binding) {
@@ -950,6 +1007,9 @@ function drawActions() {
     const opening = v.opener && v.opener.action === a.id;
     const picking = v.soundPick === a.id;
     const lostSound = !!(a.binding && a.binding.sound && !soundOf(a.binding.sound));
+    const connecting = v.connPick && v.connPick.action === a.id;
+    // Bound to a connector that isn't installed or is off: it does nothing until it is
+    const lostConnector = !!(a.binding && a.binding.connector && a.unavailable);
     const conflict = conflictOf(a);
     const risky = riskyIn(a.binding, shard.risk);
     const warnings = [
@@ -957,6 +1017,7 @@ function drawActions() {
       risky ? h('div', { class: 'hint small warn-text' }, t('actions.system')) : null,
       keys && v.taken[keys] === true ? h('div', { class: 'hint small warn-text' }, t('actions.taken')) : null,
       lostSound ? h('div', { class: 'hint small warn-text' }, t('sound.missingHint')) : null,
+      lostConnector ? h('div', { class: 'hint small warn-text' }, t(connectorOf(a.binding.connector) ? 'actions.connectorOff' : 'actions.connectorMissing', { name: connectorOf(a.binding.connector)?.name || a.binding.connector })) : null,
     ];
     const shown = capturing && v.capture.preview ? { keys: v.capture.preview } : a.binding;
     return h('div', { class: 'action-row' + (capturing ? ' capturing' : '') },
@@ -966,21 +1027,24 @@ function drawActions() {
           h('div', { class: 'meta' }, !a.custom ? (a.default ? t('actions.byDefault') : t(CHOOSE[a.kind] || 'actions.noDefault'))
             : !a.binding ? t('actions.cleared')
               : a.default ? t('actions.customOf', { keys: bindingLabel(a.default) }) : t('actions.customNoDefault'))),
-        h('span', { class: 'key' + (shown ? '' : ' empty') + (shown && shown.builtin ? ' text' : '') + (risky || lostSound ? ' danger' : '') },
+        h('span', { class: 'key' + (shown ? '' : ' empty') + (shown && (shown.builtin || shown.connector) ? ' text' : '') + (risky || lostSound || lostConnector ? ' danger' : '') },
           shown ? bindingLabel(shown) : t(pickKind(a) ? 'actions.noneOpen' : 'actions.none')),
         h('div', { class: 'action-buttons' },
         // A value action only goes to one of the PC's own targets: offered while it goes to none
-        a.kind === 'value' ? (a.binding && a.binding.builtin === 'volume' ? null : h('button', { class: 'btn small', onclick: () => setActionKey(a.id, { builtin: 'volume' }) }, t('builtin.volume'))) : [
+        a.kind === 'value' ? [
+          a.options || (a.binding && a.binding.builtin === 'volume') ? null : h('button', { class: 'btn small', onclick: () => setActionKey(a.id, { builtin: 'volume' }) }, t('builtin.volume')),
+          connectorButton(a, connecting)] : [
         h('button', { class: 'btn small' + (capturing ? ' primary' : ''), onclick: () => (capturing ? stopActionCapture() : startActionCapture(a.id)) },
           capturing ? t('editor.capturing') : t('actions.change')),
-        h('button', { class: 'btn small' + (choosing ? ' on' : ''), onclick: () => { v.chooser = choosing ? null : a.id; v.macro = null; v.opener = null; v.soundPick = null; drawActions(); } }, t('editor.chooseKey')),
+        h('button', { class: 'btn small' + (choosing ? ' on' : ''), onclick: () => { v.chooser = choosing ? null : a.id; v.macro = null; v.opener = null; v.soundPick = null; v.connPick = null; drawActions(); } }, t('editor.chooseKey')),
         h('button', { class: 'btn small' + (editing ? ' on' : ''), onclick: () => (editing ? closeMacro() : openMacro(a)) }, t('actions.macro')),
         h('button', { class: 'btn small' + (opening ? ' on' : ''), onclick: () => (opening ? closeOpener() : openOpener(a)) }, t('actions.open')),
         h('button', { class: 'btn small' + (picking ? ' on' : ''), onclick: () => {
           v.soundPick = picking ? null : a.id;
-          v.chooser = null; v.macro = null; v.opener = null; v.capture = null;
+          v.chooser = null; v.macro = null; v.opener = null; v.capture = null; v.connPick = null;
           drawActions();
-        } }, t('actions.sound'))],
+        } }, t('actions.sound')),
+        connectorButton(a, connecting)],
         // Without a default, removing it is going back to how the shard left it
         a.binding ? h('button', { class: 'btn small', onclick: () => setActionKey(a.id, a.default ? { none: true } : null) }, t('actions.clear')) : null,
         a.custom && a.default ? h('button', { class: 'btn small', onclick: () => setActionKey(a.id, null) }, t('actions.restore')) : null)),
@@ -991,7 +1055,58 @@ function drawActions() {
       choosing ? chooser(keys || '', (combo) => { v.chooser = null; setActionKey(a.id, { keys: combo }); }) : null,
       editing ? macroEditor(a) : null,
       opening ? opener(a) : null,
-      picking ? soundPicker(a) : null);
+      picking ? soundPicker(a) : null,
+      connecting ? connectorPicker(a) : null);
+  }
+
+  // "Connector": offered while some installed connector has an action this one can use
+  function connectorButton(a, connecting) {
+    if (!(state.connectors || []).some((c) => c.manifest.actions.some((ca) => connectorServes(a, ca)))) return null;
+    return h('button', { class: 'btn small' + (connecting ? ' on' : ''), onclick: () => (connecting ? closeConnectorPick() : openConnectorPick(a)) }, t('actions.connector'));
+  }
+
+  // Pick a connector, one of its actions, what that action needs (from the lists the connector
+  // publishes now: its scenes, its sources) and, for a button, the value it sets
+  function connectorPicker(a) {
+    const p = v.connPick;
+    const usable = (state.connectors || []).filter((c) => c.manifest.actions.some((ca) => connectorServes(a, ca)));
+    const c = usable.find((x) => x.id === p.connector) || null;
+    const acts = c ? c.manifest.actions.filter((ca) => connectorServes(a, ca)) : [];
+    const ca = acts.find((x) => x.id === p.act) || null;
+    const list = (name) => (p.lists && Array.isArray(p.lists[name]) ? p.lists[name] : []);
+    const listSelect = (name, current, onchange) => (list(name).length
+      ? h('select', { onchange: (e) => onchange(e.target.value || undefined) },
+        h('option', { value: '' }, t('actions.connectorPick')),
+        list(name).map((x) => h('option', { value: x, selected: x === current }, x)))
+      : h('div', { class: 'hint small' }, p.lists ? t('actions.connectorNoList', { name: c.name }) : t('actions.connectorLoading')));
+    // A button that goes to a value action sets a fixed value
+    const fixed = ca && a.kind !== 'value' && ca.kind === 'value';
+    const ready = ca && (ca.params || []).every((x) => p.params[x.id]) && (!fixed || p.value !== undefined);
+    const use = () => {
+      const binding = { connector: c.id, action: ca.id };
+      if ((ca.params || []).length) binding.params = Object.fromEntries(ca.params.map((x) => [x.id, p.params[x.id]]));
+      if (fixed) binding.value = p.value;
+      v.connPick = null;
+      setActionKey(a.id, binding);
+    };
+    return h('div', { class: 'picker connector-pick' },
+      h('div', { class: 'setting' }, h('label', { class: 'grow' }, t('actions.connectorWhich')),
+        h('select', { onchange: (e) => { Object.assign(p, { connector: e.target.value, act: null, params: {}, value: undefined, lists: null }); loadConnectorLists(); drawActions(); } },
+          usable.map((x) => h('option', { value: x.id, selected: x.id === p.connector }, x.name + (x.enabled ? '' : ' (' + t('actions.connectorDisabled') + ')'))))),
+      c ? h('div', { class: 'setting' }, h('label', { class: 'grow' }, t('actions.connectorAction')),
+        h('select', { onchange: (e) => { Object.assign(p, { act: e.target.value || null, params: {}, value: undefined }); drawActions(); } },
+          h('option', { value: '' }, t('actions.connectorPick')),
+          acts.map((x) => h('option', { value: x.id, selected: x.id === p.act }, x.label)))) : null,
+      ca ? (ca.params || []).map((x) => h('div', { class: 'setting' }, h('label', { class: 'grow' }, x.label),
+        listSelect(x.from, p.params[x.id], (val) => { p.params[x.id] = val; drawActions(); }))) : null,
+      fixed ? h('div', { class: 'setting' }, h('label', { class: 'grow' }, t('actions.connectorValue')),
+        ca.options ? listSelect(ca.options, p.value, (val) => { p.value = val; drawActions(); })
+          : h('input', { type: 'number', min: ca.min, max: ca.max, step: ca.step, value: p.value ?? '',
+            oninput: (e) => { const n = Number(e.target.value); p.value = e.target.value !== '' && n >= ca.min && n <= ca.max ? n : undefined; drawActions(); } })) : null,
+      c && !c.enabled ? h('div', { class: 'hint small warn-text' }, t('actions.connectorOff', { name: c.name })) : null,
+      h('div', { class: 'buttons' },
+        h('button', { class: 'btn small', onclick: closeConnectorPick }, t('action.cancel')),
+        h('button', { class: 'btn small primary', disabled: !ready, onclick: use }, t('actions.connectorUse'))));
   }
 
   // The pickers are shared with the shard editor (pickers.js); here a choice is saved at once
@@ -1114,6 +1229,7 @@ function openMacro(a) {
   actionsView.opener = null;
   actionsView.soundPick = null;
   actionsView.capture = null;
+  actionsView.connPick = null;
   drawActions();
 }
 function closeMacro() {
@@ -1129,6 +1245,7 @@ function openOpener(a) {
   actionsView.chooser = null;
   actionsView.capture = null;
   actionsView.soundPick = null;
+  actionsView.connPick = null;
   drawActions();
   if (actionsView.opener.tab === 'app') loadApps();
 }
@@ -1509,12 +1626,15 @@ async function importBackup() {
       h('div', { class: 'label' }, t('backup.actionKeys', { count: s.actionKeys.length })),
       s.riskyActionKeys.length ? h('div', { class: 'warnbox warn' }, t('backup.actionKeysRisky')) : null,
       h('div', { class: 'action-review-list' }, s.actionKeys.map((a) => {
-        const b = a.keys ? { keys: a.keys } : a.macro ? { macro: a.macro } : a.sound ? { sound: a.sound } : a.builtin ? { builtin: a.builtin } : null;
-        // A sound named as the backup names it: it may not be in this PC's library yet
-        const label = a.sound ? (a.soundName ? t('sound.chip', { name: a.soundName }) : t('sound.missing')) : bindingLabel(b);
+        const b = a.keys ? { keys: a.keys } : a.macro ? { macro: a.macro } : a.sound ? { sound: a.sound } : a.builtin ? { builtin: a.builtin }
+          : a.connector ? { connector: a.connector } : null;
+        // A sound named as the backup names it: it may not be in this PC's library yet. A connector's
+        // action by the names this PC gives it (the backup keeps no connectors)
+        const label = a.sound ? (a.soundName ? t('sound.chip', { name: a.soundName }) : t('sound.missing'))
+          : a.connector ? `${a.connector.name}: ${a.connector.action}` : bindingLabel(b);
         return h('div', { class: 'action-review' },
           h('span', null, a.shard + ' · ' + a.action),
-          b ? h('span', { class: 'key' + (b.builtin ? ' text' : '') + (riskyIn(b, { dangerous: s.riskyActionKeys }) ? ' danger' : '') }, label) : h('span', { class: 'hint small' }, t('review.noActionKey')),
+          b ? h('span', { class: 'key' + (b.builtin || b.connector ? ' text' : '') + (riskyIn(b, { dangerous: s.riskyActionKeys }) ? ' danger' : '') }, label) : h('span', { class: 'hint small' }, t('review.noActionKey')),
           b && b.macro ? h('div', { class: 'macro-sum' }, M.summary(b.macro, t, keyLabel)) : null);
       }))) : null,
     s.actionOpens.length ? h('div', { class: 'section' },

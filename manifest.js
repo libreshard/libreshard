@@ -5,6 +5,7 @@ const { validateActions } = require('./actions');
 const { KINDS: STATE_KINDS } = require('./live');
 
 const ID = /^[a-z0-9-]{1,64}$/;
+const MAX_CONNECTORS = 10;
 const MAX_KEYS = 300;
 // Categories, shared with the gallery's index: the tablet's menu filters by them. A closed list, so
 // every language can name each one; a shard may pick up to MAX_TAGS.
@@ -112,6 +113,12 @@ function validateManifest(m, { appVersion } = {}) {
   const pointer = m.permissions?.pointer ?? false;
   if (typeof pointer !== 'boolean') errors.push('"permissions.pointer" must be true or false');
   else out.pointer = pointer;
+
+  // Connectors whose state the shard may read (0.8): their ids, as in a connector's manifest
+  const connectors = m.permissions?.connectors ?? [];
+  if (!Array.isArray(connectors) || connectors.length > MAX_CONNECTORS || connectors.some((k) => typeof k !== 'string' || !ID.test(k))) {
+    errors.push(`"permissions.connectors" must be a list of up to ${MAX_CONNECTORS} connector ids`);
+  } else out.connectors = [...new Set(connectors)];
 
   // Named actions the user can reassign on the PC (actions.js)
   const actions = validateActions(m.actions);

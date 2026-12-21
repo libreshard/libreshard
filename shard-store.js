@@ -10,7 +10,8 @@
 // Live data (permissions.state) too: approving approves the kinds the manifest asks for
 // ("approvedState"), and a kind an update adds waits, read by no one, until approved again.
 // The mouse (permissions.pointer) as well ("approvedPointer"): a shard that asks for it in an update
-// can't use it until approved again.
+// can't use it until approved again. And the state of connectors (permissions.connectors, 0.8,
+// "approvedConnectors"): a connector an update adds is read by no one until approved again.
 const fs = require('fs');
 const path = require('path');
 const { EventEmitter } = require('events');
@@ -107,10 +108,12 @@ class ShardStore extends EventEmitter {
   // originalsDir: where the original panel.json of each copy is kept (<userData>/panel-originals),
   // outside the shard folders, which are served to the tablets.
   // bindingsFile: the user's keys for named actions. system: { os, desktop } (actions.js
-  // currentSystem), which picks each action's default key.
-  constructor({ dirs, installDir, stateFile, rulesFile, bindingsFile, originalsDir, appVersion, system = currentSystem(), watch = false, log = nullLog }) {
+  // currentSystem), which picks each action's default key. hasConnector(id): whether a connector is
+  // installed and enabled (actions bound to one that isn't do nothing); after it changes, call
+  // connectorsChanged().
+  constructor({ dirs, installDir, stateFile, rulesFile, bindingsFile, originalsDir, appVersion, system = currentSystem(), hasConnector = () => false, watch = false, log = nullLog }) {
     super();
-    Object.assign(this, { dirs, installDir, stateFile, rulesFile, bindingsFile, originalsDir, appVersion, system, log });
+    Object.assign(this, { dirs, installDir, stateFile, rulesFile, bindingsFile, originalsDir, appVersion, system, hasConnector, log });
     this.loggedRejections = new Set();
     this.state = this.readState();
     this.bindings = new Map();
@@ -152,6 +155,7 @@ class ShardStore extends EventEmitter {
       bindings: this.bindings.get(e.id) || new Map(),
       approved: st.approvedActions && typeof st.approvedActions === 'object' ? st.approvedActions : {},
       approveAll: e.bundled,
+      hasConnector: this.hasConnector,
     });
     e.actionMap = new Map(e.actions.map((a) => [a.id, a]));
     e.pendingActions = e.actions.filter((a) => a.pending).map((a) => a.id);
@@ -167,12 +171,23 @@ class ShardStore extends EventEmitter {
     return out;
   }
 
-  // What approving a manifest saves: its keys, its actions' defaults, its live data and the mouse
+  // What approving a manifest saves: its keys, its actions' defaults, its live data, the mouse and
+  // the connectors it reads
   approvals(manifest) {
     return {
       approved: [...manifest.keys], approvedActions: this.approvedDefaults(manifest), approvedState: [...(manifest.state || [])],
-      approvedPointer: manifest.pointer === true,
+      approvedPointer: manifest.pointer === true, approvedConnectors: [...(manifest.connectors || [])],
     };
+  }
+
+  // Connectors were installed, removed, turned on or off: actions bound to them follow
+  connectorsChanged() {
+    for (const e of this.entries.values()) {
+      const before = JSON.stringify(publicActions(e.actions));
+      this.resolveActionsOf(e);
+      const now = publicActions(e.actions);
+      if (JSON.stringify(now) !== before) this.emit('actions', e.id, now);
+    }
   }
 
   // Keeps the previous rules if the file has invalid JSON
@@ -205,6 +220,7 @@ class ShardStore extends EventEmitter {
         const st = this.state[manifest.id] || {};
         const approved = new Set(bundled ? manifest.keys : (Array.isArray(st.approved) ? st.approved : []));
         const approvedState = new Set(Array.isArray(st.approvedState) ? st.approvedState : []);
+        const approvedConnectors = new Set(Array.isArray(st.approvedConnectors) ? st.approvedConnectors : []);
         const entry = {
           id: manifest.id,
           manifest,
@@ -223,6 +239,9 @@ class ShardStore extends EventEmitter {
           // Whether it may move the mouse now, and whether that waits for approval
           pointer: manifest.pointer && (bundled || st.approvedPointer === true),
           pendingPointer: manifest.pointer && !bundled && st.approvedPointer !== true,
+          // The connectors whose state it may read now, and those that wait for approval
+          connectors: manifest.connectors.filter((k) => bundled || approvedConnectors.has(k)),
+          pendingConnectors: manifest.connectors.filter((k) => !bundled && !approvedConnectors.has(k)),
           apps: resolveApps(manifest, this.rules),
           customApps: this.rules.has(manifest.id),
           suggestedApps: cleanApps(manifest.apps) || [],
@@ -273,8 +292,8 @@ class ShardStore extends EventEmitter {
     return this.all().filter((e) => e.enabled).map((e) => ({
       id: e.id, name: e.manifest.name, author: e.manifest.author, icon: e.manifest.icon,
       description: e.manifest.description, tags: e.manifest.tags || [], apps: e.apps.map(appLabel),
-      pending: e.pendingKeys.length > 0 || e.pendingActions.length > 0 || e.pendingState.length > 0 || e.pendingPointer,
-      state: e.liveKinds, pointer: e.pointer, settings: e.settings, actions: publicActions(e.actions), favorite: this.isFavorite(e.id),
+      pending: e.pendingKeys.length > 0 || e.pendingActions.length > 0 || e.pendingState.length > 0 || e.pendingPointer || e.pendingConnectors.length > 0,
+      state: e.liveKinds, connectors: e.connectors, pointer: e.pointer, settings: e.settings, actions: publicActions(e.actions), favorite: this.isFavorite(e.id),
       // Tablets only play built-in sounds: a library sound here means the general one there
       ...(TAP_NAMES.includes(this.tapSoundOf(e.id)) || this.tapSoundOf(e.id) === 'none' ? { tapSound: this.tapSoundOf(e.id) } : {}),
     }));
@@ -489,8 +508,9 @@ class ShardStore extends EventEmitter {
     if (binding !== null) {
       clean = cleanBinding(binding);
       if (!clean) throw new Error('Invalid key');
-      // A value action only goes to one of the PC's targets, and nothing else does
-      if (!clean.none && !fitsKind(e.actionMap.get(actionId).kind, clean)) throw new Error('This action can\'t do that');
+      // A value action only goes to one of the PC's targets or a connector's, and a target serves nothing else
+      const action = e.manifest.actions.find((a) => a.id === actionId);
+      if (!clean.none && !fitsKind(action.kind, clean, action.options)) throw new Error('This action can\'t do that');
     }
     // Read again first: never lose what's on disk because of an older copy in memory
     this.readBindings();

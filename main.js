@@ -25,7 +25,7 @@ const elevation = require('./focus/elevation');
 const { appLabel, isSelfApp } = require('./focus/apps');
 const i18n = require('./i18n');
 const { labelFor } = require('./shard-settings');
-const { conflicts: actionConflicts, bindingKeys, bindingTypes, currentSystem, cleanBinding } = require('./actions');
+const { conflicts: actionConflicts, bindingKeys, bindingTypes, currentSystem, cleanBinding, connectorFits } = require('./actions');
 const { listApps, openTarget } = require('./open-targets');
 const { SoundLibrary, checkFile: checkSoundFile, cleanName: cleanSoundName, LIMITS: SOUND_LIMITS } = require('./sounds');
 const { createSoundHost } = require('./sound-host');
@@ -40,6 +40,7 @@ const updates = require('./updates');
 const backup = require('./backup');
 const { ConnectorStore } = require('./connectors/store');
 const { createConnectorHost } = require('./connectors/host');
+const { createConnectorHub } = require('./connectors/hub');
 const { validateConnector } = require('./connectors/manifest');
 const { isLoopback, localAddresses } = require('./net');
 const { plainSecrets } = require('./connectors/store');
@@ -337,20 +338,6 @@ async function start() {
 
   const devices = new Devices(dataFile('devices.json'), { log });
   const pairing = new Pairing();
-  const store = new ShardStore({
-    dirs: [{ dir: path.join(__dirname, 'shards'), bundled: true }, { dir: userShards, bundled: false }],
-    installDir: userShards,
-    stateFile: dataFile('shards-state.json'),
-    rulesFile,
-    bindingsFile: dataFile('action-bindings.json'),
-    originalsDir: dataFile('panel-originals'),
-    appVersion: app.getVersion(),
-    watch: true,
-    log,
-  });
-  // Sounds for "sound" actions, played in a hidden window (openSoundWindow, below)
-  const sounds = new SoundLibrary({ dir: dataFile('sounds') });
-  const soundHost = createSoundHost({ open: (h) => openSoundWindow(h), library: sounds, sink: () => cfg.soundOutput, log });
   // Connectors: each enabled one runs in its own hidden, sandboxed page (openConnectorWindow, below)
   // and reaches the network only through connectors/net.js, to the destinations its manifest declares
   const encryption = await safeStorage.isAsyncEncryptionAvailable().catch(() => false);
@@ -365,6 +352,22 @@ async function start() {
     secrets: connectorSecrets(encryption),
   });
   connectorStore.load();
+  const store = new ShardStore({
+    dirs: [{ dir: path.join(__dirname, 'shards'), bundled: true }, { dir: userShards, bundled: false }],
+    installDir: userShards,
+    stateFile: dataFile('shards-state.json'),
+    rulesFile,
+    bindingsFile: dataFile('action-bindings.json'),
+    originalsDir: dataFile('panel-originals'),
+    appVersion: app.getVersion(),
+    watch: true,
+    // An action bound to a connector runs only while that connector is installed and on
+    hasConnector: (id) => !!connectorStore.get(id)?.enabled,
+    log,
+  });
+  // Sounds for "sound" actions, played in a hidden window (openSoundWindow, below)
+  const sounds = new SoundLibrary({ dir: dataFile('sounds') });
+  const soundHost = createSoundHost({ open: (h) => openSoundWindow(h), library: sounds, sink: () => cfg.soundOutput, log });
   // LibreShard's own server is never a connector's destination, whatever name or address reaches it
   const isLibreShard = (t) => t.port === cfg.port
     && (t.host === 'localhost' || t.host === '0.0.0.0' || t.host === '::' || isLoopback(t.host) || localAddresses().has(t.host) || localAddresses().has(`[${t.host}]`));
@@ -375,6 +378,8 @@ async function start() {
     isPaused: () => !!server && server.isPaused(),
     log,
   });
+  // What the server needs of connectors: shards' actions bound to them, and their state for shards
+  const connectorHub = createConnectorHub({ store: connectorStore, host: connectorHost });
   // Live data for shards (permissions.state), read only while a tablet's shard watches it
   const liveSources = defaultSources({ focus });
   const liveData = createLiveData({ sources: liveSources, log });
@@ -440,6 +445,7 @@ async function start() {
       player: { play: (id) => soundHost.play(id), tap: (sound, opts) => soundHost.tap(sound, opts), stopAll: () => soundHost.stopAll() },
       tapSound: () => ({ where: cfg.tapSoundWhere, sound: cfg.tapSound, volume: cfg.tapSoundVolume }),
       liveData,
+      connectors: connectorHub,
       targets: valueTargets,
       isOverSelf: pointerOverSelf,
       log,
@@ -515,6 +521,12 @@ async function start() {
     state: m.state.map((s) => ({ ...s, label: labelFor(s.label, locale) })),
     actions: localActions(m.actions).map((a) => (a.params ? { ...a, params: a.params.map((p) => ({ ...p, label: labelFor(p.label, locale) })) } : a)),
   });
+  // A connector binding as people read it: the connector's name and its action's label
+  const connectorLabel = (b) => {
+    const m = connectorStore.get(b.connector)?.manifest;
+    const a = m && m.actions.find((x) => x.id === b.action);
+    return { name: m?.name || b.connector, action: a ? labelFor(a.label, locale) : b.action };
+  };
   const hotkeys = createHotkeys({ log });
 
   async function buildState() {
@@ -548,10 +560,11 @@ async function start() {
         })),
         pendingKeys: e.pendingKeys, pendingActions: e.pendingActions, risk: shardRisk(e),
         state: e.manifest.state, pendingState: e.pendingState, pointer: e.manifest.pointer, pendingPointer: e.pendingPointer,
+        connectors: e.manifest.connectors, pendingConnectors: e.pendingConnectors,
         actions: e.actions.map((a) => ({
           id: a.id, label: labelFor(a.label, locale), group: a.group ? labelFor(a.group, locale) : null, kind: a.kind,
-          default: a.default, binding: a.binding, custom: a.custom, pending: a.pending,
-          ...(a.kind === 'value' ? { min: a.min, max: a.max, step: a.step } : {}),
+          default: a.default, binding: a.binding, custom: a.custom, pending: a.pending, unavailable: a.unavailable,
+          ...(a.kind === 'value' ? (a.options ? { options: true } : { min: a.min, max: a.max, step: a.step }) : {}),
         })),
         conflicts: actionConflicts(e.actions),
       }))),
@@ -597,7 +610,13 @@ async function start() {
   pairing.on('change', push);
   // Connectors follow the store: installed, removed, turned on or off, or new settings (they start
   // again with them)
-  connectorStore.on('change', () => { connectorHost.sync(); push(); });
+  connectorStore.on('change', () => {
+    connectorHost.sync();
+    // Shards' actions bound to a connector that came or went, and what their watchers see
+    store.connectorsChanged();
+    connectorHub.changed();
+    push();
+  });
   connectorStore.on('settings', (id) => { connectorHost.restart(id); push(); });
   connectorHost.on('change', push);
 
@@ -631,7 +650,8 @@ async function start() {
       networks: { total: nets.length, vpn: nets.filter((n) => n.vpn).length },
       shards: store.all().map((e) => ({
         id: e.id, version: e.manifest.version, bundled: e.bundled, linked: e.linked, enabled: e.enabled,
-        pendingKeys: e.pendingKeys.length + e.pendingActions.length, pendingState: e.pendingState.length, pendingPointer: e.pendingPointer, apps: e.apps.length,
+        pendingKeys: e.pendingKeys.length + e.pendingActions.length, pendingState: e.pendingState.length, pendingPointer: e.pendingPointer,
+        pendingConnectors: e.pendingConnectors.length, apps: e.apps.length,
       })),
       rejected: store.rejected.map((r) => path.basename(r.root)),
       log: log.tail(200),
@@ -1131,6 +1151,7 @@ async function start() {
       return {
         shard: here(sid)?.manifest.name || sid, action: label ? labelFor(label, locale) : action,
         keys: b.keys || null, macro: b.macro || null, open: b.open || null, sound: b.sound || null, builtin: b.builtin || null,
+        connector: b.connector ? connectorLabel(b) : null,
         soundName: b.sound ? (d.sounds.find((x) => x.id === b.sound) || sounds.get(b.sound))?.name || null : null,
       };
     }));
@@ -1203,8 +1224,18 @@ async function start() {
     // nothing but the user's own choice can become something to open. A web address is typed there.
     const open = binding && binding.open;
     if (open && open.kind !== 'url' && !pickedTargets.has(pickKey(open))) throw new Error('Pick it again');
+    // A connector's action: one of an installed connector, taking what this action gives it
+    if (binding && binding.connector !== undefined) {
+      const c = connectorStore.get(binding.connector);
+      const ca = c && c.manifest.actions.find((a) => a.id === binding.action);
+      if (!connectorFits(e.actionMap.get(actionId), cleanBinding(binding), ca)) throw new Error('This action can\'t do that');
+    }
     store.setBinding(e.id, actionId, binding);
-    log.info('action-key', { shard: e.id, custom: binding !== null, kind: !binding ? null : binding.macro ? 'macro' : open ? 'open-' + open.kind : binding.none ? 'none' : binding.sound ? 'sound' : binding.builtin ? 'builtin-' + binding.builtin : 'keys' });
+    log.info('action-key', {
+      shard: e.id, custom: binding !== null,
+      kind: !binding ? null : binding.macro ? 'macro' : open ? 'open-' + open.kind : binding.none ? 'none' : binding.sound ? 'sound'
+        : binding.builtin ? 'builtin-' + binding.builtin : binding.connector ? 'connector' : 'keys',
+    });
   });
 
   // "Open": the installed apps, and a file, folder or program from a dialog. What's returned here
@@ -1748,7 +1779,7 @@ async function start() {
     const out = {};
     for (const [actionId, b] of Object.entries(store.bindingsOf(id))) {
       out[actionId] = b.none ? { none: true } : b.keys !== undefined ? { keys: b.keys } : b.open ? { open: b.open.name } : b.sound ? { sound: b.sound }
-        : b.builtin ? { builtin: b.builtin } : { macro: true };
+        : b.builtin ? { builtin: b.builtin } : b.connector ? { connector: connectorLabel(b) } : { macro: true };
     }
     return out;
   }

@@ -32,6 +32,7 @@ const TIMING = {
 const LIMITS = {
   sockets: 8,
   fetches: 8,
+  actions: 20, // actions waiting for the page's answer
   stateBytes: 256 * 1024,
   valueBytes: 64 * 1024,
   listItems: 1000,
@@ -330,11 +331,12 @@ function createConnectorHost({ open, store, log = nullLog, deny, isPaused = () =
   /* ---------- Actions ---------- */
 
   // Runs one of the connector's actions. { ok } or { ok: false, reason } with reason one of
-  // notRunning, paused, unknownAction, badValue, badParams, timeout, failed (with `error`).
+  // notRunning, paused, busy, unknownAction, badValue, badParams, timeout, failed (with `error`).
   function invoke(id, actionId, { value, params } = {}) {
     const inst = instances.get(id);
     if (!inst || !inst.page || !inst.hello) return Promise.resolve({ ok: false, reason: 'notRunning' });
     if (isPaused()) return Promise.resolve({ ok: false, reason: 'paused' });
+    if (inst.pending.size >= L.actions) return Promise.resolve({ ok: false, reason: 'busy' });
     const action = inst.entry.manifest.actions.find((a) => a.id === actionId);
     if (!action) return Promise.resolve({ ok: false, reason: 'unknownAction' });
     if (action.kind === 'value') {

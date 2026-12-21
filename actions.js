@@ -22,14 +22,20 @@
 //
 // "kind": "value" (0.7.2) is different: the tablet sends a number ("set"), from "min" to "max" in
 // "step"s (0, 100 and 1 when left out), and the action goes to one of the PC's own targets, never to
-// keys: { "builtin": "volume" } (the master volume; the range is mapped onto 0–100). That is also
-// its only possible default, and it's approved like a key.
+// keys: { "builtin": "volume" } (the master volume; the range is mapped onto 0–100), or (0.8) to a
+// connector's value action. With "options": true (0.8) it takes a text instead, one of a list a
+// connector publishes (an OBS scene). Its default is one of those, approved like a key.
+//
+// Connectors (0.8): any action can go to a connector's action, { "connector": "obs", "action":
+// "record.toggle" }, also as a shard's default. What the connector's action needs ("params": the
+// source to mute) and a fixed value for a trigger (the scene a button picks) are part of the
+// binding: chosen on the PC (or, a value, in the approved default), never sent by the tablet.
 //
 // The user's choices live in <userData>/action-bindings.json: { "shard-id": { "action-id": binding } },
 // where a binding is { "keys": "ctrl+f13" }, { "macro": [steps] }, { "open": { kind, target, name } }
 // (an app, file, folder or web page the user picked on the PC), { "sound": id } (a sound of the PC's
 // library, by its hash: sounds.js), { "builtin": "volume" } (a value action's target) or
-// { "none": true } (left unassigned on purpose).
+// { "none": true } (left unassigned on purpose), or { "connector", "action", "params"?, "value"? }.
 const fs = require('fs');
 const path = require('path');
 const { parse, normalize } = require('./keys');
@@ -48,6 +54,13 @@ const KINDS = ['keys', 'open', 'sound', 'value'];
 // The PC's own targets for value actions
 const BUILTINS = ['volume'];
 const VALUE_LIMIT = 1e6; // min and max of a value action stay within ±this
+// Connector bindings (0.8). The same shapes as connectors/manifest.js (not required here: that
+// module needs manifest.js, which needs this one)
+const CONNECTOR_ID = /^[a-z0-9-]{1,64}$/;
+const CONNECTOR_ACTION = /^[a-z0-9_-][a-z0-9_.-]{0,63}$/;
+const PARAM_ID = /^[a-z0-9_-]{1,32}$/;
+const MAX_PARAMS = 5;
+const MAX_TEXT_VALUE = 200; // a text value: an option of a connector's list
 // A sound of the library: the first 16 hex characters of its sha256 (sounds.js)
 const SOUND_ID = /^[0-9a-f]{16}$/;
 // "Open": what it opens and the name the tablet sees ("Firefox", "report.pdf")
@@ -114,6 +127,30 @@ function cleanAssignment(v) {
 
 const isAssignment = (v) => typeof v === 'string' || (v && typeof v === 'object' && !Array.isArray(v) && ('macro' in v || 'keys' in v));
 
+// A text value (an option of a connector's list): one line, up to MAX_TEXT_VALUE characters
+const isTextValue = (v) => typeof v === 'string' && v.length > 0 && v.length <= MAX_TEXT_VALUE && !CONTROL.test(v);
+
+// A connector binding: { connector, action, params?, value? }, or null. `params` names the connector
+// action's params with one text each; `value` is a text or a number, for a trigger that sets a value.
+function cleanConnector(v) {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return null;
+  if (Object.keys(v).some((k) => !['connector', 'action', 'params', 'value'].includes(k))) return null;
+  if (typeof v.connector !== 'string' || !CONNECTOR_ID.test(v.connector)) return null;
+  if (typeof v.action !== 'string' || !CONNECTOR_ACTION.test(v.action)) return null;
+  const out = { connector: v.connector, action: v.action };
+  if (v.params !== undefined) {
+    if (!v.params || typeof v.params !== 'object' || Array.isArray(v.params)) return null;
+    const entries = Object.entries(v.params);
+    if (entries.length > MAX_PARAMS || entries.some(([k, x]) => !PARAM_ID.test(k) || !isTextValue(x))) return null;
+    if (entries.length) out.params = Object.fromEntries(entries);
+  }
+  if (v.value !== undefined) {
+    if (!isTextValue(v.value) && !(typeof v.value === 'number' && Number.isFinite(v.value) && Math.abs(v.value) <= VALUE_LIMIT)) return null;
+    out.value = v.value;
+  }
+  return out;
+}
+
 // "default": an assignment, or { system: assignment | null }. Stored as bindings ({ keys } or
 // { macro }), so the rest of the code never sees a bare combo. Returns { value } or { error }.
 function cleanDefault(v) {
@@ -152,17 +189,31 @@ function validateActions(list) {
     if (kind === 'open' && raw.default !== undefined) { errors.push(`action "${raw.id}": an "open" action can't have a default (the user picks what it opens)`); continue; }
     if (kind === 'sound' && raw.default !== undefined) { errors.push(`action "${raw.id}": a "sound" action can't have a default (the user picks the sound)`); continue; }
     const action = { id: raw.id, label, kind };
+    if (raw.options !== undefined && (kind !== 'value' || raw.options !== true)) { errors.push(`action "${raw.id}": "options" can only be true, on a "value" action`); continue; }
     if (kind === 'value') {
-      const range = cleanRange(raw);
-      if (range.error) { errors.push(`action "${raw.id}": ${range.error}`); continue; }
-      Object.assign(action, range.value);
+      if (raw.options === true) {
+        if (['min', 'max', 'step'].some((k) => raw[k] !== undefined)) { errors.push(`action "${raw.id}": an action with "options" has no "min", "max" or "step"`); continue; }
+        action.options = true;
+      } else {
+        const range = cleanRange(raw);
+        if (range.error) { errors.push(`action "${raw.id}": ${range.error}`); continue; }
+        Object.assign(action, range.value);
+      }
       if (raw.default !== undefined) {
-        const d = cleanBuiltin(raw.default);
-        if (!d) { errors.push(`action "${raw.id}": a "value" action's default must be { "builtin": "${BUILTINS.join('" | "')}" }`); continue; }
+        // A connector's value action, or (a number only) one of the PC's own targets
+        const conn = cleanConnector(raw.default);
+        const d = conn && conn.value === undefined && !conn.params ? conn : !action.options ? cleanBuiltin(raw.default) : null;
+        if (!d) { errors.push(`action "${raw.id}": a "value" action's default must be ${action.options ? '' : `{ "builtin": "${BUILTINS.join('" | "')}" } or `}{ "connector": "…", "action": "…" }`); continue; }
         action.default = d;
       }
     }
-    const def = kind === 'value' ? { value: action.default } : cleanDefault(raw.default);
+    // A connector's action as the default (without params: those are picked on the PC)
+    const connDefault = kind !== 'value' && raw.default && typeof raw.default === 'object' && !Array.isArray(raw.default) && 'connector' in raw.default;
+    if (connDefault) {
+      const d = cleanConnector(raw.default);
+      if (!d || d.params) { errors.push(`action "${raw.id}": a connector default is { "connector": "…", "action": "…", "value"?: … } (params are picked on the PC)`); continue; }
+    }
+    const def = kind === 'value' ? { value: action.default } : connDefault ? { value: cleanConnector(raw.default) } : cleanDefault(raw.default);
     if (def.error) { errors.push(`action "${raw.id}": ${def.error}`); continue; }
     if (raw.group !== undefined) {
       const group = cleanLabel(raw.group);
@@ -191,8 +242,10 @@ function cleanRange(raw) {
 const cleanBuiltin = (v) => (v && typeof v === 'object' && !Array.isArray(v) && Object.keys(v).length === 1 && BUILTINS.includes(v.builtin) ? { builtin: v.builtin } : null);
 
 // Whether a value is one a value action takes: a number in its range, on one of its steps (with
-// room for floating point)
+// room for floating point), or a text for an action with options (whether it's in the connector's
+// list is the connector host's check)
 function valueFits(action, v) {
+  if (action.options) return isTextValue(v);
   if (typeof v !== 'number' || !Number.isFinite(v) || v < action.min || v > action.max) return false;
   const steps = (v - action.min) / action.step;
   return Math.abs(steps - Math.round(steps)) < 1e-6 || v === action.max;
@@ -201,9 +254,35 @@ function valueFits(action, v) {
 // A value of the action's range on the 0–100 scale of a builtin target
 const toPercent = (action, v) => Math.max(0, Math.min(100, ((v - action.min) / (action.max - action.min)) * 100));
 
-// Whether a binding can serve an action of this kind: a value action only goes to a builtin target,
-// and nothing else ever does
-const fitsKind = (kind, b) => (b && b.builtin ? kind === 'value' : kind !== 'value');
+// A value of `from`'s range on `to`'s (a slider onto a connector's value action), on one of `to`'s steps
+function mapRange(from, to, v) {
+  const frac = Math.max(0, Math.min(1, (v - from.min) / (from.max - from.min)));
+  const steps = Math.round((frac * (to.max - to.min)) / to.step);
+  return Math.min(to.max, Number((to.min + steps * to.step).toPrecision(12))); // no 0.30000000000000004
+}
+
+// Whether a binding can serve an action of this kind: a value action only goes to a builtin target
+// (a number) or a connector's action (taking the tablet's value, so without a fixed one; a trigger
+// may fix one), and a builtin target serves nothing else. Whether the connector's action itself fits
+// is checked against its manifest (main.js, connectorFits). `options`: the action takes texts.
+const fitsKind = (kind, b, options = false) => (b && b.builtin ? kind === 'value' && !options
+  : b && b.connector ? kind !== 'value' || b.value === undefined : kind !== 'value');
+
+// Whether a connector binding fits the connector's action (its manifest's, connectors/manifest.js):
+// the action exists; its params are all given and nothing else; a value action of the shard goes to
+// a value action of the same sort (texts to options, numbers to a range); a trigger goes to a
+// trigger, or to a value action with a fixed value of its sort, in range.
+function connectorFits(action, b, connectorAction) {
+  const ca = connectorAction;
+  if (!ca || !b || !b.connector) return false;
+  const declared = (ca.params || []).map((p) => p.id);
+  const given = Object.keys(b.params || {});
+  if (given.length !== declared.length || declared.some((id) => !given.includes(id))) return false;
+  if (action.kind === 'value') return ca.kind === 'value' && b.value === undefined && !!action.options === !!ca.options;
+  if (ca.kind !== 'value') return b.value === undefined;
+  if (ca.options) return isTextValue(b.value);
+  return typeof b.value === 'number' && b.value >= ca.min && b.value <= ca.max;
+}
 
 // This PC's system and, on Linux, its desktop: { os: 'windows' | 'linux' | 'mac' | other, desktop }.
 // XDG_CURRENT_DESKTOP is a list ("ubuntu:GNOME", "Budgie:GNOME", "X-Cinnamon"); its first known
@@ -257,6 +336,7 @@ function cleanBinding(v) {
   }
   if (Object.keys(v).length === 1 && 'sound' in v) return typeof v.sound === 'string' && SOUND_ID.test(v.sound) ? { sound: v.sound } : null;
   if ('builtin' in v) return cleanBuiltin(v);
+  if ('connector' in v) return cleanConnector(v);
   const r = cleanAssignment(v);
   return r.error ? null : r.value;
 }
@@ -264,7 +344,9 @@ function cleanBinding(v) {
 // A binding as one string, to compare and to keep as approved: the combo itself for keys (so what
 // was approved before macros existed still matches), "macro:" and its steps for a macro
 const bindingKey = (b) => (!b ? null : b.keys !== undefined ? b.keys : b.open ? 'open:' + JSON.stringify(b.open)
-  : b.sound ? 'sound:' + b.sound : b.builtin ? 'builtin:' + b.builtin : 'macro:' + JSON.stringify(b.macro));
+  : b.sound ? 'sound:' + b.sound : b.builtin ? 'builtin:' + b.builtin
+    : b.connector ? 'connector:' + JSON.stringify([b.connector, b.action, b.params || null, b.value === undefined ? null : b.value])
+      : 'macro:' + JSON.stringify(b.macro));
 
 // Every combo a binding presses, and whether it types text
 const bindingKeys = (b) => (!b ? [] : b.keys !== undefined ? [b.keys] : (b.macro || []).filter((st) => st.keys).map((st) => st.keys));
@@ -305,31 +387,34 @@ function saveBindings(file, bindings) {
 // default and binding: { keys }, { macro } or null (unassigned). custom: the user chose it on the PC.
 // pending: its default waits for the user's approval (only defaults can be pending: what the user
 // picked is theirs). `approved` is { actionId: bindingKey } from shards-state.json; bundled shards
-// pass approveAll.
-function resolveActions(actions, { system, bindings = new Map(), approved = {}, approveAll = false }) {
+// pass approveAll. `hasConnector(id)`: whether that connector is installed and enabled; an action
+// bound to one that isn't gets `unavailable` (it does nothing, and the PC says which one it needs).
+function resolveActions(actions, { system, bindings = new Map(), approved = {}, approveAll = false, hasConnector = () => false }) {
   return actions.map((a) => {
     const def = resolveDefault(a, system);
     const own = bindings.get(a.id);
     const out = { id: a.id, label: a.label, group: a.group, kind: a.kind, default: def, custom: !!own, pending: false };
-    if (a.kind === 'value') Object.assign(out, { min: a.min, max: a.max, step: a.step });
+    if (a.kind === 'value') Object.assign(out, a.options ? { options: true } : { min: a.min, max: a.max, step: a.step });
     // A binding saved for another kind (the shard changed the action's kind) doesn't apply
-    if (own) out.binding = own.none || !fitsKind(a.kind, own) ? null : own;
+    if (own) out.binding = own.none || !fitsKind(a.kind, own, a.options) ? null : own;
     else if (def) {
       out.binding = def;
       out.pending = !approveAll && approved[a.id] !== bindingKey(def);
     } else out.binding = null;
+    out.unavailable = !!(out.binding && out.binding.connector && !hasConnector(out.binding.connector));
     return out;
   });
 }
 
 // What the tablet gets: { actionId: { keys } | { macro: true } | { open: name } | { sound: true } |
-// { builtin: 'volume' } | null }, null when
-// the action can't run now (unassigned, or its default still waits for approval). A macro's steps and
-// what an action opens (its path or address) stay on the PC: the tablet only gets a name to show.
+// { builtin: 'volume' } | { connector: id } | null }, null when the action can't run now
+// (unassigned, its default still waits for approval, or its connector isn't there). A macro's steps,
+// what an action opens (its path or address) and a connector action's params stay on the PC: the
+// tablet only gets a name to show.
 function publicActions(resolved) {
   const pub = (b) => (b.keys !== undefined ? { keys: b.keys } : b.open ? { open: b.open.name } : b.sound ? { sound: true }
-    : b.builtin ? { builtin: b.builtin } : { macro: true });
-  return Object.fromEntries(resolved.map((a) => [a.id, a.binding && !a.pending ? pub(a.binding) : null]));
+    : b.builtin ? { builtin: b.builtin } : b.connector ? { connector: b.connector } : { macro: true });
+  return Object.fromEntries(resolved.map((a) => [a.id, a.binding && !a.pending && !a.unavailable ? pub(a.binding) : null]));
 }
 
 // Actions that press the same keys: [{ keys, actions: [id…] }], for the PC's warnings
@@ -347,5 +432,6 @@ function conflicts(resolved) {
 module.exports = {
   validateActions, currentSystem, resolveDefault, cleanBinding, cleanCombo, cleanMacro, cleanOpen, loadBindings, saveBindings,
   resolveActions, publicActions, conflicts, bindingKey, bindingKeys, bindingTypes, isOpen, valueFits, toPercent, fitsKind,
-  ID, MAX_ACTIONS, MACRO, OPEN_KINDS, SOUND_ID, SYSTEMS, DESKTOPS, BUILTINS,
+  cleanConnector, connectorFits, mapRange, isTextValue,
+  ID, MAX_ACTIONS, MACRO, OPEN_KINDS, SOUND_ID, SYSTEMS, DESKTOPS, BUILTINS, MAX_TEXT_VALUE,
 };

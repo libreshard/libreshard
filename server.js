@@ -9,7 +9,7 @@ const { parse, normalize, unavailable, withLayout } = require('./keys');
 const { hostAllowed, isLoopback, isPrivateAddress } = require('./net');
 const { Pairing, Devices, RateLimiter, cleanName, safeEqual } = require('./pairing');
 const { ShardStore } = require('./shard-store');
-const { ID: ACTION_ID, valueFits, toPercent } = require('./actions');
+const { ID: ACTION_ID, valueFits, toPercent, mapRange, isTextValue } = require('./actions');
 const BUTTONS = ['left', 'right', 'middle']; // mouse buttons, as pointer.js names them
 const { appLabel, appMatches, exeKey, isSelfApp } = require('./focus/apps');
 const i18n = require('./i18n');
@@ -183,6 +183,9 @@ function cleanCarry(carry) {
 // - isOverSelf(): whether the pointer is over one of LibreShard's own windows, or one of its dialogs
 //   is open (main.js). A click or a button press then is blocked: a shard must never click "Allow" or
 //   "Approve". By default false.
+// - connectors: connectors/hub.js createConnectorHub(), for actions bound to a connector and shards
+//   with permissions.connectors ({ has, action, invoke, values, watch }). Without one, those actions
+//   fail and shards read no connector.
 // - targets: the PC's own targets for value actions, { volume: async (level 0–100) → { ok } or
 //   { ok: false, reason } } (main.js: live/volume-*.js). Without one, setting it fails.
 // - log: where events and errors go (log.js); by default nowhere. Never device names, IPs or keys typed.
@@ -195,7 +198,7 @@ function startServer({
   fixedUrl = () => null, moveTtlMs = MOVE_TTL_MS, pcId = null,
   confirmTimeoutMs = CONFIRM_TIMEOUT_MS, onShardOpened, layoutModifiers, textInput, opener = async () => ({ ok: false, reason: 'failed' }),
   player = { play: async () => ({ ok: false, reason: 'failed' }), stopAll: () => {} },
-  tapSound = () => null, liveData = null, targets = {}, pointer, isOverSelf = () => false,
+  tapSound = () => null, liveData = null, targets = {}, pointer, isOverSelf = () => false, connectors = null,
 }) {
   const warnOnce = once(log);
   // The sound on tap as tablets get it: they only play built-in sounds, so a library one is "tap" there
@@ -467,10 +470,13 @@ function startServer({
   }
   server.on('close', detach);
 
-  // Live data (permissions.state): a tablet asks for it for the shard it has open ('watch') and gets
-  // 'state' with the values of the kinds the user approved for that shard, at most every
-  // STATE_EVERY_MS. It lasts while that shard stays open on that connection; a pause doesn't stop
-  // it (reading acts on nothing).
+  // Live data (permissions.state) and connectors (permissions.connectors, 0.8): a tablet asks for
+  // them for the shard it has open ('watch') and gets 'state' with the values of the kinds and the
+  // state of the connectors the user approved for that shard ({ connectors: { id: values },
+  // connectorStatus: { id: status } }), at most every STATE_EVERY_MS. It lasts while that shard
+  // stays open on that connection; a pause doesn't stop it (reading acts on nothing).
+  const liveKindsOf = (shard) => (liveData && shard ? [...shard.liveKinds] : []);
+  const connectorsOf = (shard) => (connectors && shard ? [...(shard.connectors || [])] : []);
   function stopWatch(c) {
     if (!c.watch) return;
     c.watch.stop();
@@ -479,21 +485,29 @@ function startServer({
   }
   function startWatch(c, shard) {
     stopWatch(c);
-    const kinds = [...shard.liveKinds];
-    if (!liveData || !kinds.length) return;
-    const w = { shard: shard.id, kinds, last: 0, timer: null };
+    const kinds = liveKindsOf(shard);
+    const ids = connectorsOf(shard);
+    if (!kinds.length && !ids.length) return;
+    // Live data waits for its first values (live/index.js); connectors have theirs at once
+    const w = { shard: shard.id, kinds, ids, last: 0, timer: null, ready: !kinds.length };
     const flush = () => {
       w.timer = null;
       if (c.watch !== w) return;
       w.last = Date.now();
-      if (c.ws.readyState === c.ws.OPEN) c.ws.send(JSON.stringify({ type: 'state', shard: w.shard, values: liveData.values(w.kinds) }));
+      const values = { ...(kinds.length ? liveData.values(kinds) : {}), ...(ids.length ? connectors.values(ids) : {}) };
+      if (c.ws.readyState === c.ws.OPEN) c.ws.send(JSON.stringify({ type: 'state', shard: w.shard, values }));
     };
-    c.watch = w;
-    w.stop = liveData.watch(kinds, () => {
-      if (w.timer) return;
+    const changed = () => {
+      if (!w.ready || w.timer || c.watch !== w) return;
       const wait = w.last + STATE_EVERY_MS - Date.now();
       if (wait <= 0) flush(); else w.timer = setTimeout(flush, wait);
-    });
+    };
+    c.watch = w;
+    const stops = [];
+    if (kinds.length) stops.push(liveData.watch(kinds, () => { w.ready = true; changed(); }));
+    if (ids.length) stops.push(connectors.watch(ids, changed));
+    w.stop = () => stops.forEach((stop) => stop());
+    if (!kinds.length) queueMicrotask(changed);
   }
   // The shards changed (approved, updated, disabled): each watch follows what its shard may read now.
   // A shard that may read nothing any more gets empty values.
@@ -501,10 +515,11 @@ function startServer({
     for (const c of conns) {
       if (!c.watch) continue;
       const shard = store.get(c.watch.shard);
-      const kinds = shard ? shard.liveKinds : [];
-      if (kinds.join() === c.watch.kinds.join()) continue;
+      const kinds = liveKindsOf(shard);
+      const ids = connectorsOf(shard);
+      if (kinds.join() === c.watch.kinds.join() && ids.join() === c.watch.ids.join()) continue;
       const id = c.watch.shard;
-      if (kinds.length) startWatch(c, shard);
+      if (kinds.length || ids.length) startWatch(c, shard);
       else {
         stopWatch(c);
         if (c.ws.readyState === c.ws.OPEN) c.ws.send(JSON.stringify({ type: 'state', shard: id, values: {} }));
@@ -678,6 +693,23 @@ function startServer({
       }).catch((e) => log.error('sound-failed', { shard: shard.id, error: e }));
     }
 
+    // A connector's action (0.8): run once, on 'press' or 'down', beside the queue (the connector
+    // answers within its own time limit, connectors/host.js). It acts in another program through
+    // its connection, not with keys, so neither the window in front nor the shard's apps matter.
+    const connectorName = (id) => (connectors ? connectors.name(id) : id);
+    function startConnector(shard, action, msg) {
+      const b = action.binding;
+      if (action.kind === 'value') return; // a value action takes 'set'
+      if (!connectors || !connectors.has(b.connector)) return send({ type: 'error', code: 'connector-missing', name: connectorName(b.connector) });
+      tapFeedback(shard, msg);
+      Promise.resolve(connectors.invoke(b.connector, b.action, { value: b.value, params: b.params })).then((r) => {
+        if (r && r.ok) return;
+        const reason = (r && r.reason) || 'failed';
+        log.info('connector-action-failed', { shard: shard.id, connector: b.connector, reason });
+        send({ type: 'error', code: 'connector-failed', name: connectorName(b.connector), reason });
+      }).catch((e) => log.error('connector-action-failed', { shard: shard.id, error: e }));
+    }
+
     // Value actions ('set', 0.7.2): a slider sends many values. Only the latest of each action is
     // kept, and they're applied one at a time beside the queue, so a slow target never holds the
     // messages behind it.
@@ -696,7 +728,8 @@ function startServer({
     function queueSet(msg) {
       if (paused || stopping) return;
       if (!validField(msg.shard) || typeof msg.action !== 'string' || !ACTION_ID.test(msg.action)) return;
-      if (typeof msg.value !== 'number' || !Number.isFinite(msg.value)) return;
+      // A number, or a text for an action with options (0.8); applySet checks which the action takes
+      if (!(typeof msg.value === 'number' && Number.isFinite(msg.value)) && !isTextValue(msg.value)) return;
       sets.set(msg.shard + '\n' + msg.action, msg.value);
       if (!setting) runSets();
     }
@@ -712,7 +745,9 @@ function startServer({
       } finally { setting = false; }
     }
     // The same checks as "open": the action approved and bound, then the shard's apps (nothing
-    // reaches the window in front). The value must fit the action's range and steps.
+    // reaches the window in front). The value must fit the action's range and steps. To a connector
+    // (0.8), the value goes onto its action's range (a text as it is) and the window in front doesn't
+    // matter, as for its triggers.
     async function applySet(shardId, actionId, value) {
       if (paused || stopping) return;
       const shard = store.get(shardId);
@@ -723,8 +758,12 @@ function startServer({
         return notice(shardId, { type: 'denied', shard: shardId, action: actionId });
       }
       // `value`: the tablet says "this slider sets nothing yet", not "has no key"
-      if (!action.binding || !action.binding.builtin) return notice(shardId, { type: 'unbound', shard: shardId, action: actionId, value: true });
+      if (!action.binding || !(action.binding.builtin || action.binding.connector)) return notice(shardId, { type: 'unbound', shard: shardId, action: actionId, value: true });
+      // A range input sends its number as text; an action with options takes a text
+      if (!action.options && typeof value === 'string') value = /^-?\d+(\.\d+)?$/.test(value.trim()) ? Number(value) : NaN;
+      else if (action.options && typeof value === 'number') value = String(value);
       if (!valueFits(action, value)) return warnOnce('value-out-of-range', { shard: shardId });
+      if (action.binding.connector) return setConnector(shard, action, value);
       const target = targets[action.binding.builtin];
       if (typeof target !== 'function') return notice(shardId, { type: 'error', code: 'set-failed', reason: 'unavailable' });
       const block = await frontBlock(shard, '', { appsOnly: true });
@@ -738,6 +777,25 @@ function startServer({
       const reason = (r && r.reason) || 'failed';
       warnOnce('set-failed', { shard: shardId, reason });
       notice(shardId, { type: 'error', code: 'set-failed', reason });
+    }
+
+    async function setConnector(shard, action, value) {
+      const b = action.binding;
+      if (!connectors || !connectors.has(b.connector)) return notice(shard.id, { type: 'error', code: 'connector-missing', name: connectorName(b.connector) });
+      // The connector's action as its manifest says now (an update may have changed it)
+      const ca = connectors.action(b.connector, b.action);
+      let r;
+      if (!ca || ca.kind !== 'value' || !!ca.options !== !!action.options) r = { ok: false, reason: 'unknownAction' };
+      else {
+        try { r = await connectors.invoke(b.connector, b.action, { value: action.options ? value : mapRange(action, ca, value), params: b.params }); } catch (e) {
+          log.error('connector-set-failed', { shard: shard.id, error: e });
+          r = { ok: false, reason: 'failed' };
+        }
+      }
+      if (r && r.ok) return;
+      const reason = (r && r.reason) || 'failed';
+      warnOnce('connector-set-failed', { shard: shard.id, connector: b.connector, reason });
+      notice(shard.id, { type: 'error', code: 'connector-failed', name: connectorName(b.connector), reason });
     }
 
     // The mouse (0.7.2): steps run in order, one at a time beside the message queue; a move or scroll
@@ -977,7 +1035,7 @@ function startServer({
       if (msg.type === 'watch') {
         if (!validField(msg.shard) || msg.shard !== c.open) return;
         const shard = store.get(msg.shard);
-        if (shard && shard.liveKinds.length) startWatch(c, shard);
+        if (liveKindsOf(shard).length || connectorsOf(shard).length) startWatch(c, shard);
         return;
       }
 
@@ -1042,6 +1100,7 @@ function startServer({
         if (action.binding.macro) return startMacro(shard, action.binding.macro, msg);
         if (action.binding.open) return startOpen(shard, msg.action, action.binding.open, msg);
         if (action.binding.sound) return startSound(shard, action.binding.sound, msg);
+        if (action.binding.connector) return startConnector(shard, action, msg);
         combo = action.binding.keys;
       } else {
         combo = normalize(msg.keys);
