@@ -31,16 +31,29 @@
 // {media.artist} and {app} (liveText). Panels that use either need LibreShard 0.7.2 and ask for
 // those kinds of data in the manifest's permissions.state (liveKinds).
 //
+// Connectors (0.8): an action's default may be a connector's action, { "connector": "obs",
+// "action": "scene", "value": "Gaming" } (a slider's without "value"). What that action needs
+// ("params": the source to mute) is picked in the editor, on the PC: it stays in panel.json, the
+// manifest gets the action without a default (another PC picks them in its Actions window) and
+// saving makes it this PC's binding. A press or toggle button may follow what a connector publishes,
+// "state": { "connector": "obs", "key": "recording" } (lit while it's true) or with "is": "Gaming"
+// (lit while it equals that); a toggle shows its second state while lit and runs the action of the
+// state it shows. A text may show it too: {obs.scene}, {obs.stats.fps}. Such panels need
+// LibreShard 0.8.0 and ask in permissions.connectors for the connectors whose state they show
+// (connectorsOf).
+//
 // Format 1 (0.4–0.6) panels, with "key" and "keys" on the buttons, are read as format 2
 // (upgradePanel) and saved as format 2.
 const crypto = require('crypto');
 const { parse, normalize } = require('./keys');
-const { cleanMacro, ID: ACTION_ID, MAX_ACTIONS, BUILTINS } = require('./actions');
+const { cleanMacro, ID: ACTION_ID, MAX_ACTIONS, BUILTINS, cleanConnector, isTextValue } = require('./actions');
 
 const FORMAT = 2;
 const MIN_APP_VERSION = '0.7.0';
 // What a panel with a slider or live text needs
 const LIVE_APP_VERSION = '0.7.2';
+// What a panel that uses connectors needs
+const CONNECTOR_APP_VERSION = '0.8.0';
 const LIMITS = { grid: 24, pages: 50, text: 60, note: 120, actions: MAX_ACTIONS, combo: 64, image: 288, buttonImage: 640, background: 1920, repeat: [50, 1000], duration: [1, 24 * 3600], step: [1, 1000] };
 const ACTION_KINDS = ['keys', 'open', 'sound', 'value'];
 // Widgets work on the tablet alone: they send nothing to the PC and need no permission
@@ -65,8 +78,14 @@ const LIVE_TEXT = /\{(volume|cpu|ram|media\.title|media\.artist|app)\}/g;
 // A text without its live data (and the % after it), for an action's name: nothing if only symbols
 // are left
 const LIVE_NAME = new RegExp(LIVE_TEXT.source + '%?', 'g');
+// What a connector publishes in a button's text: {obs.scene} → connector "obs", key "scene" (keys
+// may have dots: {obs.stats.fps}). "media" is live data's ({media.title}), never a connector's.
+const CONNECTOR_TEXT = /\{(?!media\.)([a-z0-9-]{1,64})\.([a-z0-9_-][a-z0-9_.-]{0,63})\}/g;
+const CONNECTOR_NAME = new RegExp(CONNECTOR_TEXT.source + '%?', 'g');
+const STATE_KEY = /^[a-z0-9_-][a-z0-9_.-]{0,63}$/;
+const CONNECTOR_ID = /^[a-z0-9-]{1,64}$/;
 function withoutLive(s) {
-  const out = s.replace(LIVE_NAME, ' ').replace(/\s+/g, ' ').trim();
+  const out = s.replace(LIVE_NAME, ' ').replace(CONNECTOR_NAME, ' ').replace(/\s+/g, ' ').trim();
   return /[\p{L}\p{N}]/u.test(out) ? out : '';
 }
 
@@ -268,6 +287,10 @@ function cleanButton(raw, ctx) {
   }
 
   if (KEYED.has(b.type) || b.type === 'toggle') b.tapSound = oneOf(TAP_SOUNDS, raw.tapSound);
+  if ((b.type === 'press' || b.type === 'toggle') && raw.state !== undefined) {
+    b.state = cleanState(raw.state);
+    if (!b.state) warn(`${where}: "state" must be { "connector", "key", "is"? }`);
+  }
   Object.assign(b, cleanLook(raw, files));
   b.labelPos = oneOf(LABEL_POS, raw.labelPos);
   b.labelSize = oneOf(SIZES, raw.labelSize);
@@ -277,6 +300,15 @@ function cleanButton(raw, ctx) {
     if (Object.keys(alt).length) b.alt = alt;
   }
   return compact(b);
+}
+
+// What a button follows: { connector, key, is? }, `is` a text or a number (lit while the state equals
+// it; without one, while it's true), or undefined
+function cleanState(v) {
+  if (!isObject(v) || Object.keys(v).some((k) => !['connector', 'key', 'is'].includes(k))) return undefined;
+  if (typeof v.connector !== 'string' || !CONNECTOR_ID.test(v.connector) || typeof v.key !== 'string' || !STATE_KEY.test(v.key)) return undefined;
+  if (v.is !== undefined && !isTextValue(v.is) && !(typeof v.is === 'number' && Number.isFinite(v.is))) return undefined;
+  return compact({ connector: v.connector, key: v.key, is: v.is });
 }
 
 // One entry of "actions", or null to drop it (with a warning). A default that can't work is dropped
@@ -290,11 +322,16 @@ function cleanAction(raw, warn, where) {
   const a = { id: raw.id, label, kind: kind === 'keys' ? undefined : kind };
   const d = raw.default;
   if (d === undefined) return compact(a);
+  // A connector's action (0.8), with what it needs picked in the editor
+  const conn = isObject(d) && 'connector' in d ? cleanConnector(d) : null;
   if (kind === 'value') {
-    // What it sets: for now only a built-in target, such as the master volume
+    // What it sets: a built-in target, such as the master volume, or a connector's value action
     if (isObject(d) && Object.keys(d).length === 1 && BUILTINS.includes(d.builtin)) a.default = { builtin: d.builtin };
-    else warn(`action "${raw.id}": "default" must be { "builtin": "${BUILTINS.join('" | "')}" }`);
+    else if (conn && conn.value === undefined) a.default = conn;
+    else warn(`action "${raw.id}": "default" must be { "builtin": "${BUILTINS.join('" | "')}" } or { "connector", "action", "params"? }`);
   } else if (kind !== 'keys') warn(`action "${raw.id}": an "${kind}" action has no default`);
+  else if (conn) a.default = conn;
+  else if (isObject(d) && 'connector' in d) warn(`action "${raw.id}": unknown connector action`);
   else if (typeof d === 'string') {
     a.default = key(d);
     if (!a.default) warn(`action "${raw.id}": unknown key`);
@@ -440,7 +477,7 @@ function keysOf(panel) {
 
 // How actions without a name of their own are named; main passes the user's language
 const NAMES = {
-  key: (combo) => combo, macro: 'Macro', open: 'Open', sound: 'Sound', value: 'Slider',
+  key: (combo) => combo, macro: 'Macro', open: 'Open', sound: 'Sound', value: 'Slider', connector: (d) => `${d.connector}: ${d.action}`,
   long: (label) => `${label} (long press)`, double: (label) => `${label} (double tap)`,
 };
 
@@ -465,7 +502,7 @@ function actionLabels(panel, names = {}) {
   for (const a of panel.actions) {
     if (a.label) out[a.id] = a.label;
     else if (!out[a.id]) {
-      out[a.id] = a.kind === 'value' ? n.value : typeof a.default === 'string' ? n.key(a.default) : a.default ? n.macro
+      out[a.id] = a.default?.connector ? n.connector(a.default) : a.kind === 'value' ? n.value : typeof a.default === 'string' ? n.key(a.default) : a.default ? n.macro
         : a.kind === 'open' ? n.open : a.kind === 'sound' ? n.sound : a.id;
     }
   }
@@ -487,6 +524,21 @@ function liveKinds(panel) {
   return ['volume', 'media', 'system', 'app'].filter((k) => kinds.has(k));
 }
 const usesLive = (panel) => liveKinds(panel).length > 0 || panel.pages.some((p) => p.buttons.some((b) => b.type === 'slider'));
+
+// The connectors whose state a (validated) panel shows, in order of first use: what buttons follow
+// and what their texts show (manifest permissions.connectors). Running a connector's action needs no
+// permission: it's the action's default, approved like a key.
+function connectorsOf(panel) {
+  const ids = new Set();
+  for (const p of panel.pages) {
+    for (const b of p.buttons) {
+      if (b.state) ids.add(b.state.connector);
+      for (const text of [b.label, b.alt?.label]) for (const m of (text || '').matchAll(CONNECTOR_TEXT)) ids.add(m[1]);
+    }
+  }
+  return [...ids];
+}
+const usesConnectors = (panel) => connectorsOf(panel).length > 0 || panel.actions.some((a) => a.default?.connector);
 
 // Every image a panel uses (icons and backgrounds of buttons and toggle second states, and the panel background)
 function imagesOf(panel) {
@@ -557,12 +609,14 @@ function copyOfPanel({ id, meta, format }) {
 // The manifest's "actions": every action with a label (actionLabels) and its default
 function manifestActions(panel, names) {
   const labels = actionLabels(panel, names);
-  return panel.actions.map((a) => compact({ id: a.id, label: labels[a.id], kind: a.kind, default: a.default }));
+  // A connector action that needs params has no default in the manifest: they're this PC's
+  return panel.actions.map((a) => compact({ id: a.id, label: labels[a.id], kind: a.kind, default: a.default?.params ? undefined : a.default }));
 }
 
 // `names` (see actionLabels) names the actions that have no name of their own
 function buildShard({ panel, meta = {}, template = {}, names }) {
   const state = liveKinds(panel);
+  const connectors = connectorsOf(panel);
   const manifest = compact({
     id: meta.id || panelId(meta.name),
     name: text(meta.name) || 'Panel',
@@ -572,11 +626,11 @@ function buildShard({ panel, meta = {}, template = {}, names }) {
     description: text(meta.description, 300),
     license: typeof meta.license === 'string' ? meta.license : undefined,
     url: typeof meta.url === 'string' ? meta.url : undefined,
-    minAppVersion: usesLive(panel) ? LIVE_APP_VERSION : MIN_APP_VERSION,
+    minAppVersion: usesConnectors(panel) ? CONNECTOR_APP_VERSION : usesLive(panel) ? LIVE_APP_VERSION : MIN_APP_VERSION,
     apps: Array.isArray(meta.apps) && meta.apps.length ? meta.apps : undefined,
     tags: Array.isArray(meta.tags) && meta.tags.length ? meta.tags : undefined,
     actions: manifestActions(panel, names),
-    permissions: state.length ? { state } : undefined,
+    permissions: state.length || connectors.length ? compact({ state: state.length ? state : undefined, connectors: connectors.length ? connectors : undefined }) : undefined,
   });
   const layout = '// Generated by LibreShard from panel.json: edit the panel in the editor instead.\n' +
     `window.LS_PANEL = ${scriptJson(panel)};\nwindow.LS_PANEL_NAME = ${scriptJson(manifest.name)};\n`;
@@ -591,4 +645,4 @@ function buildShard({ panel, meta = {}, template = {}, names }) {
   };
 }
 
-module.exports = { WIDGETS, LIVE_TOKENS, validatePanel, liveKinds, upgradePanel, keysOf, actionLabels, actionsOfButton, usesOf, imagesOf, importedImages, imageFile, buildShard, panelId, nextVersion, isOwnPanel, copyName, copyOfPanel, FORMAT, LIMITS, MIN_APP_VERSION };
+module.exports = { WIDGETS, LIVE_TOKENS, validatePanel, liveKinds, connectorsOf, upgradePanel, keysOf, actionLabels, actionsOfButton, usesOf, imagesOf, importedImages, imageFile, buildShard, panelId, nextVersion, isOwnPanel, copyName, copyOfPanel, FORMAT, LIMITS, MIN_APP_VERSION };

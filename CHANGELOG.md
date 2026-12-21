@@ -57,6 +57,18 @@ All notable changes to LibreShard are listed here. The format follows
   per action, and never while LibreShard is paused. Backups list web requests apart, like what
   actions open, and restore them only if you tick it.
 
+### Shard editor
+
+- **Connectors in the editor.** An action can go to a connector's action (**Connector** next to
+  Keys, Macro, Open and Sound): OBS's record, a scene, muting a source. What it acts on (the source,
+  the input) is picked from the connector's current lists and belongs to this PC: on another PC it's
+  picked in the shard's Actions window. A slider can set a connector's value (an input's volume).
+- **Buttons that light up with what a connector publishes.** "Lights up when" makes a button lit
+  while OBS records, or while a scene is the active one (set by default for a button that picks a
+  scene); a toggle follows the state and runs the action that changes it.
+- **Texts that show it**: `{obs.scene}`, `{obs.stats.fps}`. A shard that uses any of this needs
+  LibreShard 0.8.0 and asks for the connectors whose state it shows.
+
 ### App
 
 - Chromium inside LibreShard no longer looks up names on the network (only `localhost`), which

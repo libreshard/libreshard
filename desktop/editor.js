@@ -29,8 +29,10 @@ const S = {
   // What "open" and "sound" actions were set to in this session: { actionId: { open } | { sound } }.
   // Part of the undo history; saved to the PC's action-bindings.json with the panel, never in it.
   targets: {},
-  picker: null, // { action, kind: 'macro' | 'open' | 'sound', macro?, opener? }: the one open
+  picker: null, // { action, kind: 'macro' | 'open' | 'sound' | 'connector', macro?, opener?, conn? }: the one open
   sounds: [], // the PC's sounds: [{ id, name, duration }]
+  connectors: [], // the installed connectors: [{ id, name, enabled, manifest }]
+  connLists: {}, // what each connector published when last asked: { id: state }
 };
 
 const $ = (id) => document.getElementById(id);
@@ -135,13 +137,23 @@ function autoName(a) {
     return use.role === 'long' ? t('editor.nameLong', { label }) : use.role === 'double' ? t('editor.nameDouble', { label }) : label;
   }
   if (typeof a.default === 'string') return a.default ? K.label(a.default, init.platform) : '';
+  if (a.default && a.default.connector) return connectorDoes(a.default);
   if (a.kind === 'value') return t('editor.type.slider');
   return a.default ? 'Macro' : a.kind ? t('editor.kind.' + a.kind) : '';
 }
 const actionName = (a) => a.label || autoName(a) || t('editor.actionUnnamed');
-// What an action is set to: keys, a macro, (for "open" and "sound") what it opens or plays,
-// picked in this session or before on this PC (`custom`), or a value it sets (a slider's)
-const kindOf = (a) => (a.kind === 'open' || a.kind === 'sound' || a.kind === 'value' ? a.kind : a.default && a.default.macro ? 'macro' : 'keys');
+// What an action is set to: keys, a macro, a connector's action, (for "open" and "sound") what it
+// opens or plays, picked in this session or before on this PC (`custom`), or a value it sets (a slider's)
+const kindOf = (a) => (a.kind === 'open' || a.kind === 'sound' || a.kind === 'value' ? a.kind
+  : a.default && a.default.connector ? 'connector' : a.default && a.default.macro ? 'macro' : 'keys');
+// A connector's action, short: "OBS Studio: Scene · Gaming", by the installed connector's names
+const connectorById = (id) => S.connectors.find((c) => c.id === id) || null;
+function connectorDoes(d) {
+  const c = connectorById(d.connector);
+  const ca = c && c.manifest.actions.find((x) => x.id === d.action);
+  const extra = [...Object.values(d.params || {}), ...(d.value !== undefined ? [String(d.value)] : [])];
+  return `${c ? c.name : d.connector}: ${ca ? ca.label : d.action}${extra.length ? ' · ' + extra.join(' · ') : ''}`;
+}
 const soundName = (id) => (S.sounds.find((x) => x.id === id) || {}).name || '';
 // { none: true } (here or in the Actions window): left unassigned on purpose, to pick later
 function targetOf(a) {
@@ -163,6 +175,7 @@ function targetOf(a) {
 // What an action does, short: its keys, "Macro", ↗ and what it opens, ♪ and the sound, or what
 // a slider sets
 function actionDoes(a) {
+  if (a.default && a.default.connector) return connectorDoes(a.default);
   if (a.kind === 'value') return a.default ? t('builtin.' + a.default.builtin) : t('editor.unassigned');
   if (a.kind === 'open' || a.kind === 'sound') {
     const target = targetOf(a);
@@ -627,12 +640,18 @@ function iconField(obj) {
   return h('div', { class: 'ed-prop' }, h('label', null, t('editor.icon')), tabs, body);
 }
 
+// What a text can show: the PC's live data, and what the installed connectors publish
+function liveHint() {
+  const tokens = S.connectors.flatMap((c) => (c.manifest.state || []).filter((s) => s.type !== 'list').slice(0, 3).map((s) => `{${c.id}.${s.id}}`)).slice(0, 6);
+  return t('editor.liveHint') + (tokens.length ? ' ' + t('editor.connectorTokens', { tokens: tokens.join(', ') }) : '');
+}
+
 function lookFields(obj, prefix) {
   return [
     field('editor.label', h('textarea', {
       rows: '2', maxlength: String(init.limits.text), value: obj.label || '',
       oninput: (e) => change(() => { if (e.target.value.trim()) obj.label = e.target.value; else delete obj.label; }, { coalesce: prefix + 'label', props: false }),
-    }), t('editor.liveHint')),
+    }), liveHint()),
     iconField(obj),
     colorField('editor.buttonColor', obj, 'color', '#1a3150'),
     bgImageField(obj),
@@ -847,6 +866,7 @@ function renderButtonProps(box) {
       S.panel.pages.map((p) => h('option', { value: p.id, selected: b.page === p.id }, p.name)),
       ['back', 'next', 'prev'].map((v) => h('option', { value: v, selected: b.page === v }, t('editor.page.' + v))))));
   } else if (WIDGETS.includes(b.type)) action.push(widgetFields(b));
+  if (b.type === 'press' || b.type === 'toggle') action.push(stateFields(b));
   // Its own sound on tap: the shard's (set on the PC), none, or a built-in one
   if (KEYED.includes(b.type) || b.type === 'toggle') {
     action.push(field('editor.tapSound', h('select', { onchange: (e) => change(() => { if (e.target.value) b.tapSound = e.target.value; else delete b.tapSound; }) },
@@ -879,6 +899,50 @@ function renderButtonProps(box) {
       h('label', null, t('editor.height')),
       h('input', { type: 'number', class: 'ed-num', min: '1', max: String(S.panel.grid.rows), value: String(b.h), onchange: (e) => resize(b, b.w, Number(e.target.value)) })),
   );
+}
+
+// "Lights up when": a state a connector publishes (true, or equal to a value) that a press button
+// lights up for and a toggle follows. The values offered come from the connector's lists as they
+// were last read.
+function stateFields(b) {
+  const keys = S.connectors.flatMap((c) => (c.manifest.state || []).filter((s) => s.type !== 'list').map((s) => ({ c, s })));
+  if (!keys.length && !b.state) return null;
+  const valueOf = (c, s) => c.id + '|' + s.id;
+  const cur = b.state ? b.state.connector + '|' + b.state.key : '';
+  const known = keys.find(({ c, s }) => valueOf(c, s) === cur);
+  const type = known ? known.s.type : b.state && b.state.is === undefined ? 'boolean' : 'string';
+  const select = h('select', {
+    onchange: (e) => change(() => {
+      if (!e.target.value) { delete b.state; return; }
+      const [connector, key] = e.target.value.split('|');
+      b.state = { connector, key };
+    }),
+  },
+  h('option', { value: '', selected: !b.state }, t('editor.stateNone')),
+  keys.map(({ c, s }) => h('option', { value: valueOf(c, s), selected: valueOf(c, s) === cur }, `${c.name}: ${s.label}`)),
+  b.state && !known ? h('option', { value: cur, selected: true }, `${b.state.connector}: ${b.state.key}`) : null);
+  const out = [field('editor.stateFollows', select, t(b.type === 'toggle' ? 'editor.stateHintToggle' : 'editor.stateHintPress'))];
+  if (b.state && type !== 'boolean') {
+    // Suggestions: every value of the connector's lists (its scenes…), read once
+    if (!S.connLists[b.state.connector] && connectorById(b.state.connector)) {
+      S.connLists[b.state.connector] = {};
+      api.connectorState(b.state.connector).then((r) => { if (r && r.ok) { S.connLists[b.state.connector] = r.state || {}; renderProps(); } }).catch(() => {});
+    }
+    const lists = S.connLists[b.state.connector] || {};
+    const options = [...new Set(Object.values(lists).filter(Array.isArray).flat().filter((x) => typeof x === 'string'))];
+    const listId = 'state-values-' + b.id;
+    out.push(field('editor.stateIs', [
+      h('input', {
+        type: 'text', maxlength: '200', list: listId, value: b.state.is === undefined ? '' : String(b.state.is),
+        onchange: (e) => change(() => {
+          const v = e.target.value.trim();
+          if (!v) delete b.state.is;
+          else b.state.is = type === 'number' && Number.isFinite(Number(v)) ? Number(v) : v;
+        }),
+      }),
+      h('datalist', { id: listId }, options.map((x) => h('option', { value: x })))], t('editor.stateIsHint')));
+  }
+  return out;
 }
 
 // A widget's settings: the clock's hours and seconds, the timer's duration, the counter's step and
@@ -937,13 +1001,15 @@ function actionFields(id, set, slot, optional = false, type = 'press') {
   const custom = S.custom[a.id];
   const kind = kindOf(a);
   const picking = S.picker && S.picker.action === a.id ? S.picker : null;
-  const kinds = h('div', { class: 'ed-seg', role: 'group', 'aria-label': t('editor.actionKind') }, ['keys', 'macro', 'open', 'sound'].map((k) => h('button', {
+  const offered = ['keys', 'macro', 'open', 'sound', ...(S.connectors.length || kind === 'connector' ? ['connector'] : [])];
+  const kinds = h('div', { class: 'ed-seg', role: 'group', 'aria-label': t('editor.actionKind') }, offered.map((k) => h('button', {
     class: 'btn small' + ((picking ? picking.kind : kind) === k ? ' on' : ''), 'aria-pressed': String((picking ? picking.kind : kind) === k),
     onclick: () => setKind(a, k),
   }, t('editor.kind.' + k))));
   // A choice made on the PC (Actions window) that no longer matches what the action is set to here
   // goes when saving; one that still matches is what the action does
   const customNote = custom && !(kind === 'open' && custom.open) && !(kind === 'sound' && custom.sound) && !(kind === 'value' && custom.builtin)
+    && !((kind === 'connector' || kind === 'value') && custom.connector)
     ? h('div', { class: 'hint small' }, t(custom.none ? 'editor.actionCustomNone' : 'editor.actionCustom', { value: customLabel(custom) })) : null;
   return h('div', { class: 'ed-action' },
     field('editor.action', pick, others ? t('editor.actionShared', { count: others }) : null),
@@ -976,12 +1042,26 @@ function actionBody(a, kind, picking, slot) {
       cancel: close,
     });
   }
-  // What a slider sets: for now only the master volume
-  if (kind === 'value') {
-    return field('editor.sliderSets', h('select', { onchange: (e) => change(() => { a.default = { builtin: e.target.value }; }) },
-      ['volume'].map((v) => h('option', { value: v, selected: !!a.default && a.default.builtin === v }, t('builtin.' + v)))),
-    t('editor.sliderHint'));
+  if (picking && picking.kind === 'connector') {
+    return P.connectorPicker(ui, picking.conn, {
+      connectors: S.connectors,
+      action: { kind: a.kind === 'value' ? 'value' : 'keys' },
+      loadLists: () => loadConnectorState(picking),
+      use: (binding) => { S.picker = null; change(() => { if (a.kind !== 'value') delete a.kind; a.default = binding; followByDefault(a, binding); }); },
+      cancel: close,
+    });
   }
+  // What a slider sets: the master volume, or a connector's value action (an input's volume)
+  if (kind === 'value') {
+    const conn = !!(a.default && a.default.connector);
+    const canConnect = conn || S.connectors.some((c) => c.manifest.actions.some((ca) => P.connectorServes({ kind: 'value' }, ca)));
+    return [field('editor.sliderSets', h('select', { onchange: (e) => (e.target.value === 'connector' ? openPicker(a, 'connector') : change(() => { a.default = { builtin: e.target.value }; })) },
+      ['volume'].map((v) => h('option', { value: v, selected: !!a.default && a.default.builtin === v }, t('builtin.' + v))),
+      canConnect ? h('option', { value: 'connector', selected: conn }, t('editor.kind.connector')) : null),
+    t('editor.sliderHint')),
+    conn ? connectorChip(a) : null];
+  }
+  if (kind === 'connector') return connectorChip(a);
   if (kind === 'keys') return keyField(typeof a.default === 'string' ? a.default : '', (v) => change(() => { a.default = v; }), 'editor.key', slot);
   if (kind === 'macro') {
     return h('div', { class: 'ed-prop' },
@@ -1024,11 +1104,31 @@ function actionBody(a, kind, picking, slot) {
     h('div', { class: 'hint small' }, t('editor.targetHint')));
 }
 
+// A connector action, as set: what it does, "Change", and a word when its connector is off or gone
+function connectorChip(a) {
+  const c = connectorById(a.default.connector);
+  return h('div', { class: 'ed-prop' },
+    h('div', { class: 'ed-keyrow' },
+      h('span', { class: 'key text' }, connectorDoes(a.default)),
+      h('button', { class: 'btn small', onclick: () => openPicker(a, 'connector') }, t('actions.change'))),
+    !c ? h('div', { class: 'hint small warn-text' }, t('actions.connectorMissing', { name: a.default.connector }))
+      : !c.enabled ? h('div', { class: 'hint small warn-text' }, t('actions.connectorOff', { name: c.name })) : null,
+    a.default.params ? h('div', { class: 'hint small' }, t('editor.connectorParamsHint')) : null);
+}
+// A button that sets a value a connector also publishes (a scene) lights up while it's that one,
+// unless it already follows something
+function followByDefault(a, d) {
+  const c = connectorById(d.connector);
+  if (d.value === undefined || !c || !(c.manifest.state || []).some((s) => s.id === d.action && (s.type === 'string' || s.type === 'number'))) return;
+  for (const b of allButtons()) if (b.type === 'press' && b.action === a.id && !b.state) b.state = { connector: c.id, key: d.action, is: d.value };
+}
+
 // Switches what an action does. Keys and "open" or "sound" change the action at once; a macro
-// opens the macro editor (starting from its keys) and changes it only when saved there.
+// or a connector's action opens its picker (a macro starting from its keys) and changes it only
+// when used there.
 function setKind(a, kind) {
-  if (kind === kindOf(a) && kind !== 'macro') { if (kind === 'open' || kind === 'sound') openPicker(a, kind); return; }
-  if (kind === 'macro') { openPicker(a, 'macro'); return; }
+  if (kind === kindOf(a) && kind !== 'macro') { if (kind === 'open' || kind === 'sound' || kind === 'connector') openPicker(a, kind); return; }
+  if (kind === 'macro' || kind === 'connector') { openPicker(a, kind); return; }
   S.picker = null;
   stopCaptureIfMacro();
   if (kind === 'keys') {
@@ -1050,6 +1150,13 @@ function pickerFor(a, kind) {
     const picked = S.targets[a.id] && S.targets[a.id].open;
     return { action: a.id, kind, opener: P.openerState(picked) };
   }
+  if (kind === 'connector') {
+    // From what the action does now, or the first connector with an action that fits
+    const d = a.default && a.default.connector ? a.default : null;
+    const want = { kind: a.kind === 'value' ? 'value' : 'keys' };
+    const first = S.connectors.find((c) => c.manifest.actions.some((ca) => P.connectorServes(want, ca)));
+    return { action: a.id, kind, conn: { connector: d ? d.connector : first && first.id, act: d ? d.action : null, params: d && d.params ? { ...d.params } : {}, value: d ? d.value : undefined, lists: null } };
+  }
   return { action: a.id, kind };
 }
 function openPicker(a, kind) {
@@ -1057,6 +1164,18 @@ function openPicker(a, kind) {
   stopCaptureIfMacro();
   renderProps();
   if (kind === 'open') loadApps(S.picker);
+  if (kind === 'connector') loadConnectorState(S.picker);
+}
+// What the picker's connector publishes now: its lists for params and values
+async function loadConnectorState(picker) {
+  const p = picker && picker.conn;
+  if (!p || !p.connector) return;
+  const id = p.connector;
+  const r = await api.connectorState(id).catch(() => null);
+  if (r && r.ok) S.connLists[id] = r.state || {};
+  if (S.picker !== picker || p.connector !== id) return;
+  p.lists = S.connLists[id] || {};
+  renderProps();
 }
 // A capture for a macro step ends with its editor
 function stopCaptureIfMacro() { if (S.capture && String(S.capture.field).startsWith('macro:')) S.capture = null; }
@@ -1311,6 +1430,7 @@ async function start() {
   }
   S.copyOf = init.copyOf || null;
   S.custom = init.custom || {};
+  S.connectors = init.connectors || [];
   for (const id of Object.keys(S.custom)) S.actionIds.add(id);
   if (!Array.isArray(S.panel.actions)) S.panel.actions = [];
   // Every toggle has an object for its second state (an empty one isn't saved by the format)

@@ -20,7 +20,9 @@ what to check before you use it.
 
 Often you don't. **New shard** in the Shards tab opens the shard editor: a grid of buttons with
 pages, icons, images, colors and themes, where each button presses, holds or repeats a key,
-switches between two keys or opens another page, or is a clock, timer, stopwatch or counter. If that's what you want, use the editor: it's
+switches between two keys or opens another page, or is a clock, timer, stopwatch or counter, and
+(with a connector such as OBS) runs its actions, lights up with what it publishes and shows it in a
+text. If that's what you want, use the editor: it's
 quicker and there's nothing to check. **Import Stream Deck profile…** turns an existing Stream
 Deck profile into such a shard.
 
