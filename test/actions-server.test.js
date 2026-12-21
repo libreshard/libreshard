@@ -543,6 +543,90 @@ test('a shard limited to apps can\'t open anything while another app is in front
   })();
 });
 
+/* ---------- Web request ---------- */
+
+// A webRequest that records what it was asked to send and answers as told
+function fakeWeb(answer = { ok: true, status: 200 }) {
+  const calls = [];
+  const webRequest = async (http) => { calls.push(http); return answer; };
+  return { calls, webRequest };
+}
+const HOOK = { method: 'POST', url: 'http://ha.local:8123/api/webhook/lights?token=abc', headers: [], body: '{"on":true}', name: 'Lights' };
+
+test('a "web request" action sends what the PC typed, once per press; the tablet only learns its name', () => {
+  const w = fakeWeb();
+  return withServer(async (s) => {
+    const c = await authed(s);
+    s.store.setBinding('disc', 'boost', { http: HOOK });
+    assert.deepEqual((await c.next()).actions.boost, { http: 'Lights' });
+    c.send({ type: 'down', shard: 'disc', action: 'boost' });
+    c.send({ type: 'up', shard: 'disc', action: 'boost' });
+    await waitFor(() => w.calls.length === 1);
+    await sleep(80);
+    assert.deepEqual(w.calls, [HOOK]);
+    assert.equal(s.keyboard.events.length, 0, 'no key is pressed');
+    for (let i = 0; i < 5; i++) c.send({ type: 'press', shard: 'disc', action: 'boost' });
+    await sleep(150);
+    assert.equal(w.calls.length, 1, 'at most once a second per action');
+  }, undefined, { webRequest: w.webRequest });
+});
+
+test('a web request that failed is told to the tablet, with the name, why and the status', async () => {
+  for (const [answer, expected] of [
+    [{ ok: false, reason: 'status', status: 503 }, { type: 'error', code: 'http-failed', name: 'Lights', reason: 'status', status: 503 }],
+    [{ ok: false, reason: 'timeout' }, { type: 'error', code: 'http-failed', name: 'Lights', reason: 'timeout' }],
+  ]) {
+    const w = fakeWeb(answer);
+    await withServer(async (s) => {
+      const c = await authed(s);
+      s.store.setBinding('disc', 'boost', { http: HOOK });
+      await c.next();
+      c.send({ type: 'press', shard: 'disc', action: 'boost' });
+      assert.deepEqual(await c.next(), expected);
+    }, undefined, { webRequest: w.webRequest });
+  }
+});
+
+test('pausing the PC stops web requests', () => {
+  const w = fakeWeb();
+  return withServer(async (s) => {
+    const c = await authed(s);
+    s.store.setBinding('disc', 'boost', { http: HOOK });
+    await c.next();
+    await s.server.setPaused(true);
+    c.send({ type: 'press', shard: 'disc', action: 'boost' });
+    await sleep(80);
+    assert.equal(w.calls.length, 0);
+    await s.server.setPaused(false);
+    c.send({ type: 'press', shard: 'disc', action: 'boost' });
+    await waitFor(() => w.calls.length === 1);
+  }, undefined, { webRequest: w.webRequest });
+});
+
+test('a shard limited to apps can\'t send a web request while another app is in front', async () => {
+  const t = setup();
+  t.writeManifest({ id: 'mine', apps: ['photoshop'], actions: ACTIONS });
+  const w = fakeWeb();
+  const store = t.make();
+  store.approve('mine');
+  const { fakeFocus } = require('./helpers');
+  const s = await start({ store, webRequest: w.webRequest, focus: fakeFocus({ ok: false, reason: 'wrong-app', active: 'Spotify' }) });
+  try {
+    const c = await authed(s);
+    store.setBinding('mine', 'boost', { http: HOOK });
+    await c.next();
+    c.send({ type: 'press', shard: 'mine', action: 'boost' });
+    assert.equal((await c.next()).type, 'blocked');
+    assert.equal(w.calls.length, 0);
+  } finally {
+    closeClients();
+    s.pairing.stop();
+    await new Promise((r) => s.server.close(r));
+    store.close();
+    t.cleanup();
+  }
+});
+
 /* ---------- Sound ---------- */
 
 // A player that records what it was asked to play and stop

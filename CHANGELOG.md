@@ -48,6 +48,14 @@ All notable changes to LibreShard are listed here. The format follows
   one of a connector's lists (`Shard.set('scene', 'Gaming')`), and a slider's number is mapped onto
   the connector's range. An action whose connector is missing or off does nothing, and the PC says
   which connector it needs. See [docs/shards.md](docs/shards.md#using-connectors).
+- **Web request: one more thing an action can do.** In a shard's **Actions** window, **Web
+  request…** sends a request when the button is tapped (GET, POST or PUT, with headers and a body):
+  a webhook in Home Assistant, n8n, Node-RED or IFTTT. **Try** sends it from the PC first. Only
+  whether it worked counts; the tablet only sees the name you give it, and says so when it fails
+  (with the server's status). A header marked **Secret** (a token) is kept encrypted on the PC and
+  never goes into backups. Redirects are only followed to the same server, at most once a second
+  per action, and never while LibreShard is paused. Backups list web requests apart, like what
+  actions open, and restore them only if you tick it.
 
 ### App
 

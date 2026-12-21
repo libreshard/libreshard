@@ -48,6 +48,7 @@ JavaScript, written by anyone, that run inside the viewer.
 | A connector you install from someone else | Connectors are installed only from the PC, from a file or a web address, never from a tablet. The review shows where it connects (the internet apart), what it can do, what it publishes for shards and which passwords it keeps; an update that adds any of them shows what's new. You can disable it, restart it or uninstall it in the Connectors tab, which also shows its log. |
 | A connector's passwords and keys | They're stored encrypted on the PC (see the Linux note below) and only the connector receives them: never the PC window after you save them, the tablets, shards, the log or backups. |
 | A shard uses a connector | A shard reaches a connector only through actions you approved (its defaults, shown in the review as "OBS: Record") or picked in its Actions window, and what an action needs besides a value (which source to mute) is always picked by you on the PC. The tablet only sends the action and, for a slider or a list, a number or a short text, which LibreShard checks against the connector's range or its current list. Reading what a connector publishes is a permission of its own, approved in the review. Pausing LibreShard stops connector actions. |
+| A web request action (0.8) | Its address, method, headers and body are only typed by you in the PC's Actions window: the tablet and shards only learn its name and can only tap it, at most once a second. It follows redirects only to the same server, never connects to LibreShard itself, and only reads the answer's status. A header marked secret (a token) is stored encrypted on the PC like connectors' passwords, and never goes to the tablet, the log or backups. |
 
 The full list of rules the code must keep is in [CONTEXT.md §6](CONTEXT.md#6-security-model).
 
@@ -86,7 +87,7 @@ These are documented on purpose. Keep them in mind:
 LibreShard sends no data about you anywhere. There's no telemetry, no account and no cloud service:
 the app talks to the devices you pair on your own network, and shards can't reach the network.
 
-It connects outside your network in three cases, plus the connectors you install.
+It connects outside your network in three cases, plus the connectors you install and the web requests you set up.
 
 The **check for new versions**: once a day, and when
 you press "Check now", it asks GitHub's API (`api.github.com`) which LibreShard release is the
@@ -118,6 +119,10 @@ their own). Most talk to a program on your PC or your network (OBS, for example)
 the internet is shown apart in the review. What they send there is up to the connector. The OBS
 Studio connector that comes with LibreShard is off until you turn it on, and then connects only to
 OBS's WebSocket server: `127.0.0.1:4455`, or the address and port you set.
+
+**Web request actions** (0.8) send the request you typed in a shard's Actions window, to the address
+you typed, when you tap its button or press **Try**: nothing else, and nothing about you beyond what
+you wrote in it (plus a generic `LibreShard` User-Agent). The log keeps only the server's name.
 
 To help with bug reports, the app keeps a log on your PC (`logs/libreshard.log` in its data folder).
 It never leaves the PC unless you copy it into a report yourself, and it holds no keys typed, window

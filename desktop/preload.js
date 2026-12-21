@@ -53,6 +53,7 @@ contextBridge.exposeInMainWorld('libreshard', {
   resetShardActions: invoke('shard:reset-actions'),
   installedApps: invoke('open:apps'),
   pickOpen: invoke('open:pick'),
+  tryWebRequest: invoke('http:try'),
   addSounds: invoke('sounds:add'),
   removeSound: invoke('sounds:remove'),
   setSoundVolume: invoke('sounds:volume'),

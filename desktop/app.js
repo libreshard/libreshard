@@ -888,6 +888,7 @@ const keyLabel = (combo) => K.label(combo, state.platform);
 // them is a system shortcut
 const soundOf = (id) => (state.sounds?.list || []).find((x) => x.id === id) || null;
 const bindingLabel = (b) => (!b ? '' : b.keys !== undefined ? keyLabel(b.keys) : b.open ? t('open.chip', { name: b.open.name })
+  : b.http ? t('http.chip', { name: b.http.name })
   : b.sound ? (soundOf(b.sound) ? t('sound.chip', { name: soundOf(b.sound).name }) : t('sound.missing'))
     : b.builtin ? t('builtin.' + b.builtin) : b.connector ? connectorChip(b) : t('macro.chip', { count: b.macro.length }));
 // A connector binding: "OBS: Scene · Gaming", by the connector's name and its action's label
@@ -918,10 +919,12 @@ const fold = P.fold;
 // soundPick: the action whose "Sound" picker is open
 // connPick: the "Connector" picker, { action, connector, act, params, value, lists (the connector's
 // published lists, null while loading) }
+// webPick: the "Web request" picker, { action, method, url, name, body, headers: [{ name, value,
+// secret, ref (a secret header kept on the PC: left empty, it stays as it is) }], trying, result }
 let actionsView = null;
 
 function actionsEditor(shard) {
-  actionsView = { id: shard.id, query: '', filter: 'all', open: new Set(), closed: new Set(), capture: null, chooser: null, macro: null, opener: null, soundPick: null, connPick: null, taken: {} };
+  actionsView = { id: shard.id, query: '', filter: 'all', open: new Set(), closed: new Set(), capture: null, chooser: null, macro: null, opener: null, soundPick: null, connPick: null, webPick: null, taken: {} };
   drawActions();
   checkTaken();
   $('modal').hidden = false;
@@ -953,7 +956,7 @@ function openConnectorPick(a) {
     action: a.id, connector: b ? b.connector : first && first.id, act: b ? b.action : null,
     params: b && b.params ? { ...b.params } : {}, value: b ? b.value : undefined, lists: null,
   };
-  v.chooser = null; v.macro = null; v.opener = null; v.soundPick = null; v.capture = null;
+  v.chooser = null; v.macro = null; v.opener = null; v.soundPick = null; v.capture = null; v.webPick = null;
   loadConnectorLists();
   drawActions();
 }
@@ -1008,6 +1011,7 @@ function drawActions() {
     const picking = v.soundPick === a.id;
     const lostSound = !!(a.binding && a.binding.sound && !soundOf(a.binding.sound));
     const connecting = v.connPick && v.connPick.action === a.id;
+    const requesting = v.webPick && v.webPick.action === a.id;
     // Bound to a connector that isn't installed or is off: it does nothing until it is
     const lostConnector = !!(a.binding && a.binding.connector && a.unavailable);
     const conflict = conflictOf(a);
@@ -1017,6 +1021,7 @@ function drawActions() {
       risky ? h('div', { class: 'hint small warn-text' }, t('actions.system')) : null,
       keys && v.taken[keys] === true ? h('div', { class: 'hint small warn-text' }, t('actions.taken')) : null,
       lostSound ? h('div', { class: 'hint small warn-text' }, t('sound.missingHint')) : null,
+      a.lostSecret ? h('div', { class: 'hint small warn-text' }, t('http.secretMissing')) : null,
       lostConnector ? h('div', { class: 'hint small warn-text' }, t(connectorOf(a.binding.connector) ? 'actions.connectorOff' : 'actions.connectorMissing', { name: connectorOf(a.binding.connector)?.name || a.binding.connector })) : null,
     ];
     const shown = capturing && v.capture.preview ? { keys: v.capture.preview } : a.binding;
@@ -1027,7 +1032,7 @@ function drawActions() {
           h('div', { class: 'meta' }, !a.custom ? (a.default ? t('actions.byDefault') : t(CHOOSE[a.kind] || 'actions.noDefault'))
             : !a.binding ? t('actions.cleared')
               : a.default ? t('actions.customOf', { keys: bindingLabel(a.default) }) : t('actions.customNoDefault'))),
-        h('span', { class: 'key' + (shown ? '' : ' empty') + (shown && (shown.builtin || shown.connector) ? ' text' : '') + (risky || lostSound || lostConnector ? ' danger' : '') },
+        h('span', { class: 'key' + (shown ? '' : ' empty') + (shown && (shown.builtin || shown.connector) ? ' text' : '') + (risky || lostSound || lostConnector || a.lostSecret ? ' danger' : '') },
           shown ? bindingLabel(shown) : t(pickKind(a) ? 'actions.noneOpen' : 'actions.none')),
         h('div', { class: 'action-buttons' },
         // A value action only goes to one of the PC's own targets: offered while it goes to none
@@ -1036,27 +1041,65 @@ function drawActions() {
           connectorButton(a, connecting)] : [
         h('button', { class: 'btn small' + (capturing ? ' primary' : ''), onclick: () => (capturing ? stopActionCapture() : startActionCapture(a.id)) },
           capturing ? t('editor.capturing') : t('actions.change')),
-        h('button', { class: 'btn small' + (choosing ? ' on' : ''), onclick: () => { v.chooser = choosing ? null : a.id; v.macro = null; v.opener = null; v.soundPick = null; v.connPick = null; drawActions(); } }, t('editor.chooseKey')),
+        h('button', { class: 'btn small' + (choosing ? ' on' : ''), onclick: () => { v.chooser = choosing ? null : a.id; v.macro = null; v.opener = null; v.soundPick = null; v.connPick = null; v.webPick = null; drawActions(); } }, t('editor.chooseKey')),
         h('button', { class: 'btn small' + (editing ? ' on' : ''), onclick: () => (editing ? closeMacro() : openMacro(a)) }, t('actions.macro')),
         h('button', { class: 'btn small' + (opening ? ' on' : ''), onclick: () => (opening ? closeOpener() : openOpener(a)) }, t('actions.open')),
         h('button', { class: 'btn small' + (picking ? ' on' : ''), onclick: () => {
           v.soundPick = picking ? null : a.id;
-          v.chooser = null; v.macro = null; v.opener = null; v.capture = null; v.connPick = null;
+          v.chooser = null; v.macro = null; v.opener = null; v.capture = null; v.connPick = null; v.webPick = null;
           drawActions();
         } }, t('actions.sound')),
+        h('button', { class: 'btn small' + (requesting ? ' on' : ''), onclick: () => (requesting ? closeWebPick() : openWebPick(a)) }, t('actions.http')),
         connectorButton(a, connecting)],
         // Without a default, removing it is going back to how the shard left it
         a.binding ? h('button', { class: 'btn small', onclick: () => setActionKey(a.id, a.default ? { none: true } : null) }, t('actions.clear')) : null,
         a.custom && a.default ? h('button', { class: 'btn small', onclick: () => setActionKey(a.id, null) }, t('actions.restore')) : null)),
       a.binding && a.binding.macro && !editing ? h('div', { class: 'hint small macro-sum' }, M.summary(a.binding.macro, t, keyLabel)) : null,
       a.binding && a.binding.open && !opening ? h('div', { class: 'hint small macro-sum' }, a.binding.open.target) : null,
+      a.binding && a.binding.http && !requesting ? h('div', { class: 'hint small macro-sum' }, a.binding.http.method + ' ' + a.binding.http.url) : null,
       warnings,
       capturing ? h('div', { class: 'hint small' }, t('editor.captureHint')) : null,
       choosing ? chooser(keys || '', (combo) => { v.chooser = null; setActionKey(a.id, { keys: combo }); }) : null,
       editing ? macroEditor(a) : null,
       opening ? opener(a) : null,
       picking ? soundPicker(a) : null,
-      connecting ? connectorPicker(a) : null);
+      connecting ? connectorPicker(a) : null,
+      requesting ? webPicker(a) : null);
+  }
+
+  // "Web request": the method, the address, headers (a secret one is kept encrypted on the PC and
+  // shown empty), a body for POST and PUT, and the name the tablet sees. "Try" sends it as it is.
+  function webPicker(a) {
+    const p = v.webPick;
+    const field = (key, attrs) => h('input', { class: 'grow-input', value: p[key], ...attrs, oninput: (e) => { p[key] = e.target.value; p.result = null; } });
+    const headerRow = (x, i) => h('div', { class: 'row http-header' },
+      h('input', { class: 'http-header-name', value: x.name, placeholder: t('http.headerName'), 'aria-label': t('http.headerName'), maxlength: 100,
+        oninput: (e) => { x.name = e.target.value; } }),
+      h('input', { class: 'grow-input', type: x.secret ? 'password' : 'text', value: x.value, autocomplete: 'off', maxlength: 1024,
+        placeholder: x.ref ? t('http.secretKept') : t('http.headerValue'), 'aria-label': t('http.headerValue'),
+        oninput: (e) => { x.value = e.target.value; } }),
+      h('label', { class: 'ed-check', title: t('http.secretHint') }, h('input', { type: 'checkbox', checked: x.secret,
+        onchange: (e) => { x.secret = e.target.checked; if (!x.secret) x.ref = null; drawActions(); } }), ' ', t('http.secret')),
+      h('button', { class: 'btn small', 'aria-label': t('http.removeHeader'), title: t('http.removeHeader'), onclick: () => { p.headers.splice(i, 1); drawActions(); } }, '×'));
+    const result = p.trying ? h('div', { class: 'hint small' }, t('http.trying'))
+      : p.result ? h('div', { class: 'hint small' + (p.result.ok ? '' : ' warn-text') }, p.result.text) : null;
+    return h('div', { class: 'ed-chooser http-pick' },
+      h('div', { class: 'hint small' }, t('http.hint')),
+      h('div', { class: 'row' },
+        h('select', { 'aria-label': t('http.method'), onchange: (e) => { p.method = e.target.value; drawActions(); } },
+          ['GET', 'POST', 'PUT'].map((m) => h('option', { value: m, selected: m === p.method }, m))),
+        field('url', { type: 'url', placeholder: 'https://', 'aria-label': t('http.url'), maxlength: 2048 })),
+      h('div', { class: 'label small' }, t('http.headers')),
+      p.headers.map(headerRow),
+      p.headers.length < 10 ? h('div', { class: 'row' }, h('button', { class: 'btn small', onclick: () => { p.headers.push({ name: '', value: '', secret: false, ref: null }); drawActions(); } }, t('http.addHeader'))) : null,
+      p.method !== 'GET' ? h('textarea', { class: 'http-body', rows: 4, maxlength: 16384, placeholder: t('http.bodyHint'), 'aria-label': t('http.body'),
+        oninput: (e) => { p.body = e.target.value; } }, p.body) : null,
+      h('div', { class: 'row' }, field('name', { type: 'text', maxlength: 100, placeholder: t('open.urlName'), 'aria-label': t('open.urlName') })),
+      result,
+      h('div', { class: 'buttons' },
+        h('button', { class: 'btn small', onclick: closeWebPick }, t('action.cancel')),
+        h('button', { class: 'btn small', disabled: p.trying, onclick: () => tryWebPick(a) }, t('http.try')),
+        h('button', { class: 'btn small primary', onclick: () => useWebPick(a) }, t('actions.use'))));
   }
 
   // "Connector": offered while some installed connector has an action this one can use
@@ -1215,6 +1258,7 @@ function startActionCapture(actionId, step) {
   actionsView.chooser = null;
   actionsView.opener = null;
   actionsView.soundPick = null;
+  actionsView.webPick = null;
   if (actionsView.macro) actionsView.macro.chooser = null;
   refreshLayout();
   drawActions();
@@ -1230,6 +1274,7 @@ function openMacro(a) {
   actionsView.soundPick = null;
   actionsView.capture = null;
   actionsView.connPick = null;
+  actionsView.webPick = null;
   drawActions();
 }
 function closeMacro() {
@@ -1246,12 +1291,75 @@ function openOpener(a) {
   actionsView.capture = null;
   actionsView.soundPick = null;
   actionsView.connPick = null;
+  actionsView.webPick = null;
   drawActions();
   if (actionsView.opener.tab === 'app') loadApps();
 }
 function closeOpener() {
   actionsView.opener = null;
   drawActions();
+}
+
+// The "Web request" picker starts from the action's request, if it has one
+function openWebPick(a) {
+  const v = actionsView;
+  const b = a.binding && a.binding.http;
+  v.webPick = {
+    action: a.id, method: b ? b.method : 'POST', url: b ? b.url : '', name: b ? b.name : '', body: (b && b.body) || '',
+    headers: b ? b.headers.map((x) => ({ name: x.name, value: x.value || '', secret: !!x.secret, ref: x.secret || null })) : [],
+    trying: false, result: null,
+  };
+  v.chooser = null; v.macro = null; v.opener = null; v.soundPick = null; v.capture = null; v.connPick = null;
+  drawActions();
+}
+function closeWebPick() {
+  if (!actionsView) return;
+  actionsView.webPick = null;
+  drawActions();
+}
+// The picker as the PC takes it, or null (and a message) when the address isn't one. Empty header
+// lines are left out; a secret one left empty keeps the value the PC has.
+function webPickRequest(p) {
+  let ok = false;
+  try { ok = ['http:', 'https:'].includes(new URL(p.url.trim()).protocol); } catch { ok = false; }
+  if (!ok) { p.result = { ok: false, text: t('open.urlInvalid') }; return null; }
+  const headers = [];
+  for (const x of p.headers) {
+    const name = x.name.trim();
+    if (!name && !x.value) continue;
+    if (x.secret && x.ref && !x.value) headers.push({ name, secret: x.ref });
+    else if (x.secret) headers.push({ name, value: x.value, secret: true });
+    else headers.push({ name, value: x.value });
+  }
+  const http = { method: p.method, url: p.url.trim(), headers, name: p.name.trim() };
+  if (p.method !== 'GET' && p.body) http.body = p.body;
+  return http;
+}
+async function useWebPick(a) {
+  const v = actionsView;
+  const p = v && v.webPick;
+  const http = p && webPickRequest(p);
+  if (!http) { drawActions(); return; }
+  const r = await call(api.setShardAction, v.id, a.id, { http });
+  if (actionsView !== v) return;
+  if (r && r.ok) v.webPick = null;
+  drawActions();
+}
+// What came back, in words: "It worked (200)", or why it didn't
+async function tryWebPick(a) {
+  const v = actionsView;
+  const p = v && v.webPick;
+  const http = p && webPickRequest(p);
+  if (!http) { drawActions(); return; }
+  p.trying = true;
+  p.result = null;
+  drawActions();
+  const r = await call(api.tryWebRequest, v.id, a.id, http);
+  p.trying = false;
+  const res = r && r.ok ? r.result : null;
+  p.result = !res ? null : res.ok ? { ok: true, text: t('http.worked', { status: res.status }) }
+    : { ok: false, text: t('http.failed.' + res.reason, { status: res.status }) };
+  if (actionsView === v && v.webPick === p) drawActions();
 }
 // Read each time the list is shown: it takes a moment, so the picker draws first
 async function loadApps() {
@@ -1641,8 +1749,9 @@ async function importBackup() {
       h('div', { class: 'label' }, t('backup.actionOpens', { count: s.actionOpens.length })),
       h('div', { class: 'action-review-list' }, s.actionOpens.map((a) => h('div', { class: 'action-review' },
         h('span', null, a.shard + ' · ' + a.action),
-        h('span', { class: 'key' }, bindingLabel({ open: a.open })),
-        h('div', { class: 'macro-sum' }, a.open.target)))),
+        h('span', { class: 'key' }, a.http ? t('http.chip', { name: a.http.name }) : bindingLabel({ open: a.open })),
+        h('div', { class: 'macro-sum' }, a.http ? a.http.method + ' ' + a.http.url : a.open.target),
+        a.http && a.http.secrets ? h('div', { class: 'hint small' }, t('backup.httpSecrets')) : null))),
       h('label', { class: 'ed-check' }, opens, ' ', t('backup.restoreOpens'))) : null,
     s.sounds.length ? h('div', { class: 'section' },
       h('div', { class: 'label' }, t('backup.sounds', { count: s.sounds.length, size: fmtSize(s.sounds.reduce((n, x) => n + x.bytes, 0)) })),

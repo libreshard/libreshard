@@ -36,6 +36,11 @@
 // (an app, file, folder or web page the user picked on the PC), { "sound": id } (a sound of the PC's
 // library, by its hash: sounds.js), { "builtin": "volume" } (a value action's target) or
 // { "none": true } (left unassigned on purpose), or { "connector", "action", "params"?, "value"? }.
+//
+// "Web request" (0.8): { "http": { method, url, headers, body?, name } }, typed only on the PC, like
+// what an "Open" opens: a webhook (Home Assistant, n8n, Node-RED). A header the user marked secret
+// keeps no value here, only { name, secret: ref }: its value is encrypted apart (http-action.js), so
+// it never reaches a backup.
 const fs = require('fs');
 const path = require('path');
 const { parse, normalize } = require('./keys');
@@ -67,6 +72,13 @@ const SOUND_ID = /^[0-9a-f]{16}$/;
 const OPEN_KINDS = ['app', 'file', 'folder', 'url'];
 const MAX_TARGET = 1024;
 const MAX_OPEN_NAME = 100;
+// "Web request": what it sends and the name the tablet sees ("Lights on" or the host)
+const HTTP = { methods: ['GET', 'POST', 'PUT'], url: 2048, headers: 10, headerValue: 1024, body: 16 * 1024, name: 100 };
+const HEADER_NAME = /^[A-Za-z0-9!#$%&'*+.^_`|~-]{1,64}$/;
+// Headers the request sets itself, and ones that could redirect or smuggle it (as connectors/net.js)
+const FORBIDDEN_HEADERS = /^(host|connection|keep-alive|upgrade|content-length|transfer-encoding|te|trailer|proxy-.*|expect)$/i;
+// A secret header's value, kept apart: 16 hex characters naming it
+const SECRET_REF = /^[0-9a-f]{16}$/;
 const SYSTEMS = ['windows', 'linux', 'mac'];
 const DESKTOPS = ['gnome', 'kde', 'xfce', 'cinnamon', 'mate', 'lxqt', 'budgie'];
 
@@ -326,6 +338,39 @@ function cleanOpen(v) {
   return { kind: v.kind, target, name: name || fallback || target };
 }
 
+// What a "Web request" binding sends: { method, url, headers: [{ name, value } | { name, secret }],
+// body?, name }, or null. `secret` is the reference to a value kept encrypted apart; the PC window
+// sends { name, value, secret: true } for a new one, which main.js replaces before saving.
+function cleanHttp(v, { newSecrets = false } = {}) {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return null;
+  if (Object.keys(v).some((k) => !['method', 'url', 'headers', 'body', 'name'].includes(k))) return null;
+  if (!HTTP.methods.includes(v.method)) return null;
+  if (typeof v.url !== 'string' || !v.url || v.url.length > HTTP.url || CONTROL.test(v.url)) return null;
+  let u;
+  try { u = new URL(v.url); } catch { return null; }
+  if (!['http:', 'https:'].includes(u.protocol) || u.username || u.password) return null;
+  const list = v.headers === undefined ? [] : v.headers;
+  if (!Array.isArray(list) || list.length > HTTP.headers) return null;
+  const headers = [];
+  for (const h of list) {
+    if (!h || typeof h !== 'object' || Array.isArray(h) || typeof h.name !== 'string' || !HEADER_NAME.test(h.name) || FORBIDDEN_HEADERS.test(h.name)) return null;
+    if (headers.some((x) => x.name.toLowerCase() === h.name.toLowerCase())) return null;
+    const value = (x) => typeof x === 'string' && x.length <= HTTP.headerValue && !CONTROL.test(x);
+    if (typeof h.secret === 'string' && SECRET_REF.test(h.secret) && h.value === undefined && Object.keys(h).length === 2) headers.push({ name: h.name, secret: h.secret });
+    else if (newSecrets && h.secret === true && value(h.value) && h.value && Object.keys(h).length === 3) headers.push({ name: h.name, value: h.value, secret: true });
+    else if (h.secret === undefined && value(h.value) && Object.keys(h).length === 2) headers.push({ name: h.name, value: h.value });
+    else return null;
+  }
+  const out = { method: v.method, url: u.href, headers };
+  if (v.body !== undefined && v.body !== '') {
+    if (v.method === 'GET' || typeof v.body !== 'string' || Buffer.byteLength(v.body) > HTTP.body) return null;
+    out.body = v.body;
+  }
+  const name = typeof v.name === 'string' ? v.name.replace(CONTROL, '').trim().slice(0, HTTP.name) : '';
+  out.name = name || u.hostname;
+  return out;
+}
+
 // One saved binding, or null if it isn't valid
 function cleanBinding(v) {
   if (!v || typeof v !== 'object' || Array.isArray(v)) return null;
@@ -333,6 +378,10 @@ function cleanBinding(v) {
   if (Object.keys(v).length === 1 && 'open' in v) {
     const open = cleanOpen(v.open);
     return open ? { open } : null;
+  }
+  if (Object.keys(v).length === 1 && 'http' in v) {
+    const http = cleanHttp(v.http);
+    return http ? { http } : null;
   }
   if (Object.keys(v).length === 1 && 'sound' in v) return typeof v.sound === 'string' && SOUND_ID.test(v.sound) ? { sound: v.sound } : null;
   if ('builtin' in v) return cleanBuiltin(v);
@@ -343,7 +392,7 @@ function cleanBinding(v) {
 
 // A binding as one string, to compare and to keep as approved: the combo itself for keys (so what
 // was approved before macros existed still matches), "macro:" and its steps for a macro
-const bindingKey = (b) => (!b ? null : b.keys !== undefined ? b.keys : b.open ? 'open:' + JSON.stringify(b.open)
+const bindingKey = (b) => (!b ? null : b.keys !== undefined ? b.keys : b.open ? 'open:' + JSON.stringify(b.open) : b.http ? 'http:' + JSON.stringify(b.http)
   : b.sound ? 'sound:' + b.sound : b.builtin ? 'builtin:' + b.builtin
     : b.connector ? 'connector:' + JSON.stringify([b.connector, b.action, b.params || null, b.value === undefined ? null : b.value])
       : 'macro:' + JSON.stringify(b.macro));
@@ -406,13 +455,14 @@ function resolveActions(actions, { system, bindings = new Map(), approved = {}, 
   });
 }
 
-// What the tablet gets: { actionId: { keys } | { macro: true } | { open: name } | { sound: true } |
+// What the tablet gets: { actionId: { keys } | { macro: true } | { open: name } | { http: name } | { sound: true } |
 // { builtin: 'volume' } | { connector: id } | null }, null when the action can't run now
 // (unassigned, its default still waits for approval, or its connector isn't there). A macro's steps,
-// what an action opens (its path or address) and a connector action's params stay on the PC: the
+// what an action opens (its path or address), a web request (its address, headers and body) and a
+// connector action's params stay on the PC: the
 // tablet only gets a name to show.
 function publicActions(resolved) {
-  const pub = (b) => (b.keys !== undefined ? { keys: b.keys } : b.open ? { open: b.open.name } : b.sound ? { sound: true }
+  const pub = (b) => (b.keys !== undefined ? { keys: b.keys } : b.open ? { open: b.open.name } : b.http ? { http: b.http.name } : b.sound ? { sound: true }
     : b.builtin ? { builtin: b.builtin } : b.connector ? { connector: b.connector } : { macro: true });
   return Object.fromEntries(resolved.map((a) => [a.id, a.binding && !a.pending && !a.unavailable ? pub(a.binding) : null]));
 }
@@ -432,6 +482,6 @@ function conflicts(resolved) {
 module.exports = {
   validateActions, currentSystem, resolveDefault, cleanBinding, cleanCombo, cleanMacro, cleanOpen, loadBindings, saveBindings,
   resolveActions, publicActions, conflicts, bindingKey, bindingKeys, bindingTypes, isOpen, valueFits, toPercent, fitsKind,
-  cleanConnector, connectorFits, mapRange, isTextValue,
-  ID, MAX_ACTIONS, MACRO, OPEN_KINDS, SOUND_ID, SYSTEMS, DESKTOPS, BUILTINS, MAX_TEXT_VALUE,
+  cleanConnector, connectorFits, mapRange, isTextValue, cleanHttp,
+  ID, MAX_ACTIONS, HTTP, SECRET_REF, MACRO, OPEN_KINDS, SOUND_ID, SYSTEMS, DESKTOPS, BUILTINS, MAX_TEXT_VALUE,
 };
