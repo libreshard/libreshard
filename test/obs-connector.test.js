@@ -28,10 +28,11 @@ async function until(check, what, ms = 3000) {
 }
 
 // A fake OBS: scenes with their items, inputs (some with audio), outputs, and the requests it got
-function fakeObs({ password = null } = {}) {
+// serverKey: the password OBS's WebSocket server asks for (named apart from the connector's setting)
+function fakeObs({ serverKey = null } = {}) {
   const obs = {
     version: '31.0.0',
-    password,
+    serverKey,
     // In OBS's order, top first; obs-websocket numbers them from the bottom
     scenes: [
       { name: 'Game', items: [{ id: 1, source: 'Game capture', enabled: true }, { id: 2, source: 'Mic', enabled: true }] },
@@ -131,7 +132,7 @@ function fakeObs({ password = null } = {}) {
       send: (text) => {
         const { op, d } = JSON.parse(text);
         if (op === 1) {
-          if (obs.password && d.authentication !== b64sha(b64sha(obs.password + salt) + challenge)) return sock.drop(4009);
+          if (obs.serverKey && d.authentication !== b64sha(b64sha(obs.serverKey + salt) + challenge)) return sock.drop(4009);
           return reply(2, { negotiatedRpcVersion: 1 });
         }
         if (op === 6) {
@@ -160,7 +161,7 @@ function fakeObs({ password = null } = {}) {
     obs.sock = sock;
     setImmediate(() => {
       emit('open', { protocol: 'obswebsocket.json' });
-      reply(0, { obsWebSocketVersion: '5.5.0', rpcVersion: 1, ...(obs.password ? { authentication: { salt, challenge } } : {}) });
+      reply(0, { obsWebSocketVersion: '5.5.0', rpcVersion: 1, ...(obs.serverKey ? { authentication: { salt, challenge } } : {}) });
     });
     return sock;
   };
@@ -247,7 +248,7 @@ test('the bundled manifest is valid and loads as a bundled connector', () => {
 });
 
 test('connects with the password and publishes OBS state', async () => {
-  const obs = (fakeObs({ password: 'hunter2' }));
+  const obs = fakeObs({ serverKey: 'hunter2' });
   const c = runConnector(obs, { password: 'hunter2' });
   try {
     await connected(c);
@@ -281,7 +282,7 @@ test('connects with the password and publishes OBS state', async () => {
 });
 
 test('a wrong password stops trying; a missing one says so', async () => {
-  const obs = (fakeObs({ password: 'hunter2' }));
+  const obs = fakeObs({ serverKey: 'hunter2' });
   const c = runConnector(obs, { password: 'nope' });
   try {
     await until(() => c.status().status === 'error', 'error');
@@ -291,7 +292,7 @@ test('a wrong password stops trying; a missing one says so', async () => {
   } finally {
     c.stop();
   }
-  const obs2 = (fakeObs({ password: 'hunter2' }));
+  const obs2 = fakeObs({ serverKey: 'hunter2' });
   const c2 = runConnector(obs2);
   try {
     await until(() => c2.status().status === 'error', 'error');
@@ -302,7 +303,7 @@ test('a wrong password stops trying; a missing one says so', async () => {
 });
 
 test('actions become obs-websocket requests, and events update the state', async () => {
-  const obs = (fakeObs());
+  const obs = fakeObs();
   const c = runConnector(obs);
   try {
     await connected(c);
@@ -362,7 +363,7 @@ test('actions become obs-websocket requests, and events update the state', async
 });
 
 test('when OBS closes, the state clears, actions fail and it connects again', async () => {
-  const obs = (fakeObs());
+  const obs = fakeObs();
   const c = runConnector(obs);
   try {
     await connected(c);
