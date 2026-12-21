@@ -221,7 +221,9 @@ timeline
         0.7.0 : More capable shards : Actions, macros, Open, sounds and widgets
         0.7.2 : Live data : Sliders, live state and mouse
     section Next
-        0.8 : Connectors : OBS and other apps, with live state
+        0.8.0 : Connectors : OBS and web requests, with live state
+        0.8.1 : More connectors : Sockets, files, gRPC and a connector gallery
+        0.8.2 : Built-in integrations : Per-app audio, microphone, MIDI and more
     section Later
         0.9 : Several PCs : One tablet for a gaming and a streaming PC
         1.0 : First stable version : Signed builds and automatic updates

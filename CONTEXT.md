@@ -910,17 +910,29 @@ Planned for 1.1 until 2026-12-16; moved before 1.0 because with keys alone Libre
 
 **0.8: connectors** (next)
 
-Planned for 1.2 until 2026-12-16. Integrations with other programs through their APIs, with live state on the buttons (the record button turns red while OBS records). It builds on the actions, actions with a value and live data of 0.7.
+Planned for 1.2 until 2026-12-16. Integrations with other programs through their APIs, with live state on the buttons (the record button turns red while OBS records). It builds on the actions, actions with a value and live data of 0.7, and ships in three steps.
 
-- **Pilot: a built-in OBS integration** (scenes, sources, recording and streaming, and their state), to validate the design.
-- **Third-party connectors, sandboxed:** they run on the PC in a hidden Chromium process without Node or file access, can only reach the hosts they declare, and are installed and configured only on the PC. Credentials never leave their connector. Running code with full access (like other products' plugins) is ruled out.
-- **Capabilities lent to connectors:** TCP, UDP and OSC sockets only to the hosts they declare, and reading a file or folder the user picks on the PC (game logs such as Elite Dangerous's `Status.json`). Each one is shown at install time. Native SDKs, shared memory and USB stay out.
-- More built-in integrations: per-app volume, switching the audio device, muting the system microphone, locking the PC, GPU.
+0.8.0:
+
+- **Connectors:** they run on the PC in a hidden Chromium process, sandboxed, without Node or file access, and are installed and configured only on the PC. They have no network of their own: LibreShard opens each connection for them and checks, when connecting, that it goes to a host they declare or one the user typed on the PC. Their passwords never leave them. Running code with full access (like other products' plugins) is ruled out.
+- **Shards use connectors:** any action of a shard can be assigned to a connector's action, with what it needs (the source to mute) picked on the PC, never sent by the tablet. A shard sees the state of the connectors it declares, shown at install time. An action with a value can take one value from a list (a scene).
+- **OBS Studio,** bundled as the first connector and built like any other: scenes, sources, recording, streaming, virtual camera and replay buffer, and their state.
+- **"Web request":** one more way to carry out an action, for webhooks (Home Assistant, n8n, Node-RED…), with the address typed only on the PC.
+- **In the editor:** connector actions, buttons that follow a state (lit while recording), a button per scene that lights up when it's active, and sliders and live text from connectors.
+
+0.8.1:
+
+- **Capabilities lent to connectors:** TCP, UDP and OSC sockets only to the hosts they declare, reading a file or folder the user picks on the PC (game logs such as Elite Dangerous's `Status.json`), and gRPC. Each one is shown at install time. Native SDKs, shared memory and USB stay out.
+- **Connector gallery:** connectors listed in the community gallery after a review of their code.
+- **Star Citizen:** a free connector for the game's official telemetry (5.0), and the SC MFD with the ship's live state and game actions that need no keys.
+
+0.8.2:
+
+- More built-in integrations: per-app volume, switching the audio device, muting the system microphone, locking the PC, GPU use.
 - **MIDI output** (built in): notes and control changes to a virtual MIDI port, as actions (a slider sends a control change), with its own permission shown at install time. It reaches DAWs, lighting, Resolume and Voicemeeter through its MIDI mapping.
-- A generic "HTTP request" connector for webhooks (Home Assistant, n8n, Node-RED…), with the URLs set only on the PC.
 - **Discord** (research): whether its local RPC works with a Discord application the user creates, for mute and deafen with their state on the buttons. If not, Discord stays on keys.
-- Connector actions and state in the shard editor (the active scene, recording).
-- New principles in §6 before any of this ships.
+
+New principles in §6 before any of this ships.
 
 **0.9: one tablet, several PCs**
 
