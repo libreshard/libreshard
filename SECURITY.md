@@ -115,7 +115,9 @@ links often carry tokens).
 **Connectors** (0.8) that you install connect only to the destinations listed in their review, or
 to the address you type in their settings, and only through LibreShard (they have no network of
 their own). Most talk to a program on your PC or your network (OBS, for example); a destination on
-the internet is shown apart in the review. What they send there is up to the connector.
+the internet is shown apart in the review. What they send there is up to the connector. The OBS
+Studio connector that comes with LibreShard is off until you turn it on, and then connects only to
+OBS's WebSocket server: `127.0.0.1:4455`, or the address and port you set.
 
 To help with bug reports, the app keeps a log on your PC (`logs/libreshard.log` in its data folder).
 It never leaves the PC unless you copy it into a report yourself, and it holds no keys typed, window

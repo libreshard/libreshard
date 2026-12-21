@@ -26,6 +26,14 @@ All notable changes to LibreShard are listed here. The format follows
 - For connector authors: `window.Connector` (settings, actions, state, status, `fetch`, WebSockets,
   its own saved data, log). See [CONTEXT.md](CONTEXT.md#3-project-structure) until the authors'
   guide arrives.
+- **OBS Studio, the first connector, comes with LibreShard** (off until you turn it on in the
+  Connectors tab). It works with OBS 28 or newer through OBS's WebSocket server (in OBS: Tools →
+  WebSocket Server Settings; copy its password into the connector's settings), on this PC or
+  another one. Actions: recording (with pause), streaming, virtual camera, replay buffer, switching
+  scenes, studio mode and transitions, showing or hiding a source, muting an audio source and its
+  volume, and a screenshot of the scene. Shards can follow its state: recording, streaming, the
+  active scene and the scenes, muted sources, recording time and stats. When OBS is closed it keeps
+  trying, and shards see it as not connected.
 
 ### Shards
 

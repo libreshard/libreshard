@@ -1,0 +1,91 @@
+{
+  "id": "obs",
+  "type": "connector",
+  "name": "OBS Studio",
+  "version": "1.0.0",
+  "author": "LibreShard",
+  "license": "Apache-2.0",
+  "description": "Controls OBS Studio 28 or newer through its WebSocket server (in OBS: Tools → WebSocket Server Settings): recording, streaming, scenes, sources and audio, with their state.",
+  "main": "connector.js",
+  "connect": ["ws://{host}:{port}"],
+  "settings": [
+    { "id": "host", "type": "host", "label": { "en": "Address", "es": "Dirección", "fr": "Adresse", "pt": "Endereço" }, "default": "127.0.0.1" },
+    { "id": "port", "type": "number", "label": { "en": "Port", "es": "Puerto", "fr": "Port", "pt": "Porta" }, "default": 4455, "min": 1, "max": 65535 },
+    { "id": "password", "type": "secret", "label": { "en": "Server password", "es": "Contraseña del servidor", "fr": "Mot de passe du serveur", "pt": "Senha do servidor" } }
+  ],
+  "actions": [
+    { "id": "record.toggle", "group": { "en": "Recording", "es": "Grabación", "fr": "Enregistrement", "pt": "Gravação" }, "label": { "en": "Start/stop recording", "es": "Grabar/parar", "fr": "Démarrer/arrêter l'enregistrement", "pt": "Iniciar/parar gravação" } },
+    { "id": "record.start", "group": { "en": "Recording", "es": "Grabación", "fr": "Enregistrement", "pt": "Gravação" }, "label": { "en": "Start recording", "es": "Empezar a grabar", "fr": "Démarrer l'enregistrement", "pt": "Iniciar gravação" } },
+    { "id": "record.stop", "group": { "en": "Recording", "es": "Grabación", "fr": "Enregistrement", "pt": "Gravação" }, "label": { "en": "Stop recording", "es": "Parar de grabar", "fr": "Arrêter l'enregistrement", "pt": "Parar gravação" } },
+    { "id": "record.pause.toggle", "group": { "en": "Recording", "es": "Grabación", "fr": "Enregistrement", "pt": "Gravação" }, "label": { "en": "Pause/resume recording", "es": "Pausar/seguir grabando", "fr": "Pause/reprise de l'enregistrement", "pt": "Pausar/retomar gravação" } },
+    { "id": "record.pause", "group": { "en": "Recording", "es": "Grabación", "fr": "Enregistrement", "pt": "Gravação" }, "label": { "en": "Pause recording", "es": "Pausar la grabación", "fr": "Mettre l'enregistrement en pause", "pt": "Pausar gravação" } },
+    { "id": "record.resume", "group": { "en": "Recording", "es": "Grabación", "fr": "Enregistrement", "pt": "Gravação" }, "label": { "en": "Resume recording", "es": "Seguir grabando", "fr": "Reprendre l'enregistrement", "pt": "Retomar gravação" } },
+
+    { "id": "stream.toggle", "group": { "en": "Streaming", "es": "Emisión", "fr": "Diffusion", "pt": "Transmissão" }, "label": { "en": "Start/stop streaming", "es": "Emitir/parar", "fr": "Démarrer/arrêter le stream", "pt": "Iniciar/parar transmissão" } },
+    { "id": "stream.start", "group": { "en": "Streaming", "es": "Emisión", "fr": "Diffusion", "pt": "Transmissão" }, "label": { "en": "Start streaming", "es": "Empezar a emitir", "fr": "Démarrer le stream", "pt": "Iniciar transmissão" } },
+    { "id": "stream.stop", "group": { "en": "Streaming", "es": "Emisión", "fr": "Diffusion", "pt": "Transmissão" }, "label": { "en": "Stop streaming", "es": "Parar de emitir", "fr": "Arrêter le stream", "pt": "Parar transmissão" } },
+
+    { "id": "virtualcam.toggle", "group": { "en": "Virtual camera", "es": "Cámara virtual", "fr": "Caméra virtuelle", "pt": "Câmera virtual" }, "label": { "en": "Start/stop virtual camera", "es": "Encender/apagar la cámara virtual", "fr": "Démarrer/arrêter la caméra virtuelle", "pt": "Ligar/desligar câmera virtual" } },
+    { "id": "virtualcam.start", "group": { "en": "Virtual camera", "es": "Cámara virtual", "fr": "Caméra virtuelle", "pt": "Câmera virtual" }, "label": { "en": "Start virtual camera", "es": "Encender la cámara virtual", "fr": "Démarrer la caméra virtuelle", "pt": "Ligar câmera virtual" } },
+    { "id": "virtualcam.stop", "group": { "en": "Virtual camera", "es": "Cámara virtual", "fr": "Caméra virtuelle", "pt": "Câmera virtual" }, "label": { "en": "Stop virtual camera", "es": "Apagar la cámara virtual", "fr": "Arrêter la caméra virtuelle", "pt": "Desligar câmera virtual" } },
+
+    { "id": "replay.toggle", "group": { "en": "Replay buffer", "es": "Búfer de repetición", "fr": "Tampon de relecture", "pt": "Buffer de replay" }, "label": { "en": "Start/stop replay buffer", "es": "Encender/apagar el búfer", "fr": "Démarrer/arrêter le tampon", "pt": "Iniciar/parar buffer" } },
+    { "id": "replay.start", "group": { "en": "Replay buffer", "es": "Búfer de repetición", "fr": "Tampon de relecture", "pt": "Buffer de replay" }, "label": { "en": "Start replay buffer", "es": "Encender el búfer", "fr": "Démarrer le tampon", "pt": "Iniciar buffer" } },
+    { "id": "replay.stop", "group": { "en": "Replay buffer", "es": "Búfer de repetición", "fr": "Tampon de relecture", "pt": "Buffer de replay" }, "label": { "en": "Stop replay buffer", "es": "Apagar el búfer", "fr": "Arrêter le tampon", "pt": "Parar buffer" } },
+    { "id": "replay.save", "group": { "en": "Replay buffer", "es": "Búfer de repetición", "fr": "Tampon de relecture", "pt": "Buffer de replay" }, "label": { "en": "Save replay", "es": "Guardar la repetición", "fr": "Enregistrer la relecture", "pt": "Salvar replay" } },
+
+    { "id": "scene", "kind": "value", "options": "scenes", "group": { "en": "Scenes", "es": "Escenas", "fr": "Scènes", "pt": "Cenas" }, "label": { "en": "Switch scene", "es": "Cambiar de escena", "fr": "Changer de scène", "pt": "Trocar de cena" } },
+    { "id": "preview-scene", "kind": "value", "options": "scenes", "group": { "en": "Scenes", "es": "Escenas", "fr": "Scènes", "pt": "Cenas" }, "label": { "en": "Preview scene (studio mode)", "es": "Escena de vista previa (modo estudio)", "fr": "Scène d'aperçu (mode studio)", "pt": "Cena de pré-visualização (modo estúdio)" } },
+    { "id": "studio-mode.toggle", "group": { "en": "Scenes", "es": "Escenas", "fr": "Scènes", "pt": "Cenas" }, "label": { "en": "Studio mode on/off", "es": "Modo estudio sí/no", "fr": "Mode studio oui/non", "pt": "Modo estúdio sim/não" } },
+    { "id": "studio-mode.transition", "group": { "en": "Scenes", "es": "Escenas", "fr": "Scènes", "pt": "Cenas" }, "label": { "en": "Transition to the preview", "es": "Pasar a la vista previa", "fr": "Transition vers l'aperçu", "pt": "Transição para a pré-visualização" } },
+    { "id": "transition", "kind": "value", "options": "transitions", "group": { "en": "Scenes", "es": "Escenas", "fr": "Scènes", "pt": "Cenas" }, "label": { "en": "Pick the transition", "es": "Elegir la transición", "fr": "Choisir la transition", "pt": "Escolher a transição" } },
+    { "id": "screenshot", "group": { "en": "Scenes", "es": "Escenas", "fr": "Scènes", "pt": "Cenas" }, "label": { "en": "Screenshot of the scene", "es": "Captura de la escena", "fr": "Capture de la scène", "pt": "Captura da cena" } },
+
+    { "id": "source.toggle", "group": { "en": "Sources", "es": "Fuentes", "fr": "Sources", "pt": "Fontes" }, "label": { "en": "Show/hide a source", "es": "Mostrar/ocultar una fuente", "fr": "Afficher/masquer une source", "pt": "Mostrar/ocultar uma fonte" },
+      "params": [
+        { "id": "scene", "from": "scenes", "label": { "en": "Scene", "es": "Escena", "fr": "Scène", "pt": "Cena" } },
+        { "id": "source", "from": "sources", "label": { "en": "Source", "es": "Fuente", "fr": "Source", "pt": "Fonte" } }
+      ] },
+    { "id": "source.show", "group": { "en": "Sources", "es": "Fuentes", "fr": "Sources", "pt": "Fontes" }, "label": { "en": "Show a source", "es": "Mostrar una fuente", "fr": "Afficher une source", "pt": "Mostrar uma fonte" },
+      "params": [
+        { "id": "scene", "from": "scenes", "label": { "en": "Scene", "es": "Escena", "fr": "Scène", "pt": "Cena" } },
+        { "id": "source", "from": "sources", "label": { "en": "Source", "es": "Fuente", "fr": "Source", "pt": "Fonte" } }
+      ] },
+    { "id": "source.hide", "group": { "en": "Sources", "es": "Fuentes", "fr": "Sources", "pt": "Fontes" }, "label": { "en": "Hide a source", "es": "Ocultar una fuente", "fr": "Masquer une source", "pt": "Ocultar uma fonte" },
+      "params": [
+        { "id": "scene", "from": "scenes", "label": { "en": "Scene", "es": "Escena", "fr": "Scène", "pt": "Cena" } },
+        { "id": "source", "from": "sources", "label": { "en": "Source", "es": "Fuente", "fr": "Source", "pt": "Fonte" } }
+      ] },
+
+    { "id": "input.mute.toggle", "group": { "en": "Audio", "es": "Audio", "fr": "Audio", "pt": "Áudio" }, "label": { "en": "Mute/unmute an audio source", "es": "Silenciar/activar un audio", "fr": "Couper/rétablir une source audio", "pt": "Silenciar/ativar um áudio" },
+      "params": [{ "id": "input", "from": "inputs", "label": { "en": "Audio source", "es": "Audio", "fr": "Source audio", "pt": "Áudio" } }] },
+    { "id": "input.mute", "group": { "en": "Audio", "es": "Audio", "fr": "Audio", "pt": "Áudio" }, "label": { "en": "Mute an audio source", "es": "Silenciar un audio", "fr": "Couper une source audio", "pt": "Silenciar um áudio" },
+      "params": [{ "id": "input", "from": "inputs", "label": { "en": "Audio source", "es": "Audio", "fr": "Source audio", "pt": "Áudio" } }] },
+    { "id": "input.unmute", "group": { "en": "Audio", "es": "Audio", "fr": "Audio", "pt": "Áudio" }, "label": { "en": "Unmute an audio source", "es": "Activar un audio", "fr": "Rétablir une source audio", "pt": "Ativar um áudio" },
+      "params": [{ "id": "input", "from": "inputs", "label": { "en": "Audio source", "es": "Audio", "fr": "Source audio", "pt": "Áudio" } }] },
+    { "id": "input.volume", "kind": "value", "min": 0, "max": 100, "step": 1, "group": { "en": "Audio", "es": "Audio", "fr": "Audio", "pt": "Áudio" }, "label": { "en": "Volume of an audio source", "es": "Volumen de un audio", "fr": "Volume d'une source audio", "pt": "Volume de um áudio" },
+      "params": [{ "id": "input", "from": "inputs", "label": { "en": "Audio source", "es": "Audio", "fr": "Source audio", "pt": "Áudio" } }] }
+  ],
+  "state": [
+    { "id": "recording", "type": "boolean", "label": { "en": "Recording", "es": "Grabando", "fr": "Enregistrement en cours", "pt": "Gravando" } },
+    { "id": "record.paused", "type": "boolean", "label": { "en": "Recording paused", "es": "Grabación en pausa", "fr": "Enregistrement en pause", "pt": "Gravação pausada" } },
+    { "id": "record.time", "type": "string", "label": { "en": "Recording time", "es": "Tiempo de grabación", "fr": "Durée d'enregistrement", "pt": "Tempo de gravação" } },
+    { "id": "streaming", "type": "boolean", "label": { "en": "Streaming", "es": "Emitiendo", "fr": "Diffusion en cours", "pt": "Transmitindo" } },
+    { "id": "stream.time", "type": "string", "label": { "en": "Streaming time", "es": "Tiempo de emisión", "fr": "Durée de diffusion", "pt": "Tempo de transmissão" } },
+    { "id": "virtualcam", "type": "boolean", "label": { "en": "Virtual camera on", "es": "Cámara virtual encendida", "fr": "Caméra virtuelle active", "pt": "Câmera virtual ligada" } },
+    { "id": "replay", "type": "boolean", "label": { "en": "Replay buffer on", "es": "Búfer de repetición encendido", "fr": "Tampon de relecture actif", "pt": "Buffer de replay ligado" } },
+    { "id": "scene", "type": "string", "label": { "en": "Active scene", "es": "Escena activa", "fr": "Scène active", "pt": "Cena ativa" } },
+    { "id": "preview-scene", "type": "string", "label": { "en": "Preview scene", "es": "Escena de vista previa", "fr": "Scène d'aperçu", "pt": "Cena de pré-visualização" } },
+    { "id": "scenes", "type": "list", "label": { "en": "Scenes", "es": "Escenas", "fr": "Scènes", "pt": "Cenas" } },
+    { "id": "studio-mode", "type": "boolean", "label": { "en": "Studio mode", "es": "Modo estudio", "fr": "Mode studio", "pt": "Modo estúdio" } },
+    { "id": "transition", "type": "string", "label": { "en": "Transition", "es": "Transición", "fr": "Transition", "pt": "Transição" } },
+    { "id": "transitions", "type": "list", "label": { "en": "Transitions", "es": "Transiciones", "fr": "Transitions", "pt": "Transições" } },
+    { "id": "sources", "type": "list", "label": { "en": "Sources", "es": "Fuentes", "fr": "Sources", "pt": "Fontes" } },
+    { "id": "inputs", "type": "list", "label": { "en": "Audio sources", "es": "Audios", "fr": "Sources audio", "pt": "Áudios" } },
+    { "id": "muted", "type": "list", "label": { "en": "Muted audio sources", "es": "Audios silenciados", "fr": "Sources audio coupées", "pt": "Áudios silenciados" } },
+    { "id": "stats.fps", "type": "number", "label": { "en": "Frames per second", "es": "Fotogramas por segundo", "fr": "Images par seconde", "pt": "Quadros por segundo" } },
+    { "id": "stats.cpu", "type": "number", "label": { "en": "OBS CPU use (%)", "es": "CPU de OBS (%)", "fr": "Processeur utilisé par OBS (%)", "pt": "CPU do OBS (%)" } },
+    { "id": "stats.render-skipped", "type": "number", "label": { "en": "Frames missed while rendering", "es": "Fotogramas perdidos al renderizar", "fr": "Images manquées au rendu", "pt": "Quadros perdidos na renderização" } },
+    { "id": "stats.output-skipped", "type": "number", "label": { "en": "Frames skipped while encoding", "es": "Fotogramas saltados al codificar", "fr": "Images sautées à l'encodage", "pt": "Quadros pulados na codificação" } }
+  ]
+}

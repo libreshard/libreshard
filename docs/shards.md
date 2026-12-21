@@ -473,6 +473,44 @@ Shard.onState((v) => light(v.connectors.obs.recording));
 - Older versions ignore `permissions.connectors` and reject connector defaults and `options`: set
   `minAppVersion` to `"0.8.0"`.
 
+### The OBS Studio connector
+
+LibreShard comes with an OBS Studio connector, id `obs` (OBS 28 or newer, through its WebSocket
+server). It starts off: the user turns it on in **Connectors** and copies the server password from
+OBS (Tools → WebSocket Server Settings).
+
+| Actions | Notes |
+|---|---|
+| `record.toggle`, `record.start`, `record.stop` | |
+| `record.pause.toggle`, `record.pause`, `record.resume` | |
+| `stream.toggle`, `stream.start`, `stream.stop` | |
+| `virtualcam.toggle`, `virtualcam.start`, `virtualcam.stop` | |
+| `replay.toggle`, `replay.start`, `replay.stop`, `replay.save` | The replay buffer must be enabled in OBS's output settings |
+| `scene` | `value` with `options`: a scene name |
+| `preview-scene` | `value` with `options`: a scene name; only in studio mode |
+| `studio-mode.toggle`, `studio-mode.transition` | |
+| `transition` | `value` with `options`: a transition name |
+| `screenshot` | The program scene, saved in OBS's recording folder |
+| `source.toggle`, `source.show`, `source.hide` | The scene and the source are picked on the PC |
+| `input.mute.toggle`, `input.mute`, `input.unmute` | The audio source is picked on the PC |
+| `input.volume` | `value`, 0–100 like OBS's own volume slider; the audio source is picked on the PC |
+
+Its state, in `connectors.obs` (use brackets for the names with a dot: `obs['record.paused']`):
+
+| Key | Type | |
+|---|---|---|
+| `recording`, `record.paused`, `streaming`, `virtualcam`, `replay`, `studio-mode` | boolean | |
+| `record.time`, `stream.time` | string | `"01:02:03"`, only while it runs |
+| `scene`, `preview-scene`, `transition` | string | `preview-scene` only in studio mode |
+| `scenes` | list | Top first, as OBS shows them |
+| `transitions`, `sources` | list | |
+| `inputs` | list | The sources with audio |
+| `muted` | list | The audio sources muted now |
+| `stats.fps`, `stats.cpu`, `stats.render-skipped`, `stats.output-skipped` | number | Every 2 seconds |
+
+While OBS is closed or unreachable, `connectorStatus.obs` is `disconnected` (or `error` with a wrong
+password) and the state is `{}`.
+
 ## What a shard can't do
 
 Every shard file is served with this Content Security Policy:
