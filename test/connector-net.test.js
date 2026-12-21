@@ -26,20 +26,24 @@ test('targets are the manifest destinations with the settings filled in; unset h
 });
 
 test('a declared destination answers; set-cookie never reaches the connector', async () => {
+  // What the server received is recorded here, not echoed back
+  let got = null;
   const srv = await server((req, res) => {
     let body = '';
     req.on('data', (c) => { body += c; });
     req.on('end', () => {
+      got = { method: req.method, url: req.url, token: req.headers['x-token'], body };
       res.setHeader('set-cookie', 'a=b');
-      res.setHeader('x-echo', req.headers['x-token'] || '');
-      res.end(`${req.method} ${req.url} ${body}`);
+      res.setHeader('content-type', 'text/plain');
+      res.end('answer');
     });
   });
   try {
     const r = await request(`http://127.0.0.1:${srv.port}/api?q=1`, { method: 'post', headers: { 'X-Token': 'abc' }, body: 'hi' }, { targets: local(srv.port) });
     assert.equal(r.status, 200);
-    assert.equal(r.body, 'POST /api?q=1 hi');
-    assert.equal(r.headers['x-echo'], 'abc');
+    assert.equal(r.body, 'answer');
+    assert.deepEqual(got, { method: 'POST', url: '/api?q=1', token: 'abc', body: 'hi' });
+    assert.equal(r.headers['content-type'], 'text/plain');
     assert.equal(r.headers['set-cookie'], undefined);
   } finally { await srv.close(); }
 });

@@ -15,6 +15,8 @@ async function waitFor(cond, ms = 3000) {
     await sleep(5);
   }
 }
+// Waits until the newest page said hello and got its settings (a fixed sleep raced on slow CI)
+const ready = (t) => waitFor(() => t.pages.length > 0 && t.pages.at(-1).sent.some((m) => m.type === 'settings'));
 const FAST = { helloMs: 200, pingEveryMs: 40, pingTimeoutMs: 40, actionMs: 100, healthyMs: 10000, backoffMs: [20], maxFailures: 3, stateEveryMs: 10 };
 
 const { manifest } = validateConnector({
@@ -79,7 +81,7 @@ test('a connector starts, gets its settings on hello and runs', async () => {
   const t = setup();
   t.host.sync();
   assert.equal(t.host.status('obs').status, 'starting');
-  await sleep(5);
+  await ready(t);
   assert.equal(t.host.status('obs').status, 'running');
   assert.deepEqual(t.pages[0].sent[0], { type: 'settings', values: { host: '127.0.0.1', password: 'pw' } });
   t.pages[0].onMessage({ type: 'status', status: 'connected', message: 'OBS 31' });
@@ -102,16 +104,17 @@ test('state: only declared keys of their type, merged and sent at most every few
   const sent = [];
   t.host.on('state', (_id, s) => sent.push(s));
   t.host.sync();
-  await sleep(5);
+  await ready(t);
   const page = t.pages[0];
   page.onMessage({ type: 'state', values: { recording: true, scene: 'Game' } });
   page.onMessage({ type: 'state', values: { scenes: ['Game', 'Chat'], ghost: 1, scene: 5, recording: 'yes' } });
   page.onMessage({ type: 'state', values: { scenes: ['a', 2] } });
-  await sleep(30);
+  await waitFor(() => sent.length >= 1);
+  await sleep(20);
   assert.equal(sent.length, 1, 'merged into one');
   assert.deepEqual(sent[0], { recording: true, scene: 'Game', scenes: ['Game', 'Chat'] });
   page.onMessage({ type: 'state', values: { scene: null, inputs: ['x'.repeat(70 * 1024)] } });
-  await sleep(30);
+  await waitFor(() => sent.length >= 2);
   assert.deepEqual(t.host.state('obs'), { recording: true, scenes: ['Game', 'Chat'] }, 'null removes; a value over 64 KB is ignored');
   assert.ok(t.host.logs('obs').some((l) => /ghost/.test(l.text)), 'the ignored keys are in its log');
   page.onMessage({ type: 'state', values: [1, 2] });
@@ -124,7 +127,7 @@ test('actions: checked against the manifest and the published lists, answered or
   const t = setup({ host: { isPaused: () => paused } });
   assert.deepEqual(await t.host.invoke('obs', 'record.toggle'), { ok: false, reason: 'notRunning' });
   t.host.sync();
-  await sleep(5);
+  await ready(t);
   const page = t.pages[0];
   page.onMessage({ type: 'state', values: { scenes: ['Game', 'Chat'], inputs: ['Mic'] } });
   const answer = (ok, error) => {
@@ -184,7 +187,7 @@ test('a page that never says hello counts as a failure; one that answers pings k
 
   const ok = setup();
   ok.host.sync();
-  await sleep(200);
+  await waitFor(() => ok.pages[0] && ok.pages[0].sent.filter((m) => m.type === 'ping').length >= 2);
   assert.equal(ok.pages.length, 1);
   assert.equal(ok.host.status('obs').status, 'running');
   assert.ok(ok.pages[0].sent.filter((m) => m.type === 'ping').length >= 2);
@@ -194,7 +197,7 @@ test('a page that never says hello counts as a failure; one that answers pings k
 test('a crash restarts the connector, failing what it was answering', async () => {
   const t = setup();
   t.host.sync();
-  await sleep(5);
+  await ready(t);
   const p = t.host.invoke('obs', 'record.toggle');
   t.pages[0].onGone('crashed');
   assert.deepEqual(await p, { ok: false, reason: 'notRunning' });
@@ -208,14 +211,14 @@ test('a crash restarts the connector, failing what it was answering', async () =
 test('sync stops disabled connectors and forgets uninstalled ones', async () => {
   const t = setup();
   t.host.sync();
-  await sleep(5);
+  await ready(t);
   t.store.entries[0] = { ...t.store.entries[0], enabled: false };
   t.host.sync();
   assert.equal(t.pages[0].closed, 'close');
   assert.equal(t.host.status('obs').status, 'disabled');
   t.store.entries[0] = { ...t.store.entries[0], enabled: true };
   t.host.sync();
-  await sleep(5);
+  await ready(t);
   assert.equal(t.host.status('obs').status, 'running');
   t.store.entries = [];
   t.host.sync();
@@ -235,14 +238,14 @@ test('fetch and store messages go through the broker and the store, and are answ
   };
   const t = setup({ host: { netImpl } });
   t.host.sync();
-  await sleep(5);
+  await ready(t);
   const page = t.pages[0];
   page.onMessage({ type: 'fetch', req: 7, url: 'http://127.0.0.1:8080/x', init: { method: 'GET' } });
   page.onMessage({ type: 'fetch', req: 8, url: 'http://bad/' });
   page.onMessage({ type: 'store.set', req: 9, value: { a: 1 } });
   page.onMessage({ type: 'store.get', req: 10 });
   page.onMessage({ type: 'store.set', req: 11, value: 'x'.repeat(100) });
-  await sleep(5);
+  await waitFor(() => [7, 8, 9, 10, 11].every((req) => page.sent.some((m) => m.req === req)));
   const results = Object.fromEntries(page.sent.filter((m) => m.req >= 7).map((m) => [m.req, m]));
   assert.equal(results[7].response.body, 'hi');
   assert.deepEqual(calls[0].targets.map((x) => `${x.scheme}://${x.host}:${x.port}`), ['ws://127.0.0.1:4455', 'http://127.0.0.1:8080']);
@@ -270,7 +273,7 @@ test('sockets: opened through the broker, events passed on, limited and closed w
   };
   const t = setup({ host: { netImpl, limits: { sockets: 2 } } });
   t.host.sync();
-  await sleep(5);
+  await ready(t);
   const page = t.pages[0];
   const events = () => page.sent.filter((m) => m.type === 'ws.event');
   page.onMessage({ type: 'ws.open', sock: 1, url: 'ws://127.0.0.1:4455' });
@@ -292,7 +295,7 @@ test('sockets: opened through the broker, events passed on, limited and closed w
   assert.equal(made.length, 2, 'at most two at a time here');
   assert.match(events().find((e) => e.sock === 4 && e.event === 'error').message, /At most 2/);
   page.onMessage({ type: 'ws.close', sock: 1 });
-  await sleep(5);
+  await waitFor(() => events().some((e) => e.sock === 1 && e.event === 'close'));
   assert.deepEqual(events().at(-1), { type: 'ws.event', sock: 1, event: 'close', code: 1000, reason: 'bye' });
   t.host.stop('obs');
   assert.equal(made[1].terminated, true, 'the page going closes its sockets');
@@ -301,7 +304,7 @@ test('sockets: opened through the broker, events passed on, limited and closed w
 test('a page that floods has its extra messages dropped', async () => {
   const t = setup({ host: { limits: { messagesPerSecond: 20 } } });
   t.host.sync();
-  await sleep(5);
+  await ready(t);
   for (let i = 0; i < 50; i++) t.pages[0].onMessage({ type: 'log', text: `line ${i}` });
   const logs = t.host.logs('obs');
   assert.ok(logs.length < 25);
