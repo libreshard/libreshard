@@ -68,13 +68,15 @@ test('as a binding: approved by what it sends, and the tablet only learns its na
 // A local server: each test says what it answers for each path, and every request is kept
 async function withHttp(routes, fn) {
   const seen = [];
+  // A Map, so a path like /constructor can't reach the object's own methods
+  const table = new Map(Object.entries(routes));
   const server = http.createServer((req, res) => {
     let body = '';
     req.on('data', (c) => { body += c; });
     req.on('end', () => {
       seen.push({ method: req.method, url: req.url, headers: req.headers, body });
-      const route = routes[req.url.split('?')[0]];
-      if (!route) { res.writeHead(404); res.end(); return; }
+      const route = table.get(req.url.split('?')[0]);
+      if (typeof route !== 'function') { res.writeHead(404); res.end(); return; }
       route(req, res, server.address().port);
     });
   });
