@@ -110,6 +110,7 @@ function renderChrome() {
   $('devCount').textContent = state.devices.length || '';
   const attention = state.shards.filter(isPending).length + state.rejected.length;
   $('shardWarn').textContent = attention || '';
+  $('connectorWarn').textContent = state.connectors.filter((c) => c.enabled && CONNECTOR_TROUBLE.includes(c.run.status)).length + state.connectorsRejected.length || '';
 
   for (const b of document.querySelectorAll('.tab')) b.setAttribute('aria-selected', String(b.dataset.tab === tab));
   for (const p of document.querySelectorAll('.panel')) p.hidden = p.id !== 'tab-' + tab;
@@ -473,6 +474,7 @@ async function install(kind) {
 function closeModal() { $('modal').hidden = true; }
 
 function review(data, mode) {
+  if (data.kind === 'connector') { reviewConnector(data); return; }
   const m = data.manifest;
   const isNew = (k) => (data.newKeys || data.update?.addedKeys || []).includes(k);
   const keyChip = (k, danger) => h('span', { class: 'key' + (danger ? ' danger' : '') + (isNew(k) && mode !== 'view' ? ' new' : '') }, k);
@@ -576,30 +578,33 @@ document.addEventListener('keydown', (e) => {
 
 /* ---------- Shard settings (declared in its manifest) ---------- */
 
+// One setting's field, writing into `values` (shard settings, and the same types in connectors)
+function shardField(item, values) {
+  const id = 'shard-set-' + item.id;
+  const set = (v) => { values[item.id] = v; };
+  if (item.type === 'toggle') {
+    return h('div', { class: 'setting' },
+      h('div', { class: 'grow' }, h('label', { for: id }, item.label)),
+      h('label', { class: 'switch' }, h('input', { type: 'checkbox', id, checked: !!values[item.id], onchange: (e) => set(e.target.checked) }), h('span')));
+  }
+  let input;
+  if (item.type === 'select') {
+    input = h('select', { id, onchange: (e) => set(e.target.value) },
+      item.options.map((o) => h('option', { value: o.value, selected: values[item.id] === o.value }, o.label)));
+  } else if (item.type === 'number') {
+    input = h('input', { id, type: 'number', class: 'port', value: String(values[item.id]), min: item.min, max: item.max, step: item.step,
+      onchange: (e) => set(Number(e.target.value)) });
+  } else if (item.type === 'color') {
+    input = h('input', { id, type: 'color', value: values[item.id], onchange: (e) => set(e.target.value) });
+  } else {
+    input = h('input', { id, type: 'text', class: 'grow-input', value: values[item.id], maxlength: String(item.maxLength), oninput: (e) => set(e.target.value) });
+  }
+  return h('div', { class: 'setting' }, h('div', { class: 'grow' }, h('label', { for: id }, item.label)), input);
+}
+
 function settingsEditor(shard) {
   const values = { ...shard.settings };
-  const field = (item) => {
-    const id = 'shard-set-' + item.id;
-    const set = (v) => { values[item.id] = v; };
-    if (item.type === 'toggle') {
-      return h('div', { class: 'setting' },
-        h('div', { class: 'grow' }, h('label', { for: id }, item.label)),
-        h('label', { class: 'switch' }, h('input', { type: 'checkbox', id, checked: !!values[item.id], onchange: (e) => set(e.target.checked) }), h('span')));
-    }
-    let input;
-    if (item.type === 'select') {
-      input = h('select', { id, onchange: (e) => set(e.target.value) },
-        item.options.map((o) => h('option', { value: o.value, selected: values[item.id] === o.value }, o.label)));
-    } else if (item.type === 'number') {
-      input = h('input', { id, type: 'number', class: 'port', value: String(values[item.id]), min: item.min, max: item.max, step: item.step,
-        onchange: (e) => set(Number(e.target.value)) });
-    } else if (item.type === 'color') {
-      input = h('input', { id, type: 'color', value: values[item.id], onchange: (e) => set(e.target.value) });
-    } else {
-      input = h('input', { id, type: 'text', class: 'grow-input', value: values[item.id], maxlength: String(item.maxLength), oninput: (e) => set(e.target.value) });
-    }
-    return h('div', { class: 'setting' }, h('div', { class: 'grow' }, h('label', { for: id }, item.label)), input);
-  };
+  const field = (item) => shardField(item, values);
   const save = async () => {
     const r = await call(api.setShardSettings, shard.id, values);
     if (r && r.ok) { closeModal(); toast(t('shardSettings.saved', { name: shard.name || shard.id })); }
@@ -619,6 +624,245 @@ function settingsEditor(shard) {
       h('button', { class: 'btn primary', onclick: save }, t('action.save'))));
   $('modal').hidden = false;
   $('modal').onclick = (e) => { if (e.target === $('modal')) closeModal(); };
+}
+
+/* ---------- Connectors: programs that talk to other apps (OBS…) for the shards ---------- */
+
+// Their status in the PC window: what the host says, or the page's own (connected, error…)
+const CONNECTOR_TROUBLE = ['crashed', 'error'];
+const connectorBadge = (run) => {
+  const status = run && run.status ? run.status : 'stopped';
+  const cls = CONNECTOR_TROUBLE.includes(status) ? ' danger' : status === 'restarting' || status === 'disconnected' ? ' warn' : status === 'disabled' || status === 'stopped' ? ' off' : '';
+  return h('span', { class: 'badge' + cls }, t('connectors.status.' + status));
+};
+// Why LibreShard stopped or restarted a connector; other messages are the connector's own
+const runMessage = (run) => (run.status === 'restarting' || run.status === 'crashed'
+  ? (run.message === 'hung' || run.message === 'noStart' ? t('connectors.why.' + run.message) : t('connectors.why.other', { reason: run.message }))
+  : run.message);
+// Where a connector may connect, grouped by kind of place: this PC, the user's network, an address
+// set on the PC, or the internet (shown apart). With `values`, the settings fill in the {placeholders}.
+const destText = (d, values) => d.text.replace(/\{(\w+)\}/g, (m, id) => (values && values[id] !== undefined && values[id] !== '' ? String(values[id]) : m));
+function destinations(m, values) {
+  const kinds = ['local', 'lan', 'user', 'internet'];
+  return kinds.filter((k) => m.connect.some((d) => d.kind === k)).map((k) => h('div', { class: k === 'internet' ? 'warnbox warn' : null },
+    h('div', { class: 'hint small' }, t('connectors.dest.' + k)),
+    h('div', { class: 'keys' }, m.connect.filter((d) => d.kind === k).map((d) => h('span', { class: 'key' }, destText(d, values))))));
+}
+
+function renderConnectors() {
+  const p = $('tab-connectors');
+  const iconBtn = (icon, label, onclick, small) => h('button', { class: 'btn with-ico' + (small ? ' small' : ''), onclick }, svgIcon(icon), label);
+  const rejected = state.connectorsRejected.map((r) => h('div', { class: 'item attention' },
+    h('div', { class: 'name' }, r.folder),
+    h('ul', { class: 'error-list' }, r.errors.map((e) => h('li', null, e))),
+    h('div', { class: 'actions' }, h('button', { class: 'btn small', onclick: () => api.openPath('connector', r.root) }, t('shards.openFolder')))));
+  fill(p,
+    h('p', null, t('connectors.intro')),
+    h('div', { class: 'group' },
+      h('div', { class: 'group-label' }, t('connectors.installGroup')),
+      h('div', { class: 'row' },
+        iconBtn('file', t('shards.installZip'), () => install('zip')),
+        iconBtn('link', t('shards.installUrl'), installFromUrl),
+        iconBtn('folderOpen', t('connectors.openFolder'), () => api.openPath('connectors'), true)),
+      h('p', { class: 'hint small' }, t('connectors.installHint'))),
+    h('h2', null, t('connectors.installed')),
+    state.connectors.length ? h('div', { class: 'list' }, state.connectors.map(connectorCard)) : h('div', { class: 'empty' }, t('connectors.none')),
+    rejected.length ? h('h2', null, t('shards.rejected')) : null,
+    rejected.length ? h('div', { class: 'list' }, rejected) : null);
+}
+
+function connectorCard(c) {
+  const trouble = c.enabled && CONNECTOR_TROUBLE.includes(c.run.status);
+  return h('div', { class: 'item' + (trouble ? ' attention' : '') + (c.enabled ? '' : ' off') },
+    h('div', { class: 'item-head' },
+      h('div', { class: 'ico' }, iconText(c)),
+      h('div', { class: 'grow' },
+        h('div', null,
+          h('span', { class: 'name' }, c.name),
+          h('span', { class: 'badge' }, c.bundled ? t('shards.bundled') : t('shards.userInstalled')),
+          connectorBadge(c.run)),
+        h('div', { class: 'meta' }, [
+          c.version ? 'v' + c.version : null,
+          c.author ? t('shards.by', { author: c.author }) : null,
+          c.manifest.actions.length ? t('shards.actionCount', { count: c.manifest.actions.length }) : null,
+          c.license ? t('shards.license', { license: c.license }) : null,
+          c.source && c.source.kind === 'url' ? t('shards.from', { host: c.source.host }) : null,
+        ].filter(Boolean).join(' · ')))),
+    c.description ? h('div', { class: 'desc' }, c.description) : null,
+    c.run.message ? h('div', { class: 'hint small' }, runMessage(c.run)) : null,
+    h('div', { class: 'actions' },
+      h('button', { class: 'btn small', onclick: () => connectorDetails(c.id) }, t('connectors.details')),
+      c.manifest.settings.length ? h('button', { class: 'btn small', onclick: () => connectorSettings(c) }, t('shards.settings')) : null,
+      h('button', { class: 'btn small', onclick: () => call(api.setConnectorEnabled, c.id, !c.enabled) }, c.enabled ? t('shards.disable') : t('shards.enable')),
+      c.enabled ? h('button', { class: 'btn small', onclick: () => call(api.restartConnector, c.id) }, t('connectors.restart')) : null,
+      c.bundled ? null : h('button', { class: 'btn danger small', onclick: () => call(api.uninstallConnector, c.id) }, t('shards.uninstall'))));
+}
+
+// The install review of a connector: who made it, where it connects, what it does and publishes,
+// and which secrets it keeps
+function reviewConnector(data) {
+  const m = data.manifest;
+  const u = data.update;
+  const secrets = m.settings.filter((s) => s.type === 'secret');
+  const isNewAction = (id) => !!u && u.addedActions.includes(id);
+  const cancel = () => { api.cancelInstall(data.id); closeModal(); };
+  const confirm = async () => {
+    const r = await call(api.confirmInstall, data.id);
+    if (r && r.ok) {
+      closeModal();
+      toast(t('connectors.installedToast', { name: m.name || m.id }));
+      tab = 'connectors';
+      render();
+    }
+  };
+  fill($('dialog'),
+    h('div', { class: 'label' }, u ? t('connectors.updateTitle') : t('connectors.installTitle')),
+    h('div', { class: 'item-head' },
+      h('div', { class: 'ico' }, iconText(m)),
+      h('div', { class: 'grow' },
+        h('h3', null, m.name || m.id),
+        h('div', { class: 'meta' }, [m.version ? 'v' + m.version : null, m.author ? t('shards.by', { author: m.author }) : null, m.id].filter(Boolean).join(' · ')))),
+    m.description ? h('div', { class: 'desc' }, m.description) : null,
+    data.source && data.source.kind === 'url' ? h('div', { class: 'hint small' }, t('review.source', { host: data.source.host })) : null,
+    h('div', { class: 'warnbox info' }, t('connectors.reviewIntro')),
+    u ? h('div', { class: 'warnbox warn' },
+      t('review.updateFrom', { from: u.fromVersion || '?', to: m.version || '?' }),
+      u.addedConnect.length ? h('div', null, t('connectors.addedConnect', { list: u.addedConnect.join(', ') })) : null,
+      u.addedActions.length ? h('div', null, t('connectors.addedActions', { count: u.addedActions.length })) : null,
+      u.addedState.length ? h('div', null, t('connectors.addedState', { count: u.addedState.length })) : null,
+      u.addedSecrets.length ? h('div', null, t('connectors.addedSecrets', { count: u.addedSecrets.length })) : null) : null,
+    h('div', { class: 'section' },
+      h('div', { class: 'label' }, t('connectors.connects')),
+      m.connect.length ? destinations(m) : h('div', { class: 'hint small' }, t('connectors.noConnect'))),
+    m.actions.length ? h('div', { class: 'section' },
+      h('div', { class: 'label' }, t('review.actions', { count: m.actions.length })),
+      h('div', { class: 'keys' }, m.actions.map((a) => h('span', { class: 'key text' + (isNewAction(a.id) ? ' new' : '') }, a.group ? a.group + ' · ' + a.label : a.label)))) : null,
+    m.state.length ? h('div', { class: 'section' },
+      h('div', { class: 'label' }, t('connectors.publishes')),
+      h('div', { class: 'hint small' }, t('connectors.publishesHint')),
+      h('div', { class: 'keys' }, m.state.map((s) => h('span', { class: 'key text' + (u && u.addedState.includes(s.id) ? ' new' : '') }, s.label)))) : null,
+    secrets.length ? h('div', { class: 'section' },
+      h('div', { class: 'label' }, t('connectors.secrets')),
+      h('div', { class: 'keys' }, secrets.map((s) => h('span', { class: 'key text' }, s.label))),
+      h('div', { class: 'hint small' }, t(data.plainSecrets ? 'connectors.secretsPlain' : 'connectors.secretsHint'))) : null,
+    h('div', { class: 'section' },
+      h('div', { class: 'label' }, t('review.license')),
+      h('div', null, m.license || t('shards.noLicense'))),
+    data.size ? h('div', { class: 'hint small' }, t('review.size', { files: data.size.files, size: fmtSize(data.size.bytes) })) : null,
+    h('div', { class: 'buttons' },
+      h('button', { class: 'btn', onclick: cancel }, t('action.cancel')),
+      h('button', { class: 'btn primary', onclick: confirm }, u ? t('review.update') : t('review.install'))));
+  $('modal').hidden = false;
+  $('modal').onclick = (e) => { if (e.target === $('modal')) cancel(); };
+}
+
+// A connector's settings: the shard fields, plus addresses and secrets. A secret is never shown
+// again: leaving it empty keeps it, "Remove" deletes it.
+function connectorSettings(c) {
+  const values = { ...c.settings.values };
+  const secrets = {};
+  const field = (item) => {
+    const id = 'conn-set-' + item.id;
+    if (item.type === 'secret') {
+      const isSet = c.settings.secrets[item.id];
+      const input = h('input', { id, type: 'password', class: 'grow-input', autocomplete: 'off', spellcheck: 'false', maxlength: '500',
+        placeholder: isSet ? t('connectors.secretKept') : t('connectors.secretEmpty'), oninput: (e) => { if (e.target.value) secrets[item.id] = e.target.value; else delete secrets[item.id]; } });
+      const remove = isSet ? h('button', { class: 'btn small', type: 'button', onclick: () => { secrets[item.id] = ''; input.value = ''; input.placeholder = t('connectors.secretRemoved'); } }, t('connectors.secretRemove')) : null;
+      return h('div', { class: 'setting' }, h('div', { class: 'grow' }, h('label', { for: id }, item.label)), input, remove);
+    }
+    if (item.type === 'host') {
+      return h('div', { class: 'setting' }, h('div', { class: 'grow' }, h('label', { for: id }, item.label), h('div', { class: 'hint small' }, t('connectors.hostHint'))),
+        h('input', { id, type: 'text', class: 'grow-input', value: values[item.id], spellcheck: 'false', placeholder: '127.0.0.1', oninput: (e) => { values[item.id] = e.target.value.trim(); } }));
+    }
+    return shardField(item, values);
+  };
+  const save = async () => {
+    const r = await call(api.setConnectorSettings, c.id, { ...values, ...secrets });
+    if (r && r.ok) { closeModal(); toast(t('shardSettings.saved', { name: c.name })); }
+  };
+  const reset = async () => {
+    const r = await call(api.resetConnectorSettings, c.id);
+    if (r && r.ok) { closeModal(); toast(t('shardSettings.restored', { name: c.name })); }
+  };
+  const hasSecrets = c.manifest.settings.some((s) => s.type === 'secret');
+  fill($('dialog'),
+    h('div', { class: 'label' }, t('connectors.settingsTitle')),
+    h('h3', null, c.name),
+    h('div', null, c.manifest.settings.map(field)),
+    h('div', { class: 'hint small' }, t('connectors.settingsHint')),
+    hasSecrets ? h('div', { class: 'hint small' }, t(state.secretsPlain ? 'connectors.secretsPlain' : 'connectors.secretsHint')) : null,
+    h('div', { class: 'buttons' },
+      h('button', { class: 'btn', onclick: reset }, t('shardSettings.restore')),
+      h('button', { class: 'btn', onclick: closeModal }, t('action.cancel')),
+      h('button', { class: 'btn primary', onclick: save }, t('action.save'))));
+  $('modal').hidden = false;
+  $('modal').onclick = (e) => { if (e.target === $('modal')) closeModal(); };
+}
+
+// Details: status, destinations, what it publishes right now, its actions (with "Try") and its log.
+// Refreshed every second while open.
+let detailsTimer = null;
+function connectorDetails(id) {
+  clearInterval(detailsTimer);
+  const picks = {}; // action id → { value, params } chosen for "Try"
+  let last = null;
+  const draw = () => {
+    const c = state.connectors.find((x) => x.id === id);
+    if (!c || !last) return;
+    const m = c.manifest;
+    const fmtValue = (v) => (Array.isArray(v) ? v.join(', ') : typeof v === 'boolean' ? (v ? t('connectors.yes') : t('connectors.no')) : String(v));
+    const tryRow = (a) => {
+      const pick = picks[a.id] || (picks[a.id] = { params: {} });
+      const list = (name) => (Array.isArray(last.state[name]) ? last.state[name] : []);
+      const select = (options, current, onchange) => h('select', { onchange }, h('option', { value: '' }, '—'), options.map((o) => h('option', { value: o, selected: o === current }, o)));
+      const inputs = [];
+      if (a.kind === 'value' && a.options) inputs.push(select(list(a.options), pick.value, (e) => { pick.value = e.target.value || undefined; }));
+      else if (a.kind === 'value') inputs.push(h('input', { type: 'number', class: 'port', min: a.min, max: a.max, step: a.step, value: pick.value === undefined ? '' : String(pick.value), onchange: (e) => { pick.value = e.target.value === '' ? undefined : Number(e.target.value); } }));
+      for (const p of a.params || []) inputs.push(h('label', { class: 'hint small' }, p.label + ' ', select(list(p.from), pick.params[p.id], (e) => { if (e.target.value) pick.params[p.id] = e.target.value; else delete pick.params[p.id]; })));
+      const run = async () => {
+        const r = await api.tryConnector(id, a.id, { value: pick.value, params: pick.params });
+        if (r && r.ok) toast(t('connectors.tryOk', { action: a.label }));
+        else toast(t('connectors.tryFailed', { action: a.label, reason: r && r.error ? r.error : t('connectors.reason.' + (r && r.reason ? r.reason : 'failed')) }), true);
+      };
+      return h('div', { class: 'action-review' }, h('span', null, a.group ? a.group + ' · ' + a.label : a.label), inputs,
+        h('button', { class: 'btn small', disabled: !c.enabled || state.paused, onclick: run }, t('connectors.try')));
+    };
+    const stateRows = m.state.filter((s) => s.id in last.state).map((s) => h('div', { class: 'setting' },
+      h('div', { class: 'grow' }, s.label, ' ', h('span', { class: 'hint small' }, s.id)), h('div', null, fmtValue(last.state[s.id]))));
+    // The open "Try" fields are kept: only redraw what isn't being edited
+    const typing = document.activeElement && document.activeElement.closest && document.activeElement.closest('#dialog') && document.activeElement.matches('input, select');
+    if (typing) return;
+    fill($('dialog'),
+      h('div', { class: 'label' }, t('connectors.details')),
+      h('div', { class: 'item-head' },
+        h('div', { class: 'ico' }, iconText(c)),
+        h('div', { class: 'grow' }, h('h3', null, c.name), h('div', { class: 'meta' }, [c.version ? 'v' + c.version : null, c.id].filter(Boolean).join(' · '))),
+        connectorBadge(last.run)),
+      last.run.message ? h('div', { class: 'hint small' }, runMessage(last.run)) : null,
+      h('div', { class: 'section' }, h('div', { class: 'label' }, t('connectors.connects')), m.connect.length ? destinations(m, c.settings.values) : h('div', { class: 'hint small' }, t('connectors.noConnect'))),
+      m.state.length ? h('div', { class: 'section' }, h('div', { class: 'label' }, t('connectors.stateNow')),
+        stateRows.length ? stateRows : h('div', { class: 'hint small' }, t('connectors.noState'))) : null,
+      m.actions.length ? h('div', { class: 'section' }, h('div', { class: 'label' }, t('review.actions', { count: m.actions.length })),
+        h('div', { class: 'hint small' }, t('connectors.tryHint')),
+        h('div', { class: 'action-review-list' }, m.actions.map(tryRow))) : null,
+      h('div', { class: 'section' }, h('div', { class: 'label' }, t('connectors.log')),
+        last.logs.length ? h('pre', { class: 'connector-log' }, last.logs.slice(-50).map((l) => `${new Date(l.at).toLocaleTimeString(state.locale)} ${l.level === 'info' ? '' : l.level.toUpperCase() + ' '}${l.text}\n`).join(''))
+          : h('div', { class: 'hint small' }, t('connectors.noLog'))),
+      h('div', { class: 'buttons' }, h('button', { class: 'btn primary', onclick: closeDetails }, t('action.close'))));
+  };
+  const refresh = async () => {
+    if ($('modal').hidden) { clearInterval(detailsTimer); return; }
+    const r = await api.connectorDetails(id).catch(() => null);
+    if (!r || r.ok === false) { closeDetails(); return; }
+    last = r;
+    draw();
+  };
+  const closeDetails = () => { clearInterval(detailsTimer); closeModal(); };
+  fill($('dialog'), h('div', { class: 'hint' }, '…'));
+  $('modal').hidden = false;
+  $('modal').onclick = (e) => { if (e.target === $('modal')) closeDetails(); };
+  refresh();
+  detailsTimer = setInterval(refresh, 1000);
 }
 
 /* ---------- Actions: the keys each of a shard's named actions presses ---------- */
@@ -1366,6 +1610,7 @@ function render() {
   if (tab === 'connect') renderConnect();
   if (tab === 'devices') renderDevices();
   if (tab === 'shards') renderShards();
+  if (tab === 'connectors') renderConnectors();
   if (tab === 'settings') renderSettings();
 }
 
@@ -1391,5 +1636,5 @@ function apply(s) {
 }
 
 api.onState(apply);
-api.onReview((r) => { tab = 'shards'; render(); review(r, 'install'); });
+api.onReview((r) => { tab = r.kind === 'connector' ? 'connectors' : 'shards'; render(); review(r, 'install'); });
 api.getState().then(apply);

@@ -6,6 +6,33 @@ All notable changes to LibreShard are listed here. The format follows
 
 ## [Unreleased]
 
+### Connectors
+
+- **Connectors, the base of 0.8.** A connector is a small program that runs on the PC and talks to
+  another app (OBS, for example) for your shards: it offers actions and publishes state. It comes as
+  a `.libreshard` file with `"type": "connector"` and is installed only on the PC, from a file or a
+  web address. Shards can't use connectors yet; that comes next in 0.8.0.
+- **Isolated, with no network of its own.** Each connector runs in a hidden, sandboxed page with no
+  access to your files. LibreShard opens every connection for it, only to the destinations its
+  manifest declares or the address you type in its settings, checked when connecting and on every
+  redirect, and never to LibreShard itself.
+- **A review before installing** that shows where it connects (the internet apart), its actions,
+  what it publishes and which passwords it keeps; an update shows what it adds.
+- **A Connectors tab** in the PC window: status (connected, not connected, error), settings
+  (addresses, and passwords that are never shown again after saving), enable, restart, uninstall,
+  and details with what it publishes now, its log and a **Try** button for each action.
+- A connector that hangs or crashes is restarted, waiting longer each time; after five failures in a
+  row it stays stopped until you restart it.
+- For connector authors: `window.Connector` (settings, actions, state, status, `fetch`, WebSockets,
+  its own saved data, log). See [CONTEXT.md](CONTEXT.md#3-project-structure) until the authors'
+  guide arrives.
+
+### App
+
+- Chromium inside LibreShard no longer looks up names on the network (only `localhost`), which
+  closes a way a connector's page could leak data through DNS. The check for new versions now
+  connects through Node instead of Chromium.
+
 ## [0.7.2] - 2026-12-20
 
 Shards can follow and adjust the PC: show its volume, what's playing and more, set the volume

@@ -28,7 +28,8 @@ test('a zip with the shard at its root is prepared for review', async () => {
   try {
     assert.ok(r.ok, (r.errors || []).join());
     assert.equal(r.manifest.id, 'demo');
-    assert.deepEqual(r.size, { files: 3, bytes: Buffer.byteLength(manifest()) + 33 + 3 });
+    assert.deepEqual(r.size, { files: 3, bytes: Buffer.byteLength(manifest()) + 33 + 3, jsBytes: 0 });
+    assert.equal(r.kind, 'shard');
     assert.deepEqual(r.risk.dangerous, []);
     assert.equal(r.update, null);
   } finally { r.cleanup(); }
@@ -149,4 +150,47 @@ test('the review lists each action with its key on this system, and an update sa
     assert.ok(windows.risk.normal.includes('enter'), 'a macro\'s keys count too');
     assert.equal(windows.risk.warning, true, 'a system combo plus a macro that types text and presses Enter');
   } finally { xfce.cleanup(); windows.cleanup(); }
+});
+
+/* ---------- Connectors ---------- */
+
+const connector = (extra = {}) => JSON.stringify({
+  id: 'obs', type: 'connector', name: 'OBS', version: '1.0.0',
+  settings: [{ id: 'host', type: 'host', label: 'Host', default: '127.0.0.1' }],
+  connect: ['ws://{host}:4455'],
+  actions: [{ id: 'record.toggle', label: 'Record' }],
+  ...extra,
+});
+
+test('a connector is recognized by its type and prepared for its own review', async () => {
+  const r = await prepare(writeZip([
+    { name: 'obs/manifest.json', data: connector() },
+    { name: 'obs/connector.js', data: 'Connector.log(1)' },
+  ]));
+  try {
+    assert.ok(r.ok, (r.errors || []).join());
+    assert.equal(r.kind, 'connector');
+    assert.equal(r.manifest.connect[0].kind, 'user');
+    assert.equal(r.size.jsBytes, 16);
+    assert.equal(r.update, null);
+    assert.equal(r.actions, undefined, 'no shard actions');
+  } finally { r.cleanup(); }
+});
+
+test('a connector needs its main file, stays within its limits and lists what an update adds', async () => {
+  const errs = async (entries, opts) => {
+    const r = await prepare(writeZip(entries), opts);
+    r.cleanup();
+    return r.ok ? r : (r.errors || []).join(' ');
+  };
+  assert.match(await errs([{ name: 'manifest.json', data: connector() }]), /no "connector.js"/);
+  assert.match(await errs([{ name: 'manifest.json', data: connector({ connect: ['tcp://x:1'] }) }, { name: 'connector.js', data: '' }]), /scheme/);
+  assert.match(await errs([{ name: 'manifest.json', data: connector() }, { name: 'connector.js', data: 'x'.repeat(1024 * 1024 + 1) }]), /JavaScript/);
+  assert.match(await errs([{ name: 'manifest.json', data: connector() }, { name: 'connector.js', data: '' }], { existingConnector: () => ({ bundled: true }) }), /bundled/);
+  const before = require('../connectors/manifest').validateConnector(JSON.parse(connector())).manifest;
+  const r = await errs([
+    { name: 'manifest.json', data: connector({ version: '1.1.0', connect: ['ws://{host}:4455', 'https://example.com'] }) },
+    { name: 'connector.js', data: '' },
+  ], { existingConnector: (id) => (id === 'obs' ? { manifest: before } : null) });
+  assert.deepEqual(r.update, { fromVersion: '1.0.0', addedConnect: ['https://example.com'], addedActions: [], addedState: [], addedSecrets: [] });
 });

@@ -1,12 +1,14 @@
-// Prepares a shard for installation from a folder or a .zip/.libreshard file: extracts it safely,
-// validates the manifest and gathers what the review screen shows. Nothing is installed here;
-// ShardStore.install() does that once the user confirms.
+// Prepares a shard or a connector for installation from a folder or a .zip/.libreshard file:
+// extracts it safely, validates the manifest and gathers what the review screen shows. Nothing is
+// installed here; ShardStore.install() or ConnectorStore.install() does that once the user confirms.
+// A connector is a manifest with "type": "connector" (connectors/manifest.js).
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const yauzl = require('yauzl');
 const { validateManifest, classifyKeys } = require('./manifest');
 const { currentSystem, resolveDefault, bindingKey, bindingKeys, bindingTypes } = require('./actions');
+const connectorManifest = require('./connectors/manifest');
 
 const LIMITS = { maxBytes: 50 * 1024 * 1024, maxFiles: 2000 };
 
@@ -88,10 +90,11 @@ function findShardRoot(dir) {
   return null;
 }
 
-// Counts plain files and bytes, ignoring links
+// Counts plain files and bytes (and of them, JavaScript), ignoring links
 function measure(dir) {
   let files = 0;
   let bytes = 0;
+  let jsBytes = 0;
   for (const d of fs.readdirSync(dir, { withFileTypes: true })) {
     const p = path.join(dir, d.name);
     if (d.isSymbolicLink()) continue;
@@ -99,12 +102,15 @@ function measure(dir) {
       const m = measure(p);
       files += m.files;
       bytes += m.bytes;
+      jsBytes += m.jsBytes;
     } else if (d.isFile()) {
+      const size = fs.statSync(p).size;
       files++;
-      bytes += fs.statSync(p).size;
+      bytes += size;
+      if (/\.m?js$/i.test(d.name)) jsBytes += size;
     }
   }
-  return { files, bytes };
+  return { files, bytes, jsBytes };
 }
 
 // Each action with its default on this system ({ keys }, { macro } or null): [{ id, label, group, default }]
@@ -116,15 +122,16 @@ function shardKeys(manifest, system) {
 }
 
 // Everything the review screen needs. `existing` is the installed entry with the same id, if any,
-// or a function that finds it from the id. `system` picks the actions' default keys (actions.js).
+// or a function that finds it from the id (`existingConnector` the same for a connector). `system` picks the actions' default keys (actions.js).
 // Returns { ok: false, errors } when the shard can't be installed.
-function describe(sourceDir, { appVersion, existing: findExisting, limits = LIMITS, system = currentSystem() } = {}) {
+function describe(sourceDir, { appVersion, existing: findExisting, existingConnector, limits = LIMITS, system = currentSystem() } = {}) {
   const root = findShardRoot(sourceDir);
   if (!root) return { ok: false, errors: ['No manifest.json found (at the top or inside a single folder)'] };
   let raw;
   try { raw = JSON.parse(fs.readFileSync(path.join(root, 'manifest.json'), 'utf8')); } catch (e) {
     return { ok: false, errors: ['manifest.json is not valid JSON: ' + e.message] };
   }
+  if (raw && raw.type === 'connector') return describeConnector(root, raw, { appVersion, existing: existingConnector });
   const { ok, errors, manifest } = validateManifest(raw, { appVersion });
   if (!ok) return { ok: false, errors };
   if (!fs.existsSync(path.join(root, 'index.html'))) return { ok: false, errors: ['The shard has no index.html'] };
@@ -153,7 +160,26 @@ function describe(sourceDir, { appVersion, existing: findExisting, limits = LIMI
     };
   }
   const types = actions.some((a) => bindingTypes(a.default));
-  return { ok: true, root, manifest, actions, risk: classifyKeys(shardKeys(manifest, system), { types }), size, update };
+  return { ok: true, kind: 'shard', root, manifest, actions, risk: classifyKeys(shardKeys(manifest, system), { types }), size, update };
+}
+
+// A connector's review: its manifest (destinations, actions, state, secret settings), its size and,
+// for an update, what it adds. Its JavaScript has its own limit, kept small so it can be read.
+// `existing(id)`: the installed connector with that id, if any.
+function describeConnector(root, raw, { appVersion, existing: findExisting } = {}) {
+  const L = connectorManifest.LIMITS;
+  const { ok, errors, manifest } = connectorManifest.validateConnector(raw, { appVersion });
+  if (!ok) return { ok: false, errors };
+  const main = connectorManifest.mainFile(root, manifest);
+  if (!main || !fs.existsSync(main) || !fs.statSync(main).isFile()) return { ok: false, errors: [`The connector has no "${manifest.main}"`] };
+  const size = measure(root);
+  if (size.files > L.files || size.bytes > L.bytes) {
+    return { ok: false, errors: [`The connector is too big (max ${L.files} files and ${Math.round(L.bytes / 1024 / 1024)} MB)`] };
+  }
+  if (size.jsBytes > L.jsBytes) return { ok: false, errors: [`The connector has more than ${Math.round(L.jsBytes / 1024 / 1024)} MB of JavaScript`] };
+  const existing = typeof findExisting === 'function' ? findExisting(manifest.id) : findExisting;
+  if (existing?.bundled) return { ok: false, errors: [`The id "${manifest.id}" belongs to a connector bundled with LibreShard`] };
+  return { ok: true, kind: 'connector', root, manifest, size, update: existing ? connectorManifest.diff(existing.manifest, manifest) : null };
 }
 
 // From a path picked or dropped by the user: a folder, or a .zip / .libreshard file.
@@ -161,7 +187,7 @@ function describe(sourceDir, { appVersion, existing: findExisting, limits = LIMI
 async function prepare(source, opts = {}) {
   const stat = fs.statSync(source);
   if (stat.isDirectory()) return { ...describe(source, opts), cleanup: () => {} };
-  if (!/\.(zip|libreshard)$/i.test(source)) return { ok: false, errors: ['Pick a shard folder, or a .zip or .libreshard file'], cleanup: () => {} };
+  if (!/\.(zip|libreshard)$/i.test(source)) return { ok: false, errors: ['Pick a shard or connector folder, or a .zip or .libreshard file'], cleanup: () => {} };
   const dir = await extractZip(source, opts.limits);
   const cleanup = () => fs.rmSync(dir, { recursive: true, force: true });
   const result = describe(dir, opts);
@@ -169,4 +195,4 @@ async function prepare(source, opts = {}) {
   return { ...result, cleanup };
 }
 
-module.exports = { prepare, describe, extractZip, findShardRoot, shardKeys, LIMITS };
+module.exports = { prepare, describe, describeConnector, extractZip, findShardRoot, shardKeys, measure, LIMITS };

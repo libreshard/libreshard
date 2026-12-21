@@ -1,4 +1,4 @@
-const { app, BrowserWindow, Menu, Notification, Tray, clipboard, dialog, ipcMain, nativeImage, net, powerMonitor, screen, session, shell } = require('electron');
+const { app, BrowserWindow, Menu, Notification, Tray, clipboard, dialog, ipcMain, nativeImage, powerMonitor, protocol, safeStorage, screen, session, shell } = require('electron');
 const crypto = require('crypto');
 const fs = require('fs');
 const os = require('os');
@@ -38,6 +38,11 @@ const { buildDiagnostics, systemLabel } = require('./diagnostics');
 const { watchSessionEnd } = require('./linux-session');
 const updates = require('./updates');
 const backup = require('./backup');
+const { ConnectorStore } = require('./connectors/store');
+const { createConnectorHost } = require('./connectors/host');
+const { validateConnector } = require('./connectors/manifest');
+const { isLoopback, localAddresses } = require('./net');
+const { plainSecrets } = require('./connectors/store');
 
 const DEFAULT_PORT = 7878;
 const VPN = /tailscale|zerotier|hamachi|vpn|wireguard|openvpn|nord|proton/i;
@@ -160,8 +165,18 @@ let pendingLink = null; // a libreshard:// link opened before the window was rea
 // page wakes that up, and where the keyring is locked (automatic login) GNOME asks to create one,
 // without saying which app wants it. LibreShard keeps no secrets in Chromium's storage (the panel's
 // token lives in localStorage, which that key never covers), so the keyring isn't used at all.
-// Revisit if secrets ever go through safeStorage, which relies on the same keyring.
+// Connector secrets go through safeStorage, which with this store only obscures them: the
+// connector's settings say so on Linux (see connectorSecrets).
 if (process.platform === 'linux') app.commandLine.appendSwitch('password-store', 'basic');
+
+// Chromium in LibreShard resolves no names: only localhost (the panel loads from it). A connector's
+// page has every other way out closed (openConnectorWindow), but a <link rel="dns-prefetch"> still
+// made a real DNS query with a name of its choosing, a way to leak data. Every connection the app
+// makes outside goes through Node instead (updates.js, download.js, connectors/net.js). This also
+// stops IP literals such as 127.0.0.1 in Chromium; localhost still works.
+app.commandLine.appendSwitch('host-resolver-rules', 'MAP * ~NOTFOUND , EXCLUDE localhost');
+// Each connector's files, served only in its own session (openConnectorWindow)
+protocol.registerSchemesAsPrivileged([{ scheme: 'connector', privileges: { standard: true, secure: true } }]);
 
 // A second instance would fail to take the port: it focuses the open window instead, and hands over
 // any shard file it was opened with (double-clicking a .libreshard while LibreShard runs)
@@ -245,6 +260,19 @@ let openLink = (url) => { if (url) pendingLink = url; };
 // The log on disk, and what the process reports that would otherwise only reach a console nobody
 // sees. None of these change how the app behaves: an uncaught exception still ends it (the monitor
 // only watches), and Electron only warns about unhandled rejections.
+// How connector secrets are kept: encrypted with safeStorage (DPAPI on Windows, the Keychain on
+// macOS). On Linux, with the "basic" password store (above), safeStorage only obscures them.
+// `available`: safeStorage.isAsyncEncryptionAvailable(), asked once at start.
+function connectorSecrets(available) {
+  if (!available) return plainSecrets;
+  return {
+    encrypt: async (text) => 'safe:' + (await safeStorage.encryptStringAsync(text)).toString('base64'),
+    decrypt: async (value) => (String(value).startsWith('safe:')
+      ? (await safeStorage.decryptStringAsync(Buffer.from(value.slice(5), 'base64'))).result
+      : plainSecrets.decrypt(value)),
+  };
+}
+
 function startLog() {
   log = createLog({ file: path.join(app.getPath('userData'), 'logs', 'libreshard.log'), echo: !app.isPackaged });
   process.on('uncaughtExceptionMonitor', (error, origin) => log.error('uncaught-exception', { origin, error }));
@@ -323,6 +351,30 @@ async function start() {
   // Sounds for "sound" actions, played in a hidden window (openSoundWindow, below)
   const sounds = new SoundLibrary({ dir: dataFile('sounds') });
   const soundHost = createSoundHost({ open: (h) => openSoundWindow(h), library: sounds, sink: () => cfg.soundOutput, log });
+  // Connectors: each enabled one runs in its own hidden, sandboxed page (openConnectorWindow, below)
+  // and reaches the network only through connectors/net.js, to the destinations its manifest declares
+  const encryption = await safeStorage.isAsyncEncryptionAvailable().catch(() => false);
+  // Secrets stored without real encryption, for the notice next to them
+  const secretsPlain = !encryption || (process.platform === 'linux' && safeStorage.getSelectedStorageBackend() === 'basic_text');
+  const connectorStore = new ConnectorStore({
+    dir: dataFile('connectors'),
+    bundledDir: path.join(__dirname, 'connectors', 'bundled'),
+    stateFile: dataFile('connectors.json'),
+    dataDir: dataFile('connector-data'),
+    appVersion: app.getVersion(),
+    secrets: connectorSecrets(encryption),
+  });
+  connectorStore.load();
+  // LibreShard's own server is never a connector's destination, whatever name or address reaches it
+  const isLibreShard = (t) => t.port === cfg.port
+    && (t.host === 'localhost' || t.host === '0.0.0.0' || t.host === '::' || isLoopback(t.host) || localAddresses().has(t.host) || localAddresses().has(`[${t.host}]`));
+  const connectorHost = createConnectorHost({
+    open: (h) => openConnectorWindow(h),
+    store: connectorStore,
+    deny: isLibreShard,
+    isPaused: () => !!server && server.isPaused(),
+    log,
+  });
   // Live data for shards (permissions.state), read only while a tablet's shard watches it
   const liveSources = defaultSources({ focus });
   const liveData = createLiveData({ sources: liveSources, log });
@@ -451,6 +503,18 @@ async function start() {
   const shardRisk = (e) => classifyKeys(shardKeys(e), { types: e.actions.some((a) => bindingTypes(a.binding)) });
   // Actions with their labels in the window's language
   const localActions = (list) => list.map((a) => ({ ...a, label: labelFor(a.label, locale), group: a.group ? labelFor(a.group, locale) : null }));
+  // A connector's manifest with its labels in the window's language
+  const localSchema = (list) => list.map((item) => ({
+    ...item,
+    label: labelFor(item.label, locale),
+    options: item.options && item.options.map((o) => ({ value: o.value, label: labelFor(o.label, locale) })),
+  }));
+  const localConnector = (m) => ({
+    ...m,
+    settings: localSchema(m.settings),
+    state: m.state.map((s) => ({ ...s, label: labelFor(s.label, locale) })),
+    actions: localActions(m.actions).map((a) => (a.params ? { ...a, params: a.params.map((p) => ({ ...p, label: labelFor(p.label, locale) })) } : a)),
+  });
   const hotkeys = createHotkeys({ log });
 
   async function buildState() {
@@ -505,6 +569,15 @@ async function start() {
         tapSoundWhere: cfg.tapSoundWhere, tapSound: cfg.tapSound, tapSoundVolume: cfg.tapSoundVolume,
       },
       sounds: { list: sounds.list(), total: sounds.totalBytes(), max: SOUND_LIMITS.totalBytes, fileMax: SOUND_LIMITS.fileBytes, seconds: SOUND_LIMITS.seconds },
+      // Connectors, with their status; secrets only say whether they're set
+      connectors: connectorStore.all().map((e) => ({
+        id: e.id, name: e.manifest.name || e.id, author: e.manifest.author, version: e.manifest.version,
+        icon: e.manifest.icon, description: e.manifest.description, license: e.manifest.license, url: e.manifest.url,
+        bundled: e.bundled, enabled: e.enabled, source: e.source,
+        manifest: localConnector(e.manifest), settings: connectorStore.settingsOf(e.id), run: connectorHost.status(e.id),
+      })),
+      connectorsRejected: connectorStore.rejected.map((r) => ({ folder: r.folder, root: r.root, errors: r.errors })),
+      secretsPlain,
     };
   }
 
@@ -522,6 +595,11 @@ async function start() {
   sounds.on('change', push);
   devices.on('change', push);
   pairing.on('change', push);
+  // Connectors follow the store: installed, removed, turned on or off, or new settings (they start
+  // again with them)
+  connectorStore.on('change', () => { connectorHost.sync(); push(); });
+  connectorStore.on('settings', (id) => { connectorHost.restart(id); push(); });
+  connectorHost.on('change', push);
 
   // A fixed address for the tablets, http://libreshard.local:<port>, on the same networks as the QRs.
   // VPNs are left out: they don't carry multicast.
@@ -574,7 +652,7 @@ async function start() {
     update.checking = true;
     push();
     try {
-      Object.assign(update, await updates.checkLatest({ current: app.getVersion(), fetch: net.fetch }), { failed: false });
+      Object.assign(update, await updates.checkLatest({ current: app.getVersion() }), { failed: false });
       log.info('update-check', { latest: update.latest, newer: update.newer, manual });
     } catch (e) {
       update.failed = true;
@@ -607,11 +685,21 @@ async function start() {
     const r = await installer.prepare(source, {
       appVersion: app.getVersion(),
       existing: link ? undefined : (id) => store.all().find((e) => e.id === id),
+      existingConnector: (id) => connectorStore.get(id),
     });
     if (!r.ok) return { ok: false, errors: r.errors };
+    // A connector comes only from a file or a web address picked on the PC: not linked, not from a
+    // backup and not from the shard gallery
+    if (r.kind === 'connector' && (link || fromBackup || origin?.kind === 'gallery')) {
+      r.cleanup();
+      return { ok: false, errors: [t('connectors.fileOnly')] };
+    }
     const id = crypto.randomUUID();
     candidates.set(id, { ...r, link, fromBackup, after, origin });
-    return { ok: true, review: { id, link, manifest: r.manifest, actions: localActions(r.actions), risk: r.risk, size: r.size, update: r.update, source: origin } };
+    if (r.kind === 'connector') {
+      return { ok: true, review: { id, kind: 'connector', manifest: localConnector(r.manifest), size: r.size, update: r.update, source: origin, plainSecrets: secretsPlain } };
+    }
+    return { ok: true, review: { id, kind: 'shard', link, manifest: r.manifest, actions: localActions(r.actions), risk: r.risk, size: r.size, update: r.update, source: origin } };
   }
 
   openShardFile = async (file) => {
@@ -656,6 +744,8 @@ async function start() {
     if (kind === 'shards') shell.openPath(userShards);
     else if (kind === 'data') shell.openPath(app.getPath('userData'));
     else if (kind === 'shard' && store.rejected.some((r) => r.root === p)) shell.openPath(p);
+    else if (kind === 'connectors') { fs.mkdirSync(connectorStore.dir, { recursive: true }); shell.openPath(connectorStore.dir); }
+    else if (kind === 'connector' && connectorStore.rejected.some((r) => r.root === p)) shell.openPath(p);
     else if (kind === 'logs') {
       fs.mkdirSync(path.dirname(log.file), { recursive: true });
       shell.openPath(path.dirname(log.file));
@@ -932,6 +1022,19 @@ async function start() {
     const c = candidates.get(id);
     if (!c) throw new Error('This install is no longer available; pick the shard again');
     candidates.delete(id);
+    if (c.kind === 'connector') {
+      try {
+        connectorStore.install(c.root, c.manifest, { source: c.origin || undefined });
+        log.info('connector-installed', { connector: c.manifest.id, version: c.manifest.version, update: !!c.update });
+        connectorHost.restart(c.manifest.id);
+      } catch (e) {
+        log.error('connector-install-failed', { connector: c.manifest.id, error: e });
+        throw e;
+      } finally {
+        c.cleanup();
+      }
+      return { ok: true };
+    }
     try {
       if (c.link) store.link(c.root, c.manifest); else store.install(c.root, c.manifest, { source: c.origin || undefined });
       // A moved shard installed again (from the notice or not) isn't offered any more
@@ -1224,6 +1327,148 @@ async function start() {
       close: () => { if (!w.isDestroyed()) w.destroy(); },
     };
   }
+
+  /* ---------- Connectors ---------- */
+
+  const connectorEntry = (id) => {
+    const e = typeof id === 'string' && connectorStore.get(id);
+    if (!e) throw new Error('Unknown connector');
+    return e;
+  };
+  handle('connector:enable', (id, on) => {
+    connectorStore.setEnabled(connectorEntry(id).id, on === true);
+    log.info(on === true ? 'connector-enabled' : 'connector-disabled', { connector: id });
+  });
+  handle('connector:settings', async (id, values) => { await connectorStore.setSettings(connectorEntry(id).id, values); });
+  handle('connector:reset', (id) => { connectorStore.resetSettings(connectorEntry(id).id); });
+  handle('connector:restart', (id) => { connectorHost.restart(connectorEntry(id).id); });
+  handle('connector:uninstall', async (id) => {
+    const e = connectorEntry(id);
+    if (!(await confirmBox(t('connectors.uninstallConfirm', { name: e.manifest.name || e.id }), t('connectors.uninstallDetail'), t('dialog.uninstallButton')))) return { ok: false, cancelled: true };
+    connectorStore.uninstall(e.id);
+    log.info('connector-uninstalled', { connector: e.id });
+    return { ok: true };
+  });
+  // What the details show while open: status, the published state and the connector's log
+  handle('connector:details', (id) => {
+    const e = connectorEntry(id);
+    return { ok: true, run: connectorHost.status(e.id), state: connectorHost.state(e.id), logs: connectorHost.logs(e.id) };
+  });
+  // "Try" in the details: runs one of the connector's actions from the PC, as a shard would
+  handle('connector:try', async (id, action, opts) => {
+    const e = connectorEntry(id);
+    if (typeof action !== 'string') throw new Error('Unknown action');
+    const value = opts && (typeof opts.value === 'number' || typeof opts.value === 'string') ? opts.value : undefined;
+    const params = opts && opts.params && typeof opts.params === 'object' && !Array.isArray(opts.params) ? opts.params : undefined;
+    const r = await connectorHost.invoke(e.id, action, { value, params });
+    log.info('connector-try', { connector: e.id, action, ok: r.ok, reason: r.reason });
+    return r;
+  });
+
+  // A connector's hidden page. Every layer is needed (docs/plans, spike of 2026-12-21: each alone
+  // left a way out): sandboxed and without Node; its own in-memory session; its files only through
+  // connector://<id>/ in that session, under a CSP that allows nothing but its own scripts; every
+  // other request cancelled; a dead proxy, with WebRTC limited to it; permissions, navigation,
+  // redirects and new windows refused. Plus the app-wide resolver rule (top of this file).
+  const CONNECTOR_CSP = "default-src 'none'; script-src 'self'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'";
+  const CONNECTOR_PROXY = { proxyRules: 'http=127.0.0.1:9;https=127.0.0.1:9;socks=127.0.0.1:9', proxyBypassRules: '<-loopback>' };
+  const connectorSessions = new Map(); // id → { ses, ready } (a session can't be destroyed: one per id)
+  const connectorFiles = new Map(); // id → { root, main } of the version running now
+  const connectorPages = new Map(); // webContents → onMessage
+
+  ipcMain.on('connector:msg', (e, msg) => {
+    const onMessage = connectorPages.get(e.sender);
+    if (onMessage && e.senderFrame && e.senderFrame === e.sender.mainFrame) onMessage(msg);
+  });
+
+  function connectorResponse(id, req) {
+    const notFound = () => new Response('', { status: 404 });
+    const files = connectorFiles.get(id);
+    let u;
+    try { u = new URL(req.url); } catch { return notFound(); }
+    if (!files || u.hostname !== id || req.method !== 'GET') return notFound();
+    const headers = { 'content-security-policy': CONNECTOR_CSP, 'x-content-type-options': 'nosniff', 'cache-control': 'no-store' };
+    if (u.pathname === '/') {
+      const type = /\.mjs$/i.test(files.main) ? ' type="module"' : '';
+      const html = `<!doctype html><html><head><meta charset="utf-8"><title>${id}</title><script${type} src="/${files.main}"></script></head><body></body></html>`;
+      return new Response(html, { headers: { ...headers, 'content-type': 'text/html; charset=utf-8' } });
+    }
+    // Only its JavaScript files, inside its folder, never through a link
+    let rel;
+    try { rel = decodeURIComponent(u.pathname).replace(/^\/+/, ''); } catch { return notFound(); }
+    if (!/\.m?js$/i.test(rel)) return notFound();
+    const root = path.resolve(files.root);
+    const file = path.resolve(root, rel);
+    if (!file.startsWith(root + path.sep)) return notFound();
+    try {
+      const st = fs.lstatSync(file);
+      if (!st.isFile()) return notFound();
+      return new Response(fs.readFileSync(file), { headers: { ...headers, 'content-type': 'text/javascript; charset=utf-8' } });
+    } catch {
+      return notFound();
+    }
+  }
+
+  function connectorSession(id) {
+    let s = connectorSessions.get(id);
+    if (s) return s;
+    const ses = session.fromPartition(`connector-${id}`, { cache: false });
+    ses.protocol.handle('connector', (req) => connectorResponse(id, req));
+    ses.webRequest.onBeforeRequest({ urls: ['<all_urls>', 'ws://*/*', 'wss://*/*'] }, (d, cb) => cb({ cancel: !d.url.startsWith(`connector://${id}/`) }));
+    ses.setPermissionRequestHandler((_wc, _p, cb) => cb(false));
+    ses.setPermissionCheckHandler(() => false);
+    ses.setDevicePermissionHandler(() => false);
+    s = { ses, ready: ses.setProxy(CONNECTOR_PROXY) };
+    connectorSessions.set(id, s);
+    return s;
+  }
+
+  function openConnectorWindow({ id, root, main, onMessage, onGone }) {
+    connectorFiles.set(id, { root, main });
+    const { ses, ready } = connectorSession(id);
+    const w = new BrowserWindow({
+      show: false, skipTaskbar: true, focusable: false, width: 200, height: 100,
+      webPreferences: {
+        preload: path.join(__dirname, 'desktop', 'connector-preload.js'),
+        session: ses,
+        contextIsolation: true,
+        sandbox: true,
+        nodeIntegration: false,
+        backgroundThrottling: false,
+        spellcheck: false,
+        navigateOnDragDrop: false,
+      },
+    });
+    const wc = w.webContents;
+    wc.setWebRTCIPHandlingPolicy('disable_non_proxied_udp');
+    wc.on('will-navigate', (e) => e.preventDefault());
+    wc.on('will-frame-navigate', (e) => { if (!e.url.startsWith(`connector://${id}/`)) e.preventDefault(); });
+    wc.on('will-redirect', (e) => e.preventDefault());
+    wc.on('will-attach-webview', (e) => e.preventDefault());
+    wc.setWindowOpenHandler(() => ({ action: 'deny' }));
+    // Uncaught errors go to the connector's log, where its author looks
+    wc.on('console-message', (e) => {
+      if (e.level === 'error') onMessage({ type: 'log', level: 'error', text: `${e.message} (${path.basename(String(e.sourceId || ''))}:${e.lineNumber})` });
+    });
+    connectorPages.set(wc, onMessage);
+    let ended = false;
+    const end = (reason) => {
+      if (ended) return;
+      ended = true;
+      connectorPages.delete(wc);
+      onGone(reason);
+    };
+    wc.on('render-process-gone', (_e, d) => { end(d.reason); if (!w.isDestroyed()) w.destroy(); });
+    w.on('closed', () => end('closed'));
+    ready.then(() => { if (!w.isDestroyed()) return w.loadURL(`connector://${id}/`); })
+      .catch((e) => { log.warn('connector-load-failed', { connector: id, error: e }); end('load'); if (!w.isDestroyed()) w.destroy(); });
+    return {
+      send: (msg) => { if (!w.isDestroyed()) wc.send('connector', msg); },
+      close: () => { if (!w.isDestroyed()) w.destroy(); },
+    };
+  }
+  // Everything above is ready: the enabled connectors start
+  connectorHost.sync();
 
   handle('shard:reset-actions', (id) => { store.resetBindings(entry(id).id); log.info('action-keys-reset', { shard: entry(id).id }); });
   // Which of these combos another program took (Windows): { combo: true | false | null }
@@ -1872,6 +2117,7 @@ async function start() {
     if (panel) panel.destroy();
     if (editor) editor.destroy();
     soundHost.close();
+    connectorHost.stopAll();
   });
   win.loadFile(DESKTOP_PAGE);
 }

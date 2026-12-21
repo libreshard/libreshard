@@ -72,4 +72,12 @@ contextBridge.exposeInMainWorld('libreshard', {
   supportDone: invoke('support:done'),
   movedDismiss: invoke('moved:dismiss'),
   importStreamDeck: invoke('streamdeck:import'),
+
+  setConnectorEnabled: invoke('connector:enable'),
+  setConnectorSettings: invoke('connector:settings'),
+  resetConnectorSettings: invoke('connector:reset'),
+  restartConnector: invoke('connector:restart'),
+  uninstallConnector: invoke('connector:uninstall'),
+  connectorDetails: invoke('connector:details'),
+  tryConnector: invoke('connector:try'),
 });
