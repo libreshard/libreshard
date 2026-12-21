@@ -161,6 +161,23 @@ test('actions: checked against the manifest and the published lists, answered or
   t.host.stopAll();
 });
 
+test('actions waiting for an answer are limited: one more is busy until one is answered', async () => {
+  const t = setup({ host: { limits: { actions: 2 } } });
+  t.host.sync();
+  await ready(t);
+  const page = t.pages[0];
+  const first = t.host.invoke('obs', 'record.toggle');
+  t.host.invoke('obs', 'record.toggle');
+  assert.deepEqual(await t.host.invoke('obs', 'record.toggle'), { ok: false, reason: 'busy' });
+  const msg = page.sent.find((m) => m.type === 'action');
+  page.onMessage({ type: 'reply', req: msg.req, ok: true });
+  assert.deepEqual(await first, { ok: true });
+  const again = t.host.invoke('obs', 'record.toggle');
+  assert.equal(page.sent.filter((m) => m.type === 'action').length, 3, 'room again for one');
+  t.host.stopAll();
+  assert.deepEqual(await again, { ok: false, reason: 'notRunning' });
+});
+
 test('a page that hangs is closed and started again; after repeated failures it stays stopped', async () => {
   const t = setup({ pages: { autoPong: false } });
   t.host.sync();

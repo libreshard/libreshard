@@ -153,6 +153,10 @@ function connect(mode) {
     if (m.type === 'error' && m.code === 'text-failed') showToast(t('viewer.textFailed'));
     if (m.type === 'error' && m.code === 'set-failed') showToast(t('viewer.setFailed'));
     if (m.type === 'error' && m.code === 'pointer-failed') showToast(t('viewer.pointerFailed'));
+    if (m.type === 'error' && m.code === 'connector-missing') showToast(t('viewer.connectorMissing', { name: m.name || '?' }));
+    if (m.type === 'error' && m.code === 'connector-failed') {
+      showToast(t({ notRunning: 'viewer.connectorNotRunning', timeout: 'viewer.connectorTimeout' }[m.reason] || 'viewer.connectorFailed', { name: m.name || '?' }));
+    }
   };
   ws.onclose = (e) => {
     authed = false;
@@ -736,7 +740,8 @@ function watchLive() {
   if (live.shard !== current) live = freshLive();
   live.asked = true;
   const s = shards.find((x) => x.id === current);
-  if (live.watching || !s || !Array.isArray(s.state) || !s.state.length) return false;
+  const reads = (list) => Array.isArray(list) && list.length > 0;
+  if (live.watching || !s || !(reads(s.state) || reads(s.connectors))) return false;
   live.watching = true;
   send({ type: 'watch', shard: current });
   return true;
@@ -1005,7 +1010,8 @@ window.addEventListener('message', (e) => {
   }
   // A value action (Shard.set, a [data-action-value] slider): the PC checks it against the action
   if (d.t === 'set') {
-    if (typeof d.action === 'string' && typeof d.value === 'number' && Number.isFinite(d.value)) send({ type: 'set', shard: current, action: d.action, value: d.value });
+    const fits = typeof d.value === 'number' ? Number.isFinite(d.value) : typeof d.value === 'string' && d.value.length > 0 && d.value.length <= 200;
+    if (typeof d.action === 'string' && fits) send({ type: 'set', shard: current, action: d.action, value: d.value });
     return;
   }
 

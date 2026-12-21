@@ -424,6 +424,55 @@ Or with no JavaScript, a strip that scrolls the PC when a finger drags inside it
   `minAppVersion` to `"0.7.2"`.
 - The bundled Touchpad shard ([shards/touchpad](../shards/touchpad)) uses all of it.
 
+## Using connectors
+
+Since LibreShard 0.8 a shard can work with other programs through **connectors**: small programs
+the user installs on the PC (in **Connectors**) that talk to an app such as OBS Studio. A connector
+publishes what it knows (the scenes, whether it's recording) and offers actions (start recording,
+switch scene). A shard never talks to the app itself: it names a connector's action, and reads what
+the connector publishes.
+
+```json
+"actions": [
+  { "id": "rec", "label": "Record", "default": { "connector": "obs", "action": "record.toggle" } },
+  { "id": "game", "label": "Gaming scene", "default": { "connector": "obs", "action": "scene", "value": "Gaming" } },
+  { "id": "scene", "label": "Scene", "kind": "value", "options": true, "default": { "connector": "obs", "action": "scene" } },
+  { "id": "mic", "label": "Mic volume", "kind": "value" }
+],
+"permissions": { "connectors": ["obs"] }
+```
+
+```js
+Shard.action('rec');                       // like any action
+Shard.set('scene', 'Chatting');            // a text, for an action with "options"
+const s = await Shard.state();             // { connectors: { obs: { recording, scene, scenes, … } },
+                                           //   connectorStatus: { obs: 'connected' } }
+Shard.onState((v) => light(v.connectors.obs.recording));
+```
+
+- **Any action can go to a connector's action.** As a `default`, name the connector and its action
+  (the connector's page or its manifest lists them). A button that sets a value gives a fixed
+  `value` (the scene it picks). What an action needs besides that, such as which source to mute, is
+  never in the manifest: the user picks it on the PC, in **Connector…** in the Actions window, which
+  also lets the user send any action to any installed connector.
+- **`"options": true`** on a `value` action (no `min`, `max` or `step`) makes it take a text instead
+  of a number: one of a list the connector publishes, such as its scenes. Send it with
+  `Shard.set(id, text)` (up to 200 characters). A connector's numeric action takes a `value` action's
+  number mapped from its range onto the connector's, so a 0–100 slider works with a 0–1 volume.
+- **Defaults need approval**, like keys: the review shows "OBS: Record". If the connector isn't
+  installed or is turned off, the action does nothing (`Shard.actions()` gives `null` for it), the
+  Actions window says which connector it needs, and a tap tells the user.
+- **`permissions.connectors`** lists the connectors whose state the shard may read, up to 10. The
+  review shows them and the user approves them like keys; one a new version adds waits for approval.
+  `connectorStatus` says whether each one works: `connected`, `connecting`, `disconnected` or `error`
+  (as the connector reports it), `running` or `starting`, `restarting`, `crashed`, `stopped`,
+  `disabled`, or `missing` (not installed). Its state is `{}` while it has none.
+- A connector's action works whatever app is in front (it doesn't press keys), but not while
+  LibreShard is paused. If it fails, the tablet says why (not running, no answer in time).
+- The shard never sees a connector's settings, passwords or log.
+- Older versions ignore `permissions.connectors` and reject connector defaults and `options`: set
+  `minAppVersion` to `"0.8.0"`.
+
 ## What a shard can't do
 
 Every shard file is served with this Content Security Policy:
@@ -441,8 +490,10 @@ So a shard:
 - can only ask the viewer to press keys from its own manifest, and the PC checks that again;
 - only gets the live data the user approved for it, and never a window's title;
 - can only use the mouse if the user approved it, and can't click on LibreShard's own windows;
-- can't run programs or commands on the PC, and a value action only sends a number to a target the
-  user approved or chose on the PC.
+- can't run programs or commands on the PC, and a value action only sends a number (or a short text)
+  to a target the user approved or chose on the PC;
+- only reaches a connector through actions the user approved or picked, and only reads the
+  connectors the user approved for it.
 
 Two side effects: `mask-image` with a file from the shard may fail (embed masks as `data:` URLs;
 `<img>` and `background-image` work with files), and `localStorage` throws (use `Shard.save()`).

@@ -13,13 +13,13 @@
   const sendAction = (t, action, opts) => post(Object.assign({ t, action: String(action) }, extra(opts)));
 
   // Value actions (0.7.2): a slider moves many times a second, so each action sends at most one value
-  // every SET_MS, and always the last one
+  // every SET_MS, and always the last one. A number, or a text (0.8: one of a connector's options,
+  // such as an OBS scene); the PC reads a text of digits as a number for an action that takes one.
   const SET_MS = 50;
   const setters = new Map();
   function setValue(id, value) {
     id = String(id);
-    value = Number(value);
-    if (!Number.isFinite(value)) return;
+    if (typeof value === 'number' ? !Number.isFinite(value) : typeof value !== 'string' || !value || value.length > 200) return;
     let s = setters.get(id);
     if (!s) setters.set(id, s = { last: 0, timer: null, value });
     s.value = value;
@@ -170,7 +170,9 @@
     actionDown: (id, opts) => sendAction('down', id, opts),
     actionUp: (id) => sendAction('up', id),
     // A value action (kind "value" in the manifest): the number goes to what the user set on the PC,
-    // such as the master volume. The PC checks it against the action's min, max and step.
+    // such as the master volume or a connector's action. The PC checks it against the action's min,
+    // max and step. An action with "options" takes a text instead, one of a connector's list.
+    // A connector's state (permissions.connectors) comes with state() and onState() below.
     set: setValue,
     // The mouse, for a shard with permissions.pointer: move(dx, dy) in pixels (right and down are
     // positive), scroll(dx, dy) in wheel notches (down and right are positive; fractions add up),
@@ -182,8 +184,11 @@
     onActions: (cb) => { if (typeof cb === 'function') listeners.actions.push(cb); },
     // Live data from the PC, for the kinds in the manifest's permissions.state that the user approved:
     // { volume: { level, muted }, media: { title, artist, album, status, cover }, system: { cpu, ram },
-    // app: { name } }, each null while unknown. state() waits for the first values; onState(cb)
-    // calls cb with all of them whenever one changes (at most 4 times a second).
+    // app: { name } }, each null while unknown. With permissions.connectors, also connectors: { id:
+    // { what the connector publishes } } and connectorStatus: { id: 'connected' | 'connecting' |
+    // 'disconnected' | 'error' | 'running' | 'starting' | 'restarting' | 'crashed' | 'stopped' |
+    // 'disabled' | 'missing' }. state() waits for the first values; onState(cb) calls cb with all of
+    // them whenever one changes (at most 4 times a second).
     state: () => ask({ t: 'state' }, {}, (v) => v || {}),
     onState: (cb) => {
       if (typeof cb !== 'function') return;

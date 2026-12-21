@@ -155,7 +155,7 @@ test('a value out of range or off its steps is ignored; an unassigned one says s
     const c = await authed(s);
     for (const v of [-1, 101, 12.5]) c.send(set('vol', v));
     c.send(set('half', 15));
-    for (const v of ['50', null, NaN]) c.send(set('vol', v));
+    for (const v of ['loud', '', null, NaN]) c.send(set('vol', v));
     c.send(set('free', 10));
     assert.deepEqual(await c.next(), { type: 'unbound', shard: 'mine', action: 'free', value: true });
     for (const v of [20, 30]) c.send(set('free', v));

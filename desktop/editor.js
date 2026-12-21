@@ -1076,7 +1076,8 @@ async function loadSounds() {
 }
 
 // What the user chose on this PC for an action, short
-const customLabel = (v) => (v.keys !== undefined ? K.label(v.keys, init.platform) : v.open ? '↗ ' + v.open : v.sound ? '♪ ' + (soundName(v.sound) || '') : v.builtin ? t('builtin.' + v.builtin) : v.none ? '' : 'Macro');
+const customLabel = (v) => (v.keys !== undefined ? K.label(v.keys, init.platform) : v.open ? '↗ ' + v.open : v.sound ? '♪ ' + (soundName(v.sound) || '') : v.builtin ? t('builtin.' + v.builtin)
+  : v.connector ? `${v.connector.name}: ${v.connector.action}` : v.none ? '' : 'Macro');
 
 function resize(b, w, h2) {
   w = Math.max(1, Math.round(w) || 1);

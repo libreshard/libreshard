@@ -116,7 +116,7 @@ test('updates show the version and the key changes; bundled and linked ids are r
   const existing = { bundled: false, linked: false, manifest: { version: '1.0.0', keys: ['f13', 'ctrl+s'] } };
   const r = await prepare(file, { existing });
   try {
-    assert.deepEqual(r.update, { fromVersion: '1.0.0', addedKeys: ['f14'], removedKeys: ['ctrl+s'], addedState: [], addedPointer: false, changedActions: [], removedActions: [] });
+    assert.deepEqual(r.update, { fromVersion: '1.0.0', addedKeys: ['f14'], removedKeys: ['ctrl+s'], addedState: [], addedPointer: false, addedConnectors: [], changedActions: [], removedActions: [] });
   } finally { r.cleanup(); }
   assert.match((await prepare(file, { existing: { ...existing, bundled: true } })).errors.join(), /bundled/);
   assert.match((await prepare(file, { existing: { ...existing, linked: true } })).errors.join(), /linked/);
