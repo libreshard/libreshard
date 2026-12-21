@@ -1831,7 +1831,17 @@ async function start() {
     panel: editing.panel, images: editing.images, warnings: editing.warnings, imported: editing.imported || null,
     copyOf: editing.copy ? { name: editing.copy.name, version: editing.copy.from.version, kind: editing.copy.kind } : null,
     custom: customOf(editing.id),
+    connectors: editorConnectors(),
   }));
+  // The installed connectors, for the editor's "Connector" choices, what buttons follow and the text
+  // tokens: their actions and what they publish, in the user's language
+  const editorConnectors = () => connectorStore.all().map((e) => ({ id: e.id, name: e.manifest.name || e.id, enabled: e.enabled, manifest: localConnector(e.manifest) }));
+  // What a connector publishes now (its scenes, its sources), for picking params and values
+  editorHandle('editor:connector-state', (id) => {
+    const e = connectorStore.get(id);
+    if (!e) throw new Error('Unknown connector');
+    return { ok: true, state: connectorHost.state(e.id) };
+  });
   // What the user chose on this PC (Actions window) for the actions of the panel being edited, as
   // the tablet would see it (a sound by its id, for its name), plus { none: true } for an action left
   // unassigned: { actionId: value }
@@ -1910,10 +1920,24 @@ async function start() {
       names: {
         key: (combo) => Keycodes.label(combo, process.platform), macro: 'Macro', open: t('editor.kind.open'), sound: t('editor.kind.sound'), value: t('editor.type.slider'),
         long: (label) => t('editor.nameLong', { label }), double: (label) => t('editor.nameDouble', { label }),
+        connector: (d) => { const l = connectorLabel(d); return `${l.name}: ${l.action}` + (d.value !== undefined ? ' · ' + d.value : ''); },
       },
     });
     const checked = validateManifest(built.manifest, { appVersion: app.getVersion() });
     if (!checked.ok) throw new Error(checked.errors.join('\n'));
+    // A connector action with what it needs (params) was picked here, on the PC: it becomes this
+    // PC's binding when it's new or changed since the last save, or the action has none (a choice
+    // made later in the Actions window stays). The manifest has it without a default.
+    const prevDefaults = new Map(((editing.id && editing.panel && editing.panel.actions) || []).map((a) => [a.id, JSON.stringify(a.default ?? null)]));
+    const picked = [];
+    for (const a of r.panel.actions) {
+      if (!a.default?.params) continue;
+      const binding = cleanBinding(a.default);
+      const ca = connectorStore.get(binding.connector)?.manifest.actions.find((x) => x.id === binding.action);
+      const own = checked.manifest.actions.find((x) => x.id === a.id);
+      if (ca && !connectorFits(own, binding, ca)) throw new Error(t('editor.connectorInvalid', { name: a.label || a.id }));
+      picked.push({ id: a.id, binding, fresh: prevDefaults.get(a.id) !== JSON.stringify(a.default) });
+    }
     // Actions whose default changed in the editor: what the user picked for them in the Actions
     // window goes, so the keys just chosen here are the ones that work. So does what was picked for
     // actions the panel no longer has (pruneBindings), whose ids a new action may take.
@@ -1931,6 +1955,7 @@ async function start() {
       store.pruneBindings(built.manifest.id);
       const own = store.bindingsOf(built.manifest.id);
       for (const actionId of changed) if (own[actionId]) store.setBinding(built.manifest.id, actionId, null);
+      for (const x of picked) if (x.fresh || !store.bindingsOf(built.manifest.id)[x.id]) store.setBinding(built.manifest.id, x.id, x.binding);
       // What the editor picked to open or play, for actions of that kind
       for (const a of checked.manifest.actions) {
         const b = targets[a.id];
@@ -1959,6 +1984,7 @@ async function start() {
     });
     editing.id = built.manifest.id;
     editing.meta = { ...editing.meta, name, icon, tags, version: built.manifest.version };
+    editing.panel = r.panel; // what the next save compares its connector picks with
     editing.imported = null;
     editing.copy = null; // from now on the copy is the user's own and saves in place
     editing.dirty = false;

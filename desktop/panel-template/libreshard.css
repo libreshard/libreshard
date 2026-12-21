@@ -229,7 +229,7 @@ body.lsp-body { background: var(--lsp-bg, radial-gradient(110% 80% at 100% 0%, #
   font-family: var(--lsp-font, var(--ls-font));
   font-size: calc(clamp(13px, 2.2vmin, 19px) * var(--lsp-scale, 1));
 }
-.lsp-btn:active, .lsp-btn.is-active {
+.lsp-btn:active, .lsp-btn.is-active, .lsp-btn.lsp-lit {
   background: var(--lsp-active, var(--ls-cyan)); border-color: var(--lsp-active, var(--ls-cyan));
   color: var(--lsp-active-text, var(--ls-navy));
 }
@@ -250,15 +250,15 @@ body.lsp-body { background: var(--lsp-bg, radial-gradient(110% 80% at 100% 0%, #
 
 /* A background image covers the button (its color shows through transparent parts); pressing it
    lays the pressed color over the image instead of hiding it */
-.lsp-btn.lsp-has-bg, .lsp-btn.lsp-has-bg:active, .lsp-btn.lsp-has-bg.is-active {
+.lsp-btn.lsp-has-bg, .lsp-btn.lsp-has-bg:active, .lsp-btn.lsp-has-bg.is-active, .lsp-btn.lsp-has-bg.lsp-lit {
   background: var(--lsp-bg-image) center / cover no-repeat, var(--lsp-bg-color, var(--ls-surface));
 }
 .lsp-has-bg::before {
   content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none;
   background: var(--lsp-active, var(--ls-cyan)); opacity: 0; transition: opacity .08s;
 }
-.lsp-has-bg:active::before, .lsp-has-bg.is-active::before { opacity: .45; }
-.lsp-btn.lsp-has-bg:active, .lsp-btn.lsp-has-bg.is-active { color: var(--lsp-text, #fff); }
+.lsp-has-bg:active::before, .lsp-has-bg.is-active::before, .lsp-has-bg.lsp-lit::before { opacity: .45; }
+.lsp-btn.lsp-has-bg:active, .lsp-btn.lsp-has-bg.is-active, .lsp-btn.lsp-has-bg.lsp-lit { color: var(--lsp-text, #fff); }
 .lsp-has-bg .lsp-text, .lsp-has-bg .ls-key { text-shadow: 0 1px 2px #000, 0 0 4px #000; color: #fff; }
 .lsp-has-bg .lsp-emoji, .lsp-has-bg .ls-i, .lsp-has-bg .ls-key { position: relative; }
 

@@ -14,6 +14,10 @@
 // that sets the master volume follows it, except while the finger is on it. Texts with {volume},
 // {cpu}, {ram}, {media.title}, {media.artist} or {app} show that live data from the PC (Shard.onState);
 // the editor's preview shows them as written.
+// Connectors (0.8): a text may show what a connector publishes ({obs.scene}), and a press or toggle
+// button with "state" lights up while that state is true or equals its "is". A toggle that follows a
+// state shows the look of the state it's in and runs the action that changes it; while the state is
+// unknown (the connector isn't connected) it works on its own, as any toggle.
 (() => {
   const FONTS = { mono: 'var(--ls-mono)', serif: 'Georgia, Cambria, "Times New Roman", serif' };
   const SCALE = { s: '0.85', l: '1.2' };
@@ -43,8 +47,9 @@
   }
   // What an action does by default, for a label: its keys, "Macro", or ↗ and ♪ for an action that
   // opens something or plays a sound (picked on the PC)
-  const defaultLabel = (a) => (!a || a.kind === 'value' ? '' : typeof a.default === 'string' ? keyLabel(a.default) : a.default ? 'Macro'
-    : a.kind === 'open' ? '↗' : a.kind === 'sound' ? '♪' : '');
+  const defaultLabel = (a) => (!a || a.kind === 'value' ? '' : typeof a.default === 'string' ? keyLabel(a.default)
+    : a.default?.connector ? a.default.connector + ': ' + (a.default.value ?? a.default.action) : a.default ? 'Macro'
+      : a.kind === 'open' ? '↗' : a.kind === 'sound' ? '♪' : '');
 
   // The panel's look as variables on <html>: its theme's base colors (--ls-*, from themes.js) and
   // its settings (panel.json "style" over the theme's, as --lsp-*); the background goes on <body>.
@@ -104,7 +109,25 @@
               : d.app?.name;
     return typeof v === 'string' && v ? v : '—';
   }
-  const fillLive = (text, d) => text.replace(LIVE_TEXT, (_, token) => liveValue(token, d || {}));
+  // What a connector publishes, as text: a number with at most one decimal, a list by its length,
+  // true and false as ● and ○; '—' while unknown
+  const CONNECTOR_TEXT = /\{(?!media\.)([a-z0-9-]{1,64})\.([a-z0-9_-][a-z0-9_.-]{0,63})\}/g;
+  const own = (o, k) => !!o && typeof o === 'object' && Object.prototype.hasOwnProperty.call(o, k);
+  const stateOf = (d, id, key) => (own(d?.connectors, id) && own(d.connectors[id], key) ? d.connectors[id][key] : undefined);
+  function connectorValue(v) {
+    if (typeof v === 'number' && Number.isFinite(v)) return String(Math.round(v * 10) / 10);
+    if (typeof v === 'boolean') return v ? '●' : '○';
+    if (Array.isArray(v)) return String(v.length);
+    return typeof v === 'string' && v ? v : '—';
+  }
+  const fillLive = (text, d) => text.replace(LIVE_TEXT, (_, token) => liveValue(token, d || {}))
+    .replace(CONNECTOR_TEXT, (_, id, key) => connectorValue(stateOf(d, id, key)));
+  // Whether a button's "state" holds now: true, false, or null while unknown
+  function lit(state, d) {
+    const v = stateOf(d, state.connector, state.key);
+    if (v === undefined || v === null) return null;
+    return state.is === undefined ? v === true : v === state.is;
+  }
   // A text with its tokens filled in; as written where there is no shard API (the editor's preview)
   const liveText = (text) => (window.Shard ? fillLive(text, live) : text);
   const showLive = () => { for (const [el, text] of liveTexts) el.textContent = liveText(text); };
@@ -122,8 +145,7 @@
     else if (icon?.kind === 'emoji') parts.push(make('span', 'lsp-emoji', icon.text));
     if (look.label) {
       const label = make('span', 'lsp-text', liveText(look.label));
-      LIVE_TEXT.lastIndex = 0;
-      if (LIVE_TEXT.test(look.label)) liveTexts.add([label, look.label]);
+      if (look.label.search(LIVE_TEXT) >= 0 || look.label.search(CONNECTOR_TEXT) >= 0) liveTexts.add([label, look.label]);
       if (look.labelSize && look.labelSize !== 'm') label.classList.add('lsp-' + look.labelSize);
       if (look.labelPos === 'top') parts.unshift(label); else parts.push(label);
     } else if (!icon && look.does !== undefined && (look.does || window.Shard)) {
@@ -459,10 +481,16 @@
       }
     }
 
+    // A toggle's state: what it follows, once known, else its own
+    const isOn = (b) => {
+      const l = b.state && window.Shard ? lit(b.state, live) : null;
+      return l === null ? !!saved.toggles[b.id] : l;
+    };
     function button(b) {
-      let look = b.type === 'toggle' && saved.toggles[b.id] && b.alt ? { ...b, ...b.alt } : b;
+      const on = b.type === 'toggle' && isOn(b);
+      let look = on && b.alt ? { ...b, ...b.alt } : b;
       // The action this button runs now (a toggle's depends on its state)
-      const action = b.action || (b.actions && b.actions[saved.toggles[b.id] ? 1 : 0]);
+      const action = b.action || (b.actions && b.actions[on ? 1 : 0]);
       if (action && b.type !== 'slider') look = { ...look, does: defaultLabel(actions.get(action)) };
       // A page button with nothing to show says where it goes
       if (b.type === 'page' && !look.label && !look.icon) {
@@ -505,14 +533,27 @@
         const what = action ? actions.get(action)?.label || look.does : b.type === 'page' ? b.page : '';
         if (what) el.setAttribute('aria-label', what);
       }
+      // Following a connector's state: lit while it holds (a toggle by its look, above), and drawn
+      // again when it changes
+      if (b.state) {
+        const now = window.Shard ? lit(b.state, live) : null;
+        followers.set(el, [b, now]);
+        if (b.type === 'press') {
+          el.classList.toggle('lsp-lit', now === true);
+          el.setAttribute('aria-pressed', String(now === true));
+        }
+      }
       if (b.type === 'toggle') {
-        el.setAttribute('aria-pressed', String(!!saved.toggles[b.id]));
+        el.setAttribute('aria-pressed', String(on));
         el.addEventListener('click', (e) => {
           if (afterSwipe(e)) return;
-          const on = !!saved.toggles[b.id];
-          if (window.Shard) Shard.action(b.actions[on ? 1 : 0], b.tapSound ? { tapSound: b.tapSound } : undefined);
-          if (on) delete saved.toggles[b.id]; else saved.toggles[b.id] = 1;
+          const now = isOn(b);
+          if (window.Shard) Shard.action(b.actions[now ? 1 : 0], b.tapSound ? { tapSound: b.tapSound } : undefined);
+          // A toggle that follows a known state changes when the state does
+          if (b.state && window.Shard && lit(b.state, live) !== null) return;
+          if (now) delete saved.toggles[b.id]; else saved.toggles[b.id] = 1;
           remember();
+          followers.delete(el);
           el.replaceWith(button(b));
           showActions();
         });
@@ -531,10 +572,22 @@
     // On the tablet the labels show what the user chose on the PC, and unassigned actions are dimmed
     const showActions = () => { if (values && window.LS && LS.showActions) LS.showActions(values, '—'); };
 
+    // Buttons on screen that follow a connector's state: element → [button, lit when drawn]
+    const followers = new Map();
+    function follow() {
+      for (const [el, [b, was]] of [...followers]) {
+        if (lit(b.state, live) === was || !el.isConnected) continue;
+        followers.delete(el);
+        el.replaceWith(button(b));
+      }
+      showActions();
+    }
+
     function draw() {
       shown.clear();
       liveTexts.clear();
       sliders.clear();
+      followers.clear();
       grid.replaceChildren(...pages[current].buttons.map(button));
       tick();
       showActions();
@@ -576,9 +629,9 @@
     }
 
     // Live data, when the panel shows any (the manifest asks for it; the user approved it or not)
-    const wantsLive = pages.some((p) => p.buttons.some((b) => b.type === 'slider' ||
-      [b.label, b.alt?.label].some((text) => text && text.search(LIVE_TEXT) >= 0)));
-    onLive = (d) => { live = d && typeof d === 'object' ? d : {}; showLive(); followVolume(); };
+    const wantsLive = pages.some((p) => p.buttons.some((b) => b.type === 'slider' || b.state ||
+      [b.label, b.alt?.label].some((text) => text && (text.search(LIVE_TEXT) >= 0 || text.search(CONNECTOR_TEXT) >= 0))));
+    onLive = (d) => { live = d && typeof d === 'object' ? d : {}; showLive(); followVolume(); follow(); };
     if (window.Shard && wantsLive && Shard.onState) {
       if (!watching) { watching = true; Shard.onState((d) => onLive(d)); }
       Shard.state().then((d) => onLive(d)).catch(() => {});
@@ -606,7 +659,7 @@
     return { showPage: (id) => { const i = pages.findIndex((p) => p.id === id); if (i >= 0) { current = i; draw(); } } };
   }
 
-  window.LibrePanel = { render, swipeStep, clockTime, cleanWidget, fillLive };
+  window.LibrePanel = { render, swipeStep, clockTime, cleanWidget, fillLive, lit };
 
   if (window.LS_PANEL) {
     const start = () => render(window.LS_PANEL, document.getElementById('panel'), { name: window.LS_PANEL_NAME });

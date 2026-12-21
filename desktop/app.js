@@ -902,7 +902,7 @@ function connectorChip(b) {
 }
 // Whether a connector's action can serve a shard's action: a slider goes to a value action of the
 // same sort (texts or numbers), a button to any (a value action then with a fixed value)
-const connectorServes = (a, ca) => (a.kind === 'value' ? ca.kind === 'value' && !!a.options === !!ca.options : true);
+const connectorServes = P.connectorServes;
 // What an action of kind "open" or "sound" says while nothing is picked
 const pickKind = (a) => (a.kind === 'open' || a.kind === 'sound' || a.kind === 'value' ? a.kind : null);
 // What an action without a default says it waits for
@@ -1108,48 +1108,15 @@ function drawActions() {
     return h('button', { class: 'btn small' + (connecting ? ' on' : ''), onclick: () => (connecting ? closeConnectorPick() : openConnectorPick(a)) }, t('actions.connector'));
   }
 
-  // Pick a connector, one of its actions, what that action needs (from the lists the connector
-  // publishes now: its scenes, its sources) and, for a button, the value it sets
+  // The shared picker (pickers.js); here a choice is saved at once
   function connectorPicker(a) {
-    const p = v.connPick;
-    const usable = (state.connectors || []).filter((c) => c.manifest.actions.some((ca) => connectorServes(a, ca)));
-    const c = usable.find((x) => x.id === p.connector) || null;
-    const acts = c ? c.manifest.actions.filter((ca) => connectorServes(a, ca)) : [];
-    const ca = acts.find((x) => x.id === p.act) || null;
-    const list = (name) => (p.lists && Array.isArray(p.lists[name]) ? p.lists[name] : []);
-    const listSelect = (name, current, onchange) => (list(name).length
-      ? h('select', { onchange: (e) => onchange(e.target.value || undefined) },
-        h('option', { value: '' }, t('actions.connectorPick')),
-        list(name).map((x) => h('option', { value: x, selected: x === current }, x)))
-      : h('div', { class: 'hint small' }, p.lists ? t('actions.connectorNoList', { name: c.name }) : t('actions.connectorLoading')));
-    // A button that goes to a value action sets a fixed value
-    const fixed = ca && a.kind !== 'value' && ca.kind === 'value';
-    const ready = ca && (ca.params || []).every((x) => p.params[x.id]) && (!fixed || p.value !== undefined);
-    const use = () => {
-      const binding = { connector: c.id, action: ca.id };
-      if ((ca.params || []).length) binding.params = Object.fromEntries(ca.params.map((x) => [x.id, p.params[x.id]]));
-      if (fixed) binding.value = p.value;
-      v.connPick = null;
-      setActionKey(a.id, binding);
-    };
-    return h('div', { class: 'picker connector-pick' },
-      h('div', { class: 'setting' }, h('label', { class: 'grow' }, t('actions.connectorWhich')),
-        h('select', { onchange: (e) => { Object.assign(p, { connector: e.target.value, act: null, params: {}, value: undefined, lists: null }); loadConnectorLists(); drawActions(); } },
-          usable.map((x) => h('option', { value: x.id, selected: x.id === p.connector }, x.name + (x.enabled ? '' : ' (' + t('actions.connectorDisabled') + ')'))))),
-      c ? h('div', { class: 'setting' }, h('label', { class: 'grow' }, t('actions.connectorAction')),
-        h('select', { onchange: (e) => { Object.assign(p, { act: e.target.value || null, params: {}, value: undefined }); drawActions(); } },
-          h('option', { value: '' }, t('actions.connectorPick')),
-          acts.map((x) => h('option', { value: x.id, selected: x.id === p.act }, x.label)))) : null,
-      ca ? (ca.params || []).map((x) => h('div', { class: 'setting' }, h('label', { class: 'grow' }, x.label),
-        listSelect(x.from, p.params[x.id], (val) => { p.params[x.id] = val; drawActions(); }))) : null,
-      fixed ? h('div', { class: 'setting' }, h('label', { class: 'grow' }, t('actions.connectorValue')),
-        ca.options ? listSelect(ca.options, p.value, (val) => { p.value = val; drawActions(); })
-          : h('input', { type: 'number', min: ca.min, max: ca.max, step: ca.step, value: p.value ?? '',
-            oninput: (e) => { const n = Number(e.target.value); p.value = e.target.value !== '' && n >= ca.min && n <= ca.max ? n : undefined; drawActions(); } })) : null,
-      c && !c.enabled ? h('div', { class: 'hint small warn-text' }, t('actions.connectorOff', { name: c.name })) : null,
-      h('div', { class: 'buttons' },
-        h('button', { class: 'btn small', onclick: closeConnectorPick }, t('action.cancel')),
-        h('button', { class: 'btn small primary', disabled: !ready, onclick: use }, t('actions.connectorUse'))));
+    return P.connectorPicker(ui, v.connPick, {
+      connectors: state.connectors || [],
+      action: a,
+      loadLists: loadConnectorLists,
+      use: (binding) => { v.connPick = null; setActionKey(a.id, binding); },
+      cancel: closeConnectorPick,
+    });
   }
 
   // The pickers are shared with the shard editor (pickers.js); here a choice is saved at once
