@@ -44,6 +44,9 @@ JavaScript, written by anyone, that run inside the viewer.
 | Connections from outside your home network | By default only private addresses (LAN, link-local, Tailscale's range) can connect. On Windows, the installer offers firewall rules for private networks only: one for the server (TCP) and one for name lookups (UDP port 5353). |
 | Oversized or flooding messages | Messages are limited in size and rate; floods close the connection. Releasing a key is never dropped, so no key stays stuck. |
 | A malicious shard zip | Archives are extracted with checks for path traversal, links, size and file count. |
+| A connector (0.8) tries to reach your files, the internet or your network | A connector runs on the PC in a hidden, sandboxed page with no access to your files and no network of its own. LibreShard opens each connection for it, only to the destinations its manifest declares or the address you typed in its settings, and checks where each name really points when connecting and on every redirect, so a name on the internet can't be turned into one on your network. It can never connect to LibreShard itself. |
+| A connector you install from someone else | Connectors are installed only from the PC, from a file or a web address, never from a tablet. The review shows where it connects (the internet apart), what it can do, what it publishes for shards and which passwords it keeps; an update that adds any of them shows what's new. You can disable it, restart it or uninstall it in the Connectors tab, which also shows its log. |
+| A connector's passwords and keys | They're stored encrypted on the PC (see the Linux note below) and only the connector receives them: never the PC window after you save them, the tablets, shards, the log or backups. |
 
 The full list of rules the code must keep is in [CONTEXT.md §6](CONTEXT.md#6-security-model).
 
@@ -67,7 +70,13 @@ These are documented on purpose. Keep them in mind:
 - **Killing the app abruptly** while a key is held can leave that key pressed. A normal quit releases
   every key.
 - **On Linux, Chromium's storage isn't encrypted with the desktop keyring** (`--password-store=basic`),
-  so opening the panel never asks to create one. LibreShard keeps no secrets there.
+  so opening the panel never asks to create one. LibreShard keeps no secrets there. The passwords and
+  keys of connectors are therefore stored in your profile without real encryption on Linux (as OBS
+  does with its own password); the connector's settings say so. On Windows and macOS they're
+  encrypted by the system (DPAPI, the Keychain).
+- **A connector does what its author wrote, within its destinations.** LibreShard limits where it
+  connects and what it reaches on the PC, not what it does with the program it talks to: a connector
+  for OBS can stop your stream. Install connectors you trust, and read the review.
 - **Wayland (Linux) and macOS** are not fully supported: detecting the app in front may fail there,
   in which case shards limited to certain apps are blocked rather than allowed.
 
@@ -76,7 +85,7 @@ These are documented on purpose. Keep them in mind:
 LibreShard sends no data about you anywhere. There's no telemetry, no account and no cloud service:
 the app talks to the devices you pair on your own network, and shards can't reach the network.
 
-It connects outside your network in three cases.
+It connects outside your network in three cases, plus the connectors you install.
 
 The **check for new versions**: once a day, and when
 you press "Check now", it asks GitHub's API (`api.github.com`) which LibreShard release is the
@@ -101,6 +110,11 @@ reach devices on your network. A `libreshard://install?url=…` link on a web pa
 download, but only after LibreShard asks you (showing the server) and never installs without the
 review. The log keeps only the server's name, never the full address (download
 links often carry tokens).
+
+**Connectors** (0.8) that you install connect only to the destinations listed in their review, or
+to the address you type in their settings, and only through LibreShard (they have no network of
+their own). Most talk to a program on your PC or your network (OBS, for example); a destination on
+the internet is shown apart in the review. What they send there is up to the connector.
 
 To help with bug reports, the app keeps a log on your PC (`logs/libreshard.log` in its data folder).
 It never leaves the PC unless you copy it into a report yourself, and it holds no keys typed, window

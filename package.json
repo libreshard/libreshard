@@ -93,6 +93,7 @@
       "shard-base/icons.js",
       "focus/**",
       "live/**",
+    "connectors/**",
       "i18n/**",
       "desktop/**",
       "viewer/**",

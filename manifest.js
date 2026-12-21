@@ -164,4 +164,4 @@ function classifyKeys(keys, { types = false } = {}) {
   return { dangerous, normal, canType, warning: dangerous.length > 0 && canType };
 }
 
-module.exports = { validateManifest, classifyKeys, compareVersions, httpsUrl, TAGS, MAX_TAGS, cleanTags, STATE_KINDS };
+module.exports = { validateManifest, classifyKeys, compareVersions, versionParts, httpsUrl, TAGS, MAX_TAGS, cleanTags, STATE_KINDS, LICENSE, ID };

@@ -38,7 +38,8 @@ function compareVersions(a, b) {
   return 0;
 }
 
-// Asks GitHub for the latest release. fetch is injectable (Electron's net.fetch in the app).
+// Asks GitHub for the latest release, with Node's fetch (Chromium in LibreShard resolves no names:
+// see main.js). fetch is injectable for the tests.
 // Resolves with { latest: '0.4.0', newer: true|false }; rejects on network errors or odd answers.
 async function checkLatest({ current, fetch = globalThis.fetch, timeoutMs = TIMEOUT_MS }) {
   const res = await fetch(LATEST_URL, {

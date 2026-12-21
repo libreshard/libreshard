@@ -9,10 +9,20 @@
 //     { "id": "title", "type": "text", "label": "Title", "maxLength": 40 },
 //     { "id": "accent", "type": "color", "label": "Accent", "default": "#22d3ee" }
 //   ]
+//
+// Connectors (connectors/manifest.js) also use "host" (a host name or IP address the user types on
+// the PC, which the connector may then reach) and "secret" (a password, kept with safeStorage and
+// never shown again). Shards can't declare those two.
+
+const { isIP } = require('net');
 
 const TYPES = ['toggle', 'select', 'number', 'text', 'color'];
+const CONNECTOR_TYPES = ['host', 'secret'];
 const ID = /^[a-z0-9_-]{1,32}$/;
 const COLOR = /^#[0-9a-f]{6}$/i;
+// A host name (letters, digits, hyphens, dots) or an IPv4/IPv6 address, without a port
+const HOSTNAME = /^(?=.{1,253}$)[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$/;
+const SECRET_MAX = 500;
 const MAX_SETTINGS = 30;
 const MAX_OPTIONS = 20;
 
@@ -46,14 +56,22 @@ function cleanValue(item, v) {
     }
     case 'text': return typeof v === 'string' ? v.slice(0, item.maxLength) : undefined;
     case 'color': return typeof v === 'string' && COLOR.test(v) ? v.toLowerCase() : undefined;
+    case 'host': {
+      if (typeof v !== 'string') return undefined;
+      const host = v.trim().toLowerCase().replace(/^\[|\]$/g, '');
+      return host === '' || HOSTNAME.test(host) || isIP(host) ? host : undefined;
+    }
+    case 'secret': return typeof v === 'string' && v.length <= SECRET_MAX ? v : undefined;
     default: return undefined;
   }
 }
 
-const FALLBACK = { toggle: false, text: '', color: '#22d3ee' };
+const FALLBACK = { toggle: false, text: '', color: '#22d3ee', host: '' };
 
 // Checks the manifest's "settings". Returns { errors, schema } with a clean schema.
-function validateSchema(list) {
+// `connector`: also accept the connector-only types (host, secret)
+function validateSchema(list, { connector = false } = {}) {
+  const types = connector ? [...TYPES, ...CONNECTOR_TYPES] : TYPES;
   const errors = [];
   if (list === undefined) return { errors, schema: [] };
   if (!Array.isArray(list)) return { errors: ['"settings" must be a list'], schema: [] };
@@ -67,7 +85,7 @@ function validateSchema(list) {
     if (typeof raw.id !== 'string' || !ID.test(raw.id)) { errors.push(`${where}: "id" must use lowercase letters, digits, "-" or "_" (max 32)`); continue; }
     if (seen.has(raw.id)) { errors.push(`setting "${raw.id}" is repeated`); continue; }
     seen.add(raw.id);
-    if (!TYPES.includes(raw.type)) { errors.push(`setting "${raw.id}": "type" must be one of ${TYPES.join(', ')}`); continue; }
+    if (!types.includes(raw.type)) { errors.push(`setting "${raw.id}": "type" must be one of ${types.join(', ')}`); continue; }
     const label = cleanLabel(raw.label);
     if (!label) { errors.push(`setting "${raw.id}" needs a "label"`); continue; }
 
@@ -91,6 +109,12 @@ function validateSchema(list) {
       if (item.min !== undefined && item.max !== undefined && item.min > item.max) errors.push(`setting "${raw.id}": "min" is above "max"`);
     }
     if (raw.type === 'text') item.maxLength = Number.isInteger(raw.maxLength) && raw.maxLength > 0 ? Math.min(raw.maxLength, 200) : 100;
+    // A secret has no value in the manifest: only the user types it, on the PC
+    if (raw.type === 'secret') {
+      if (raw.default !== undefined) { errors.push(`setting "${raw.id}": a secret can't have a "default"`); continue; }
+      schema.push(item);
+      continue;
+    }
 
     const fallback = item.type === 'select' ? item.options[0].value : item.type === 'number' ? (item.min ?? 0) : FALLBACK[item.type];
     if (raw.default === undefined) item.default = cleanValue(item, fallback);
@@ -103,10 +127,12 @@ function validateSchema(list) {
   return { errors, schema };
 }
 
-// Every declared setting with a valid value: the saved one when valid, else the default
+// Every declared setting with a valid value: the saved one when valid, else the default. Secrets
+// aren't values: connectors/store.js keeps them apart.
 function resolveValues(schema, saved = {}) {
   const out = {};
   for (const item of schema) {
+    if (item.type === 'secret') continue;
     const v = saved && Object.prototype.hasOwnProperty.call(saved, item.id) ? cleanValue(item, saved[item.id]) : undefined;
     out[item.id] = v === undefined ? item.default : v;
   }
@@ -119,7 +145,7 @@ function checkValues(schema, values) {
   const out = {};
   for (const [id, v] of Object.entries(values)) {
     const item = schema.find((s) => s.id === id);
-    if (!item) throw new Error(`Unknown setting "${id}"`);
+    if (!item || item.type === 'secret') throw new Error(`Unknown setting "${id}"`);
     const clean = cleanValue(item, v);
     if (clean === undefined) throw new Error(`Invalid value for "${id}"`);
     out[id] = clean;
@@ -127,4 +153,4 @@ function checkValues(schema, values) {
   return out;
 }
 
-module.exports = { validateSchema, resolveValues, checkValues, cleanValue, cleanLabel, labelFor };
+module.exports = { validateSchema, resolveValues, checkValues, cleanValue, cleanLabel, labelFor, SECRET_MAX };
