@@ -43,7 +43,7 @@ test('bundled and user connectors load; broken folders are listed as rejected', 
     writeConnector(t.paths.dir, 'obs', manifest('obs'));
     writeConnector(t.paths.dir, 'bad', { id: 'bad' });
     const s = t.make();
-    assert.deepEqual(s.all().map((e) => [e.id, e.bundled, e.enabled]), [['obs', true, true], ['mine', false, true]]);
+    assert.deepEqual(s.all().map((e) => [e.id, e.bundled, e.enabled]), [['obs', true, false], ['mine', false, true]], 'a bundled one starts off');
     const why = Object.fromEntries(s.rejected.map((r) => [r.folder, r.errors.join(' ')]));
     assert.match(why['wrong-folder'], /named like its id/);
     assert.match(why.nomain, /missing/);
@@ -75,13 +75,15 @@ test('installing copies the folder, keeps settings across updates, and uninstall
   } finally { t.cleanup(); }
 });
 
-test('bundled connectors can be disabled but not uninstalled or replaced', () => {
+test('bundled connectors start off, can be turned on and off, but not uninstalled or replaced', () => {
   const t = setup();
   try {
     writeConnector(t.paths.bundledDir, 'obs', manifest('obs'));
     const s = t.make();
     assert.throws(() => s.uninstall('obs'), /only be disabled/);
     assert.throws(() => s.install(t.paths.bundledDir, manifest('obs')), /bundled/);
+    s.setEnabled('obs', true);
+    assert.equal(t.make().get('obs').enabled, true, 'saved');
     s.setEnabled('obs', false);
     assert.equal(t.make().get('obs').enabled, false, 'saved');
   } finally { t.cleanup(); }

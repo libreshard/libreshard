@@ -77,9 +77,12 @@ class ConnectorStore extends EventEmitter {
     return e ? this.view(e) : null;
   }
 
+  // A bundled connector starts off until the user turns it on: each one running costs a hidden page,
+  // and most need setting up in the other program first (OBS's WebSocket server is off by default).
+  // One the user installed starts on, since they just approved it.
   view(e) {
     const s = this.state[e.id] || {};
-    return { ...e, enabled: s.enabled !== false, source: s.source || null };
+    return { ...e, enabled: typeof s.enabled === 'boolean' ? s.enabled : !e.bundled, source: s.source || null };
   }
 
   require(id) {
