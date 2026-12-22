@@ -59,7 +59,7 @@ test('destinations: literal or from settings, with their kind of place', () => {
   assert.equal(hostKind('printer.local'), 'lan');
   assert.equal(hostKind('8.8.8.8'), 'internet');
   assert.equal(hostKind('api.example.com'), 'internet');
-  for (const bad of ['tcp://127.0.0.1:1', 'ws://{nope}:1', 'ws://{port}:1', 'ws://{host}:{host}', 'ws://127.0.0.1:70000', 'ws://bad_host:1', 'nonsense', 42]) {
+  for (const bad of ['ftp://127.0.0.1:1', 'tcp://127.0.0.1', 'udp://127.0.0.1:1/path', 'ws://{nope}:1', 'ws://{port}:1', 'ws://{host}:{host}', 'ws://127.0.0.1:70000', 'ws://bad_host:1', 'nonsense', 42]) {
     assert.equal(typeof parseDestination(bad, settings), 'string', String(bad));
   }
   assert.match(validateConnector(base({ connect: new Array(LIMITS.connect + 1).fill('ws://localhost:1') })).errors.join('\n'), /more than/);

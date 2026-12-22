@@ -6,6 +6,18 @@ All notable changes to LibreShard are listed here. The format follows
 
 ## [Unreleased]
 
+### Connectors
+
+- **TCP, UDP and OSC.** Besides web requests and WebSockets, a connector can open a TCP or UDP
+  socket, so it can talk to audio mixers, Bitfocus Companion, lighting and video gear, or a game's
+  API. Its manifest lists them in `connect` like the rest (`udp://192.168.1.20:10023`,
+  `tcp://{host}:{port}`), the review shows them, and LibreShard only opens them to those places,
+  with the same checks. A UDP socket can send and receive OSC messages and bundles, which
+  LibreShard encodes and checks for it. For connector authors: `Connector.socket(url, { osc })`,
+  and `minAppVersion` 0.8.1.
+- A connector's details now show the port the user set for a destination whose setting has a
+  hyphen in its name (`{osc-port}`), instead of the placeholder.
+
 ## [0.8.0] - 2026-12-21
 
 Connectors: shards can control other apps and show their state. OBS Studio comes with

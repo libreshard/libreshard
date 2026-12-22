@@ -654,7 +654,7 @@ const runMessage = (run) => (run.status === 'restarting' || run.status === 'cras
   : run.message);
 // Where a connector may connect, grouped by kind of place: this PC, the user's network, an address
 // set on the PC, or the internet (shown apart). With `values`, the settings fill in the {placeholders}.
-const destText = (d, values) => d.text.replace(/\{(\w+)\}/g, (m, id) => (values && values[id] !== undefined && values[id] !== '' ? String(values[id]) : m));
+const destText = (d, values) => d.text.replace(/\{([a-z0-9_-]+)\}/g, (m, id) => (values && values[id] !== undefined && values[id] !== '' ? String(values[id]) : m));
 function destinations(m, values) {
   const kinds = ['local', 'lan', 'user', 'internet'];
   return kinds.filter((k) => m.connect.some((d) => d.kind === k)).map((k) => h('div', { class: k === 'internet' ? 'warnbox warn' : null },
