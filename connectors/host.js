@@ -6,6 +6,7 @@
 // - The page has no network of its own: "fetch", "ws.*" and (0.8.1) "sock.*" messages, for TCP and
 //   UDP sockets, go to connectors/net.js, which only reaches the manifest's destinations. A UDP
 //   socket opened with { osc: true } carries OSC packets, encoded and decoded here (connectors/osc.js).
+//   "grpc.*" messages (0.8.1) make gRPC calls, with messages as bytes, through connectors/grpc.js.
 // - It reads (0.8.1) only the files and folders the user picked on the PC for its manifest's "files"
 //   ("files.*" messages, connectors/files.js), by name, without ever learning where they are.
 
@@ -24,6 +25,7 @@ const { nullLog } = require('../log');
 const net = require('./net');
 const osc = require('./osc');
 const { createFileAccess } = require('./files');
+const { createGrpcClient, LIMITS: GRPC_LIMITS } = require('./grpc');
 
 const TIMING = {
   helloMs: 10000, // the page must say hello this soon after opening
@@ -36,8 +38,8 @@ const TIMING = {
   stateEveryMs: 100, // state goes out at most this often
 };
 const LIMITS = {
-  sockets: 8, // WebSockets and TCP/UDP sockets together
-  fetches: 8,
+  sockets: 8, // WebSockets, TCP/UDP sockets and gRPC streams together
+  fetches: 8, // HTTP requests and unary gRPC calls together
   actions: 20, // actions waiting for the page's answer
   stateBytes: 256 * 1024,
   valueBytes: 64 * 1024,
@@ -67,7 +69,7 @@ function cleanStateValue(type, v) {
 }
 
 // isPaused(): whether the PC is paused (server.isPaused), which refuses actions
-function createConnectorHost({ open, store, log = nullLog, deny, isPaused = () => false, netImpl = net, fileAccess = createFileAccess, timing = {}, limits = {}, now = Date.now }) {
+function createConnectorHost({ open, store, log = nullLog, deny, isPaused = () => false, netImpl = net, fileAccess = createFileAccess, grpcClient = createGrpcClient, timing = {}, limits = {}, now = Date.now }) {
   const T = { ...TIMING, ...timing };
   const L = { ...LIMITS, ...limits };
   const events = new EventEmitter();
@@ -108,6 +110,12 @@ function createConnectorHost({ open, store, log = nullLog, deny, isPaused = () =
     inst.sockets.clear();
     for (const r of inst.raw.values()) { try { r.close(); } catch { /* already closed */ } }
     inst.raw.clear();
+    // Cancelled quietly: the page is going
+    const calls = [...inst.calls.values()];
+    inst.calls.clear();
+    for (const c of calls) c.cancel();
+    if (inst.grpc) inst.grpc.close();
+    inst.grpc = null;
     if (inst.files) inst.files.close();
     inst.files = null;
     inst.watches.clear();
@@ -122,7 +130,7 @@ function createConnectorHost({ open, store, log = nullLog, deny, isPaused = () =
     let inst = instances.get(id);
     if (inst && inst.page) return; // already running
     if (!inst) {
-      inst = { id, status: null, message: '', state: {}, logs: [], sockets: new Map(), raw: new Map(), watches: new Map(), reads: 0, pending: new Map(), failures: 0, fetches: 0, seq: 0, page: null };
+      inst = { id, status: null, message: '', state: {}, logs: [], sockets: new Map(), raw: new Map(), calls: new Map(), grpc: null, watches: new Map(), reads: 0, pending: new Map(), failures: 0, fetches: 0, seq: 0, page: null };
       instances.set(id, inst);
     }
     clearTimeout(inst.restartTimer);
@@ -265,6 +273,13 @@ function createConnectorHost({ open, store, log = nullLog, deny, isPaused = () =
         if (stop) { inst.watches.delete(msg.watch); stop(); }
         return;
       }
+      case 'grpc.unary': return onGrpcUnary(inst, msg);
+      case 'grpc.open': return onGrpcOpen(inst, msg);
+      case 'grpc.cancel': {
+        const c = inst.calls.get(msg.call);
+        if (c) c.cancel();
+        return;
+      }
       case 'sock.open': return onRawOpen(inst, msg);
       case 'sock.send': return onRawSend(inst, msg);
       case 'sock.close': {
@@ -325,7 +340,7 @@ function createConnectorHost({ open, store, log = nullLog, deny, isPaused = () =
     const sock = msg.sock;
     if (!isReq(sock) || inst.sockets.has(sock) || inst.raw.has(sock)) return;
     const event = (e) => send(inst, { type: 'ws.event', sock, ...e });
-    if (inst.sockets.size + inst.raw.size >= L.sockets) {
+    if (connections(inst) >= L.sockets) {
       event({ event: 'error', message: `At most ${L.sockets} connections at a time` });
       return event({ event: 'close', code: 1006, reason: '' });
     }
@@ -357,6 +372,71 @@ function createConnectorHost({ open, store, log = nullLog, deny, isPaused = () =
     });
   }
 
+  const connections = (inst) => inst.sockets.size + inst.raw.size + inst.calls.size;
+
+  /* ---------- gRPC (0.8.1) ---------- */
+
+  // One client per running connector: its connections close with the page
+  function grpcOf(inst) {
+    if (!inst.grpc) inst.grpc = grpcClient();
+    return inst.grpc;
+  }
+
+  // The message a page sends, as bytes: base64 of up to gRPC's message size
+  function grpcBytes(data) {
+    if (data === undefined || data === '') return Buffer.alloc(0);
+    if (typeof data !== 'string' || data.length > Math.ceil(GRPC_LIMITS.messageBytes / 3) * 4) return null;
+    return Buffer.from(data, 'base64');
+  }
+
+  // Starts a call; `onEnd` gets the end ({ status?, code, message, metadata }), once, later
+  function grpcCall(inst, msg, bytes, stream, onMessage, onEnd) {
+    const c = grpcOf(inst).call(msg.url, msg.method, bytes, { metadata: msg.metadata, timeout: msg.timeout, stream }, { targets: targetsOf(inst), deny });
+    c.on('message', onMessage);
+    c.on('end', (end) => {
+      if (end.code === 'notDeclared') pushLog(inst, 'warn', end.message);
+      onEnd(end);
+    });
+    return c;
+  }
+
+  // "grpc.unary" { req, url, method, data, metadata, timeout } → "grpc.result" { req, ok, value:
+  // { data, metadata } } or { req, ok: false, error: { code, status?, message, metadata } }
+  function onGrpcUnary(inst, msg) {
+    if (!isReq(msg.req)) return;
+    const page = inst.page;
+    const answer = (r) => { if (inst.page === page) reply(inst, { type: 'grpc.result', req: msg.req, ...r }); };
+    if (inst.fetches >= L.fetches) return answer({ ok: false, error: { code: 'busy', message: `At most ${L.fetches} requests at a time`, metadata: {} } });
+    const bytes = grpcBytes(msg.data);
+    if (!bytes) return answer({ ok: false, error: { code: 'badRequest', message: 'The message must be bytes', metadata: {} } });
+    inst.fetches++;
+    let data = null;
+    grpcCall(inst, msg, bytes, false, (m) => { data = m; }, (end) => {
+      inst.fetches--;
+      if (end.status === 0) answer({ ok: true, value: { data: data.toString('base64'), metadata: end.metadata } });
+      else answer({ ok: false, error: { code: end.code, ...(end.status === undefined ? {} : { status: end.status }), message: short(end.message, 500), metadata: end.metadata } });
+    });
+  }
+
+  // "grpc.open" { call, url, method, data, metadata, timeout } → "grpc.event" { call, event:
+  // 'message', data } for each message, then { call, event: 'end', code, status?, message, metadata }
+  function onGrpcOpen(inst, msg) {
+    const id = msg.call;
+    if (!isReq(id) || inst.calls.has(id)) return;
+    const page = inst.page;
+    const event = (e) => { if (inst.page === page) send(inst, { type: 'grpc.event', call: id, ...e }); };
+    const end = (e) => event({ event: 'end', code: e.code, ...(e.status === undefined ? {} : { status: e.status }), message: short(e.message, 500), metadata: e.metadata || {} });
+    if (connections(inst) >= L.sockets) return end({ code: 'busy', message: `At most ${L.sockets} connections at a time` });
+    const bytes = grpcBytes(msg.data);
+    if (!bytes) return end({ code: 'badRequest', message: 'The message must be bytes' });
+    const c = grpcCall(inst, msg, bytes, true, (m) => { if (inst.calls.get(id) === c) event({ event: 'message', data: m.toString('base64') }); }, (e) => {
+      if (inst.calls.get(id) !== c) return; // cancelled with the page
+      inst.calls.delete(id);
+      end(e);
+    });
+    inst.calls.set(id, c);
+  }
+
   // A TCP or UDP socket (0.8.1): "sock.open" { sock, url, osc }, then "sock.event" messages back:
   // open, data (base64, or an OSC packet), error and close (once)
   function onRawOpen(inst, msg) {
@@ -364,7 +444,7 @@ function createConnectorHost({ open, store, log = nullLog, deny, isPaused = () =
     if (!isReq(sock) || inst.sockets.has(sock) || inst.raw.has(sock)) return;
     const event = (e) => send(inst, { type: 'sock.event', sock, ...e });
     const refuse = (message) => { event({ event: 'error', message: short(message, 200) }); event({ event: 'close' }); };
-    if (inst.sockets.size + inst.raw.size >= L.sockets) return refuse(`At most ${L.sockets} connections at a time`);
+    if (connections(inst) >= L.sockets) return refuse(`At most ${L.sockets} connections at a time`);
     const withOsc = msg.osc === true;
     if (withOsc && !/^udp:/i.test(String(msg.url))) return refuse('OSC works over udp:// addresses');
     let r;

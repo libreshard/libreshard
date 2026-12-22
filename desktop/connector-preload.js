@@ -8,6 +8,7 @@ const actions = new Map(); // action id → the page's handler
 const sockets = new Map(); // sock id → { listeners }, WebSockets and TCP/UDP sockets alike
 const waiting = new Map(); // req id → { resolve, reject }
 const watches = new Map(); // watch id → the page's callback
+const calls = new Map(); // gRPC stream id → { listeners }
 let settings = null;
 let settingsReady;
 const settingsPromise = new Promise((resolve) => { settingsReady = resolve; });
@@ -30,6 +31,14 @@ function toBase64(bytes) {
   for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
   return btoa(s);
 }
+// Bytes from what a connector passes: a Uint8Array (or another view), an ArrayBuffer, or text as UTF-8
+function bytesOf(data, what) {
+  if (typeof data === 'string') return new TextEncoder().encode(data);
+  if (data instanceof ArrayBuffer) return new Uint8Array(data);
+  if (ArrayBuffer.isView(data)) return new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+  throw new TypeError(`${what} takes a Uint8Array, an ArrayBuffer or text`);
+}
+
 function fromBase64(text) {
   const s = atob(text);
   const bytes = new Uint8Array(s.length);
@@ -65,6 +74,22 @@ ipcRenderer.on('connector', (_e, msg) => {
       if (msg.error) watches.delete(msg.watch);
       try { cb(msg.error ? { error: { code: msg.error.code, message: msg.error.message } } : msg.name ? { name: msg.name } : {}); } catch (e) { out({ type: 'log', level: 'error', text: toText(e) }); }
       return;
+    }
+    case 'grpc.event': {
+      const c = calls.get(msg.call);
+      if (!c) return;
+      if (msg.event === 'end') calls.delete(msg.call);
+      const arg = msg.event === 'message' ? fromBase64(msg.data) : { code: msg.code, status: msg.status, message: msg.message, metadata: msg.metadata || {} };
+      for (const cb of c.listeners[msg.event] || []) { try { cb(arg); } catch (e) { out({ type: 'log', level: 'error', text: toText(e) }); } }
+      return;
+    }
+    case 'grpc.result': {
+      const w = waiting.get(msg.req);
+      if (!w) return;
+      waiting.delete(msg.req);
+      // A plain object, like a file error: the contextBridge would drop an Error's code and status
+      if (!msg.ok) return w.reject({ code: msg.error.code, status: msg.error.status, message: msg.error.message, metadata: msg.error.metadata || {} });
+      return w.resolve({ message: fromBase64(msg.value.data), metadata: msg.value.metadata || {} });
     }
     case 'fetch.result':
     case 'files.result':
@@ -166,16 +191,40 @@ contextBridge.exposeInMainWorld('Connector', {
       on: (event, cb) => { if (typeof cb === 'function') (s.listeners[event] = s.listeners[event] || []).push(cb); },
       send: (data) => {
         if (osc) return out({ type: 'sock.send', sock, packet: data });
-        let bytes;
-        if (typeof data === 'string') bytes = new TextEncoder().encode(data);
-        else if (data instanceof ArrayBuffer) bytes = new Uint8Array(data);
-        else if (ArrayBuffer.isView(data)) bytes = new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
-        else throw new TypeError('send() takes a Uint8Array, an ArrayBuffer or text');
-        out({ type: 'sock.send', sock, data: toBase64(bytes) });
+        out({ type: 'sock.send', sock, data: toBase64(bytesOf(data, 'send()')) });
       },
       close: () => out({ type: 'sock.close', sock }),
       readyState: () => s.state,
     };
+  },
+  // gRPC calls (0.8.1), made by LibreShard, to one of the manifest's grpc:// (cleartext) or grpcs://
+  // (TLS) destinations. Messages are bytes: the connector encodes and decodes them with its own
+  // schema (protobufjs, say). `method` is "package.Service/Method"; options: { metadata: { key:
+  // 'text' } (lowercase keys; a "-bin" key takes base64), timeout (ms) }.
+  // unary(url, method, bytes, options) resolves with { message (a Uint8Array), metadata }; a unary
+  // call has 30 s unless `timeout` says otherwise. stream(url, method, bytes, options) is a server
+  // stream: returns { on(event, cb), cancel() }, with the events message (a Uint8Array) and end
+  // (once, last). A failure, and every end, is a plain { code, status, message, metadata }: status
+  // is gRPC's (0 is OK, 16 UNAUTHENTICATED…) and code its name ("UNAUTHENTICATED"), or notDeclared,
+  // badUrl, badRequest or busy, with no status, when LibreShard refused the call.
+  grpc: {
+    unary: (url, method, bytes, options = {}) => ask({
+      type: 'grpc.unary', url: String(url), method: String(method), data: toBase64(bytesOf(bytes === undefined ? new Uint8Array(0) : bytes, 'unary()')),
+      metadata: options.metadata, timeout: options.timeout,
+    }),
+    stream: (url, method, bytes, options = {}) => {
+      const call = ++seq;
+      const c = { listeners: {} };
+      calls.set(call, c);
+      out({
+        type: 'grpc.open', call, url: String(url), method: String(method), data: toBase64(bytesOf(bytes === undefined ? new Uint8Array(0) : bytes, 'stream()')),
+        metadata: options.metadata, timeout: options.timeout,
+      });
+      return {
+        on: (event, cb) => { if (typeof cb === 'function') (c.listeners[event] = c.listeners[event] || []).push(cb); },
+        cancel: () => { if (calls.has(call)) out({ type: 'grpc.cancel', call }); },
+      };
+    },
   },
   // The files and folders the user picked on the PC for the manifest's "files" entries, read by the
   // entry's id, never written. read(id, { name, start }) resolves with { text, size, modified }: the

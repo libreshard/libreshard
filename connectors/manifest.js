@@ -28,7 +28,9 @@
 //
 // "connect": where the connector may connect, as scheme://host:port. The scheme is ws, wss, http or
 // https (the path doesn't matter), or (0.8.1) tcp or udp, for a socket of bytes, which need a port
-// and have no path (an audio mixer's "udp://192.168.1.20:10023"). The host and the port can name a
+// and have no path (an audio mixer's "udp://192.168.1.20:10023"), or grpc (cleartext HTTP/2, with a
+// port) or grpcs (TLS, 443 by default), also without a path (a game's "grpc://127.0.0.1:2942"). The
+// host and the port can name a
 // setting in braces ({host} needs a "host" setting, {port} a "number" one): the user picks them on
 // the PC (OBS on another PC).
 //
@@ -57,8 +59,10 @@ const SUGGEST = /^\{(home|documents|appData|localAppData)\}(\/[^\\:*?"<>|\0]{1,1
 // Action and state ids: letters, digits and - _ . (OBS's "record.toggle")
 const KEY = /^[a-z0-9_-][a-z0-9_.-]{0,63}$/;
 const MAIN = /^[a-z0-9_-]+(\/[a-z0-9_-]+)*\.m?js$/i;
-// Each scheme with its default port; tcp and udp have none, so their destinations give one
-const SCHEMES = { ws: 80, wss: 443, http: 80, https: 443, tcp: null, udp: null };
+// Each scheme with its default port; tcp, udp and grpc have none, so their destinations give one
+const SCHEMES = { ws: 80, wss: 443, http: 80, https: 443, tcp: null, udp: null, grpc: null, grpcs: 443 };
+// Schemes whose destinations have no path: sockets, and gRPC (the method is given per call)
+const NO_PATH = ['tcp', 'udp', 'grpc', 'grpcs'];
 const STATE_TYPES = ['boolean', 'number', 'string', 'list'];
 const PLACEHOLDER = /^\{([a-z0-9_-]{1,32})\}$/;
 // scheme://host[:port][/path]; the host and the port may be {setting}
@@ -81,7 +85,7 @@ function parseDestination(raw, settings) {
   const scheme = m[1].toLowerCase();
   if (!(scheme in SCHEMES)) return `the scheme must be ${Object.keys(SCHEMES).join(', ')}`;
   const out = { scheme, text: raw.trim() };
-  if (SCHEMES[scheme] === null && m[4] !== undefined) return `a ${scheme} destination has no path`;
+  if (NO_PATH.includes(scheme) && m[4] !== undefined) return `a ${scheme} destination has no path`;
   const hostPh = PLACEHOLDER.exec(m[2]);
   if (hostPh) {
     const s = settings.find((x) => x.id === hostPh[1]);
