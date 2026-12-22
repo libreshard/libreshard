@@ -154,16 +154,19 @@ test('watch: changes in the folder, or to the one file, debounced; stop and clos
   try {
     const config = path.join(t.dir, 'config.json');
     fs.writeFileSync(config, '1');
-    const files = createFileAccess({ files: FILES, pathOf: (id) => (id === 'journal' ? t.dir : config), limits: { watchDebounceMs: 30 } });
+    const files = createFileAccess({ files: FILES, pathOf: (id) => (id === 'journal' ? t.dir : config), limits: { watchDebounceMs: 100 } });
     const inFolder = [];
     const onFile = [];
     const stop = files.watch('journal', (e) => inFolder.push(e));
     files.watch('config', (e) => onFile.push(e));
-    await sleep(50);
+    // macOS (FSEvents) may still report the write just before watching began: let it pass
+    await sleep(300);
+    inFolder.length = 0;
+    onFile.length = 0;
     fs.writeFileSync(path.join(t.dir, 'Status.json'), '{}');
     fs.writeFileSync(path.join(t.dir, 'Status.json'), '{"a":1}');
     await waitFor(() => inFolder.some((e) => e.name === 'Status.json'));
-    await sleep(80);
+    await sleep(200);
     assert.equal(inFolder.filter((e) => e.name === 'Status.json').length, 1, 'two writes close together are one change');
     assert.deepEqual(onFile, [], 'another file in the folder is not the watched file');
     fs.writeFileSync(config, '2');
@@ -174,7 +177,7 @@ test('watch: changes in the folder, or to the one file, debounced; stop and clos
     const before = [inFolder.length, onFile.length];
     fs.writeFileSync(path.join(t.dir, 'Status.json'), '{"b":2}');
     fs.writeFileSync(config, '3');
-    await sleep(120);
+    await sleep(300);
     assert.deepEqual([inFolder.length, onFile.length], before);
     assert.throws(() => files.watch('nope', () => {}), { code: 'unknownFile' });
   } finally { t.cleanup(); }
