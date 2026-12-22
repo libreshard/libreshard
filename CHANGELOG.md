@@ -6,6 +6,12 @@ All notable changes to LibreShard are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.8.1] - 2026-12-21
+
+Connectors reach further: TCP, UDP and OSC sockets, files you pick on the PC, and gRPC. The free
+[Star Citizen connector](https://github.com/libreshard/sc-connector) uses them, and with it the
+SC MFD 4.0 in the gallery shows your ship's state and runs game actions without key bindings.
+
 ### Connectors
 
 - **TCP, UDP and OSC.** Besides web requests and WebSockets, a connector can open a TCP or UDP
@@ -579,7 +585,8 @@ First public release.
 - Linux `.deb` (with an AppArmor profile for Ubuntu 24.04 and newer) and AppImage.
 - Electron Fuses: no `ELECTRON_RUN_AS_NODE`, no inspector flags, and `app.asar` integrity checks.
 
-[Unreleased]: https://github.com/libreshard/libreshard/compare/v0.8.0...HEAD
+[Unreleased]: https://github.com/libreshard/libreshard/compare/v0.8.1...HEAD
+[0.8.1]: https://github.com/libreshard/libreshard/compare/v0.8.0...v0.8.1
 [0.8.0]: https://github.com/libreshard/libreshard/compare/v0.7.2...v0.8.0
 [0.7.2]: https://github.com/libreshard/libreshard/compare/v0.7.1...v0.7.2
 [0.7.1]: https://github.com/libreshard/libreshard/compare/v0.7.0...v0.7.1

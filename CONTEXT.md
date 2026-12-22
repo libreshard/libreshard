@@ -995,7 +995,7 @@ Planned for 1.1 until 2026-12-16; moved before 1.0 because with keys alone Libre
 - **In the editor:** a Slider button for the master volume, and live data in any button's text (`{volume}`, `{cpu}`, `{ram}`, `{media.title}`, `{media.artist}`, `{app}`). Buttons that follow a program's real state come with the connectors in 0.8.
 - **Mouse and scroll:** a bundled Touchpad shard, and `Shard.pointer` and scroll areas in any shard, with their own permission shown at install time. Clicks are refused over LibreShard's windows and dialogs for every device, and the pause stops it.
 
-**0.8: connectors** (0.8.0 released 2026-12-21; 0.8.1 next)
+**0.8: connectors** (0.8.0 and 0.8.1 released 2026-12-21; 0.8.2 next)
 
 Planned for 1.2 until 2026-12-16. Integrations with other programs through their APIs, with live state on the buttons (the record button turns red while OBS records). It builds on the actions, actions with a value and live data of 0.7, and ships in three steps.
 
@@ -1007,19 +1007,19 @@ Planned for 1.2 until 2026-12-16. Integrations with other programs through their
 - **"Web request":** one more way to carry out an action, for webhooks (Home Assistant, n8n, Node-RED…), with the address typed only on the PC.
 - **In the editor:** connector actions, buttons that follow a state (lit while recording), a button per scene that lights up when it's active, and sliders and live text from connectors.
 
-0.8.1 (next):
+0.8.1 (released):
 
 - **Capabilities lent to connectors:** TCP, UDP and OSC sockets only to the hosts they declare, reading a file or folder the user picks on the PC (game logs such as Elite Dangerous's `Status.json`), and gRPC. Each one is shown at install time. Native SDKs, shared memory and USB stay out.
-- **Connector gallery:** connectors listed in the community gallery after a review of their code.
-- **Star Citizen:** a free connector for the game's official telemetry (5.0), and the SC MFD with the ship's live state and game actions that need no keys.
+- **Star Citizen:** a free connector for the game's official telemetry (5.0), in its own repository (`libreshard/sc-connector`), and the SC MFD 4.0 with the ship's live state and game actions that need no keys.
 
-0.8.2:
+0.8.2 (next):
 
+- **Connector gallery** (moved from 0.8.1): connectors listed in the community gallery after a review of their code, with a guide for authors.
 - More built-in integrations: per-app volume, switching the audio device, muting the system microphone, locking the PC, GPU use.
 - **MIDI output** (built in): notes and control changes to a virtual MIDI port, as actions (a slider sends a control change), with its own permission shown at install time. It reaches DAWs, lighting, Resolume and Voicemeeter through its MIDI mapping.
 - **Discord** (research): whether its local RPC works with a Discord application the user creates, for mute and deafen with their state on the buttons. If not, Discord stays on keys.
 
-The principles for connectors are in §6 (21 and 22); what 0.8.1 lends them needs its own before it ships.
+The principles for connectors are in §6 (21 and 22), including what 0.8.1 lends them; the connector gallery needs its own before it ships.
 
 **0.9: one tablet, several PCs**
 
