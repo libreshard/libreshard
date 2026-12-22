@@ -15,6 +15,11 @@ All notable changes to LibreShard are listed here. The format follows
   with the same checks. A UDP socket can send and receive OSC messages and bundles, which
   LibreShard encodes and checks for it. For connector authors: `Connector.socket(url, { osc })`,
   and `minAppVersion` 0.8.1.
+- **gRPC.** A connector can call a gRPC service, such as a game's telemetry API: one answer, or
+  a stream of them. Its manifest lists it in `connect` like the rest (`grpc://127.0.0.1:2942`, or
+  `grpcs://` with TLS), the review shows it, and LibreShard makes the calls only there, with the
+  same checks. LibreShard knows nothing about the messages: the connector brings its own schema.
+  For connector authors: `Connector.grpc.unary` and `Connector.grpc.stream`.
 - **Reading files.** A connector can ask to read a file or a folder, such as the folder where a
   game writes its log, and you choose which one in a dialog on the PC (in its settings). It reads
   only that, by name, without knowing where it is; it never writes, never follows a link and never
