@@ -27,8 +27,10 @@
 //   }
 //
 // "connect": where the connector may connect, as scheme://host:port. The scheme is ws, wss, http or
-// https; the path doesn't matter. The host and the port can name a setting in braces ({host} needs
-// a "host" setting, {port} a "number" one): the user picks them on the PC (OBS on another PC).
+// https (the path doesn't matter), or (0.8.1) tcp or udp, for a socket of bytes, which need a port
+// and have no path (an audio mixer's "udp://192.168.1.20:10023"). The host and the port can name a
+// setting in braces ({host} needs a "host" setting, {port} a "number" one): the user picks them on
+// the PC (OBS on another PC).
 //
 // "actions": what the connector does when a shard's button runs it. A plain action is a trigger.
 // "kind": "value" takes a number in "min"–"max" by "step", or one of the texts of a list (a "list"
@@ -46,7 +48,8 @@ const LIMITS = { actions: 100, state: 100, connect: 20, params: 5, files: 200, b
 // Action and state ids: letters, digits and - _ . (OBS's "record.toggle")
 const KEY = /^[a-z0-9_-][a-z0-9_.-]{0,63}$/;
 const MAIN = /^[a-z0-9_-]+(\/[a-z0-9_-]+)*\.m?js$/i;
-const SCHEMES = { ws: 80, wss: 443, http: 80, https: 443 };
+// Each scheme with its default port; tcp and udp have none, so their destinations give one
+const SCHEMES = { ws: 80, wss: 443, http: 80, https: 443, tcp: null, udp: null };
 const STATE_TYPES = ['boolean', 'number', 'string', 'list'];
 const PLACEHOLDER = /^\{([a-z0-9_-]{1,32})\}$/;
 // scheme://host[:port][/path]; the host and the port may be {setting}
@@ -69,6 +72,7 @@ function parseDestination(raw, settings) {
   const scheme = m[1].toLowerCase();
   if (!(scheme in SCHEMES)) return `the scheme must be ${Object.keys(SCHEMES).join(', ')}`;
   const out = { scheme, text: raw.trim() };
+  if (SCHEMES[scheme] === null && m[4] !== undefined) return `a ${scheme} destination has no path`;
   const hostPh = PLACEHOLDER.exec(m[2]);
   if (hostPh) {
     const s = settings.find((x) => x.id === hostPh[1]);
@@ -81,7 +85,10 @@ function parseDestination(raw, settings) {
     out.host = { value: host };
     out.kind = hostKind(host);
   }
-  if (m[3] === undefined) out.port = { value: SCHEMES[scheme] };
+  if (m[3] === undefined) {
+    if (SCHEMES[scheme] === null) return `a ${scheme} destination needs a port`;
+    out.port = { value: SCHEMES[scheme] };
+  }
   else {
     const portPh = PLACEHOLDER.exec(m[3]);
     if (portPh) {

@@ -184,7 +184,7 @@ test('a connector needs its main file, stays within its limits and lists what an
     return r.ok ? r : (r.errors || []).join(' ');
   };
   assert.match(await errs([{ name: 'manifest.json', data: connector() }]), /no "connector.js"/);
-  assert.match(await errs([{ name: 'manifest.json', data: connector({ connect: ['tcp://x:1'] }) }, { name: 'connector.js', data: '' }]), /scheme/);
+  assert.match(await errs([{ name: 'manifest.json', data: connector({ connect: ['ftp://x:1'] }) }, { name: 'connector.js', data: '' }]), /scheme/);
   assert.match(await errs([{ name: 'manifest.json', data: connector() }, { name: 'connector.js', data: 'x'.repeat(1024 * 1024 + 1) }]), /JavaScript/);
   assert.match(await errs([{ name: 'manifest.json', data: connector() }, { name: 'connector.js', data: '' }], { existingConnector: () => ({ bundled: true }) }), /bundled/);
   const before = require('../connectors/manifest').validateConnector(JSON.parse(connector())).manifest;

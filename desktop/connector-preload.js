@@ -5,7 +5,7 @@ const { contextBridge, ipcRenderer } = require('electron');
 
 const out = (msg) => ipcRenderer.send('connector:msg', msg);
 const actions = new Map(); // action id → the page's handler
-const sockets = new Map(); // sock id → { listeners }
+const sockets = new Map(); // sock id → { listeners }, WebSockets and TCP/UDP sockets alike
 const waiting = new Map(); // req id → { resolve, reject }
 let settings = null;
 let settingsReady;
@@ -74,6 +74,15 @@ ipcRenderer.on('connector', (_e, msg) => {
       }
       return w.resolve(msg.value === undefined ? null : msg.value);
     }
+    case 'sock.event': {
+      const s = sockets.get(msg.sock);
+      if (!s) return;
+      if (msg.event === 'open') s.state = 1;
+      if (msg.event === 'close') { s.state = 3; sockets.delete(msg.sock); }
+      const arg = msg.event === 'data' ? (s.osc ? msg.packet : fromBase64(msg.data)) : msg.event === 'error' ? { message: msg.message } : undefined;
+      for (const cb of s.listeners[msg.event] || []) { try { cb(arg); } catch (e) { out({ type: 'log', level: 'error', text: toText(e) }); } }
+      return;
+    }
     case 'ws.event': {
       const s = sockets.get(msg.sock);
       if (!s) return;
@@ -124,6 +133,34 @@ contextBridge.exposeInMainWorld('Connector', {
         }
       },
       close: (code, reason) => out({ type: 'ws.close', sock, code, reason }),
+      readyState: () => s.state,
+    };
+  },
+  // A TCP or UDP socket of bytes, opened by LibreShard, to one of the manifest's tcp:// or udp://
+  // destinations ("udp://192.168.1.20:10023"). Returns { on(event, cb), send(data), close(),
+  // readyState() }; events: open, data (a Uint8Array: a piece of the TCP stream, or one UDP
+  // datagram), error ({ message }), close. send() takes a Uint8Array, an ArrayBuffer or text (sent
+  // as UTF-8). With { osc: true } (UDP only) it sends and receives OSC packets instead:
+  // send({ address: '/ch/01/mix/on', args: [1] }), and data gives { address, args, types } or a
+  // bundle { bundle: true, time, packets }.
+  socket: (url, options = {}) => {
+    const sock = ++seq;
+    const osc = !!(options && options.osc === true);
+    const s = { listeners: {}, state: 0, osc };
+    sockets.set(sock, s);
+    out({ type: 'sock.open', sock, url: String(url), osc });
+    return {
+      on: (event, cb) => { if (typeof cb === 'function') (s.listeners[event] = s.listeners[event] || []).push(cb); },
+      send: (data) => {
+        if (osc) return out({ type: 'sock.send', sock, packet: data });
+        let bytes;
+        if (typeof data === 'string') bytes = new TextEncoder().encode(data);
+        else if (data instanceof ArrayBuffer) bytes = new Uint8Array(data);
+        else if (ArrayBuffer.isView(data)) bytes = new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+        else throw new TypeError('send() takes a Uint8Array, an ArrayBuffer or text');
+        out({ type: 'sock.send', sock, data: toBase64(bytes) });
+      },
+      close: () => out({ type: 'sock.close', sock }),
       readyState: () => s.state,
     };
   },

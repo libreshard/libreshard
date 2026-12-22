@@ -3,8 +3,10 @@
 // connector-preload.js with messages; every message is checked here, against the connector's
 // manifest and the limits below, before anything happens.
 //
-// - The page has no network of its own: "fetch" and "ws.*" messages go to connectors/net.js, which
-//   only reaches the manifest's destinations.
+// - The page has no network of its own: "fetch", "ws.*" and (0.8.1) "sock.*" messages, for TCP and
+//   UDP sockets, go to connectors/net.js, which only reaches the manifest's destinations. A UDP
+//   socket opened with { osc: true } carries OSC packets, encoded and decoded here (connectors/osc.js).
+
 // - It publishes state ("state", only declared keys and types) and its status ("status"), which the
 //   host passes on at most 10 times a second.
 // - Actions go the other way (invoke): checked against the manifest and the published lists, and
@@ -18,6 +20,7 @@
 const { EventEmitter } = require('events');
 const { nullLog } = require('../log');
 const net = require('./net');
+const osc = require('./osc');
 
 const TIMING = {
   helloMs: 10000, // the page must say hello this soon after opening
@@ -30,7 +33,7 @@ const TIMING = {
   stateEveryMs: 100, // state goes out at most this often
 };
 const LIMITS = {
-  sockets: 8,
+  sockets: 8, // WebSockets and TCP/UDP sockets together
   fetches: 8,
   actions: 20, // actions waiting for the page's answer
   stateBytes: 256 * 1024,
@@ -98,6 +101,8 @@ function createConnectorHost({ open, store, log = nullLog, deny, isPaused = () =
     inst.helloTimer = inst.pingTimer = inst.pongTimer = inst.stateTimer = null;
     for (const ws of inst.sockets.values()) { try { ws.terminate ? ws.terminate() : ws.close(); } catch { /* already closed */ } }
     inst.sockets.clear();
+    for (const r of inst.raw.values()) { try { r.close(); } catch { /* already closed */ } }
+    inst.raw.clear();
     for (const p of inst.pending.values()) { clearTimeout(p.timer); p.resolve({ ok: false, reason: 'notRunning' }); }
     inst.pending.clear();
     inst.hello = false;
@@ -109,7 +114,7 @@ function createConnectorHost({ open, store, log = nullLog, deny, isPaused = () =
     let inst = instances.get(id);
     if (inst && inst.page) return; // already running
     if (!inst) {
-      inst = { id, status: null, message: '', state: {}, logs: [], sockets: new Map(), pending: new Map(), failures: 0, fetches: 0, seq: 0, page: null };
+      inst = { id, status: null, message: '', state: {}, logs: [], sockets: new Map(), raw: new Map(), pending: new Map(), failures: 0, fetches: 0, seq: 0, page: null };
       instances.set(id, inst);
     }
     clearTimeout(inst.restartTimer);
@@ -243,6 +248,13 @@ function createConnectorHost({ open, store, log = nullLog, deny, isPaused = () =
         try { ws.close(code, short(msg.reason, 120)); } catch { /* closed meanwhile */ }
         return;
       }
+      case 'sock.open': return onRawOpen(inst, msg);
+      case 'sock.send': return onRawSend(inst, msg);
+      case 'sock.close': {
+        const r = inst.raw.get(msg.sock);
+        if (r) r.close();
+        return;
+      }
       case 'store.get':
       case 'store.set': {
         if (!isReq(msg.req)) return;
@@ -294,9 +306,9 @@ function createConnectorHost({ open, store, log = nullLog, deny, isPaused = () =
 
   function onSocketOpen(inst, msg) {
     const sock = msg.sock;
-    if (!isReq(sock) || inst.sockets.has(sock)) return;
+    if (!isReq(sock) || inst.sockets.has(sock) || inst.raw.has(sock)) return;
     const event = (e) => send(inst, { type: 'ws.event', sock, ...e });
-    if (inst.sockets.size >= L.sockets) {
+    if (inst.sockets.size + inst.raw.size >= L.sockets) {
       event({ event: 'error', message: `At most ${L.sockets} connections at a time` });
       return event({ event: 'close', code: 1006, reason: '' });
     }
@@ -326,6 +338,60 @@ function createConnectorHost({ open, store, log = nullLog, deny, isPaused = () =
       if (inst.sockets.get(sock) === ws) inst.sockets.delete(sock);
       if (inst.page === page) event({ event: 'close', code, reason: short(reason && reason.toString('utf8'), 120) });
     });
+  }
+
+  // A TCP or UDP socket (0.8.1): "sock.open" { sock, url, osc }, then "sock.event" messages back:
+  // open, data (base64, or an OSC packet), error and close (once)
+  function onRawOpen(inst, msg) {
+    const sock = msg.sock;
+    if (!isReq(sock) || inst.sockets.has(sock) || inst.raw.has(sock)) return;
+    const event = (e) => send(inst, { type: 'sock.event', sock, ...e });
+    const refuse = (message) => { event({ event: 'error', message: short(message, 200) }); event({ event: 'close' }); };
+    if (inst.sockets.size + inst.raw.size >= L.sockets) return refuse(`At most ${L.sockets} connections at a time`);
+    const withOsc = msg.osc === true;
+    if (withOsc && !/^udp:/i.test(String(msg.url))) return refuse('OSC works over udp:// addresses');
+    let r;
+    try {
+      r = netImpl.rawSocket(msg.url, { targets: targetsOf(inst), deny });
+    } catch (e) {
+      if (e.code === 'notDeclared') pushLog(inst, 'warn', e.message);
+      return refuse(e.message);
+    }
+    r.osc = withOsc;
+    inst.raw.set(sock, r);
+    const page = inst.page;
+    const live = () => inst.page === page && inst.raw.get(sock) === r;
+    r.on('open', () => { if (live()) event({ event: 'open' }); });
+    r.on('data', (buf) => {
+      if (!live()) return;
+      if (!withOsc) return event({ event: 'data', data: Buffer.from(buf).toString('base64') });
+      let packet;
+      try { packet = osc.decode(buf); } catch (e) { return pushLog(inst, 'warn', `An OSC packet was dropped: ${e.message}`); }
+      event({ event: 'data', packet });
+    });
+    r.on('error', (e) => {
+      if (!live()) return;
+      if (e && e.code === 'notDeclared') pushLog(inst, 'warn', e.message);
+      event({ event: 'error', message: short(e && e.message, 200) });
+    });
+    r.on('close', () => {
+      if (inst.raw.get(sock) === r) inst.raw.delete(sock);
+      if (inst.page === page) event({ event: 'close' });
+    });
+  }
+
+  function onRawSend(inst, msg) {
+    const r = inst.raw.get(msg.sock);
+    if (!r) return;
+    let buf;
+    try {
+      if (r.osc) buf = osc.encode(msg.packet);
+      else if (typeof msg.data === 'string' && msg.data.length <= L.wsMessageBytes * 2) buf = Buffer.from(msg.data, 'base64');
+      else return;
+      r.send(buf);
+    } catch (e) {
+      send(inst, { type: 'sock.event', sock: msg.sock, event: 'error', message: short(e.message, 200) });
+    }
   }
 
   /* ---------- Actions ---------- */
