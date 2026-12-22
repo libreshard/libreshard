@@ -6,6 +6,12 @@ All notable changes to LibreShard are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-21
+
+Connectors: shards can control other apps and show their state. OBS Studio comes with
+LibreShard, an action can send a web request, and the editor makes buttons that light up while
+OBS records or a scene is active.
+
 ### Connectors
 
 - **Connectors, the base of 0.8.** A connector is a small program that runs on the PC and talks to
@@ -548,7 +554,8 @@ First public release.
 - Linux `.deb` (with an AppArmor profile for Ubuntu 24.04 and newer) and AppImage.
 - Electron Fuses: no `ELECTRON_RUN_AS_NODE`, no inspector flags, and `app.asar` integrity checks.
 
-[Unreleased]: https://github.com/libreshard/libreshard/compare/v0.7.2...HEAD
+[Unreleased]: https://github.com/libreshard/libreshard/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/libreshard/libreshard/compare/v0.7.2...v0.8.0
 [0.7.2]: https://github.com/libreshard/libreshard/compare/v0.7.1...v0.7.2
 [0.7.1]: https://github.com/libreshard/libreshard/compare/v0.7.0...v0.7.1
 [0.7.0]: https://github.com/libreshard/libreshard/compare/v0.6.3...v0.7.0

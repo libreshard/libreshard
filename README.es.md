@@ -226,8 +226,8 @@ timeline
         0.6 : Experiencia en la tablet : Menú mejorado, cambio automático y dirección fija
         0.7.0 : Shards más potentes : Acciones, macros, Abrir, sonidos y widgets
         0.7.2 : Datos en vivo : Deslizadores, estado en vivo y ratón
-    section Siguiente
         0.8.0 : Conectores : OBS y peticiones web, con estado en vivo
+    section Siguiente
         0.8.1 : Más conectores : Sockets, archivos, gRPC y galería de conectores
         0.8.2 : Integraciones propias : Audio por app, micrófono, MIDI y más
     section Después
