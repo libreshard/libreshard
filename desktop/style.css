@@ -221,3 +221,5 @@ h2:first-child { margin-top: 0; }
 
 /* Connectors */
 .connector-log { margin: 0; max-height: 200px; overflow: auto; padding: 8px 10px; border-radius: 8px; background: var(--cell); border: 1px solid var(--line); font: 12px ui-monospace, Consolas, monospace; white-space: pre-wrap; word-break: break-word; user-select: text; }
+/* A path picked for a connector's file entry: shown whole, and copyable */
+.mono { font-family: ui-monospace, Consolas, monospace; word-break: break-all; user-select: text; }

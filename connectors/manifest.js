@@ -38,13 +38,22 @@
 // (the source to mute), from a list in "state"; the tablet never sends them.
 //
 // "state": what the connector publishes (Connector.setState) for the shards that declare it.
+//
+// "files" (0.8.1): what it may read, never write: a file or a folder the user picks on the PC, in
+// a dialog (a game's log folder). The connector reads it by name, without ever seeing where it is.
+//   { "id": "journal", "type": "folder", "label": "Journal folder", "description": "…",
+//     "suggest": "{home}/Saved Games/Frontier Developments/Elite Dangerous" }
+// "suggest" is where the dialog opens ({home}, {documents}, {appData} or {localAppData} first);
+// a "file" may give "extensions" for the dialog's filter.
 const path = require('path');
 const { isIP } = require('net');
 const { validateSchema, cleanLabel } = require('../shard-settings');
 const { compareVersions, versionParts, httpsUrl, LICENSE, ID } = require('../manifest');
 const { isLoopback, isPrivateAddress } = require('../net');
 
-const LIMITS = { actions: 100, state: 100, connect: 20, params: 5, files: 200, bytes: 5 * 1024 * 1024, jsBytes: 1024 * 1024 };
+const LIMITS = { actions: 100, state: 100, connect: 20, params: 5, reads: 5, files: 200, bytes: 5 * 1024 * 1024, jsBytes: 1024 * 1024 };
+const FILE_TYPES = ['file', 'folder'];
+const SUGGEST = /^\{(home|documents|appData|localAppData)\}(\/[^\\:*?"<>|\0]{1,120}){0,8}$/;
 // Action and state ids: letters, digits and - _ . (OBS's "record.toggle")
 const KEY = /^[a-z0-9_-][a-z0-9_.-]{0,63}$/;
 const MAIN = /^[a-z0-9_-]+(\/[a-z0-9_-]+)*\.m?js$/i;
@@ -118,6 +127,45 @@ function validateState(list, errors) {
     const label = cleanLabel(raw.label);
     if (!label) { errors.push(`state "${raw.id}" needs a "label"`); continue; }
     out.push({ id: raw.id, type: raw.type, label });
+  }
+  return out;
+}
+
+// "files": what the connector may read, picked by the user on the PC
+function validateFiles(list, errors) {
+  if (list === undefined) return [];
+  if (!Array.isArray(list)) { errors.push('"files" must be a list'); return []; }
+  if (list.length > LIMITS.reads) { errors.push(`"files" has more than ${LIMITS.reads} entries`); return []; }
+  const out = [];
+  for (const [i, raw] of list.entries()) {
+    const where = `files entry ${i + 1}`;
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) { errors.push(`${where} must be an object`); continue; }
+    if (typeof raw.id !== 'string' || !/^[a-z0-9_-]{1,32}$/.test(raw.id)) { errors.push(`${where}: "id" must use lowercase letters, digits, "-" or "_" (max 32)`); continue; }
+    if (out.some((f) => f.id === raw.id)) { errors.push(`files entry "${raw.id}" is repeated`); continue; }
+    if (!FILE_TYPES.includes(raw.type)) { errors.push(`files entry "${raw.id}": "type" must be "file" or "folder"`); continue; }
+    const label = cleanLabel(raw.label);
+    if (!label) { errors.push(`files entry "${raw.id}" needs a "label"`); continue; }
+    const f = { id: raw.id, type: raw.type, label };
+    if (raw.description !== undefined) {
+      const description = cleanLabel(raw.description, 200);
+      if (!description) { errors.push(`files entry "${raw.id}": "description" must be text`); continue; }
+      f.description = description;
+    }
+    if (raw.suggest !== undefined) {
+      if (typeof raw.suggest !== 'string' || !SUGGEST.test(raw.suggest) || raw.suggest.split('/').includes('..')) {
+        errors.push(`files entry "${raw.id}": "suggest" must start with {home}, {documents}, {appData} or {localAppData}, like "{home}/Saved Games"`);
+        continue;
+      }
+      f.suggest = raw.suggest;
+    }
+    if (raw.extensions !== undefined) {
+      if (raw.type !== 'file' || !Array.isArray(raw.extensions) || !raw.extensions.length || raw.extensions.length > 10 || raw.extensions.some((x) => typeof x !== 'string' || !/^[a-z0-9]{1,10}$/.test(x))) {
+        errors.push(`files entry "${raw.id}": "extensions" is a list of up to 10 extensions without the dot ("json"), only for a "file"`);
+        continue;
+      }
+      f.extensions = [...raw.extensions];
+    }
+    out.push(f);
   }
   return out;
 }
@@ -235,6 +283,7 @@ function validateConnector(m, { appVersion } = {}) {
 
   out.state = validateState(m.state, errors);
   out.actions = validateActions(m.actions, out.state, errors);
+  out.files = validateFiles(m.files, errors);
 
   if (m.minAppVersion !== undefined) {
     if (!versionParts(m.minAppVersion)) errors.push('"minAppVersion" must look like "1.2.3"');
@@ -264,6 +313,8 @@ function diff(before, after) {
     addedActions: after.actions.filter((a) => !has(before.actions, a, id)).map(id),
     addedState: after.state.filter((s) => !has(before.state, s, id)).map(id),
     addedSecrets: after.settings.filter((s) => s.type === 'secret' && !before.settings.some((b) => b.id === s.id && b.type === 'secret')).map(id),
+    // A file entry is new if it wasn't there, or asks for another type (a folder instead of a file)
+    addedFiles: (after.files || []).filter((f) => !(before.files || []).some((b) => b.id === f.id && b.type === f.type)).map(id),
   };
 }
 

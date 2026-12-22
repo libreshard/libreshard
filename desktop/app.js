@@ -705,10 +705,27 @@ function connectorCard(c) {
     c.run.message ? h('div', { class: 'hint small' }, runMessage(c.run)) : null,
     h('div', { class: 'actions' },
       h('button', { class: 'btn small', onclick: () => connectorDetails(c.id) }, t('connectors.details')),
-      c.manifest.settings.length ? h('button', { class: 'btn small', onclick: () => connectorSettings(c) }, t('shards.settings')) : null,
+      c.manifest.settings.length || c.manifest.files.length ? h('button', { class: 'btn small', onclick: () => connectorSettings(c) }, t('shards.settings')) : null,
       h('button', { class: 'btn small', onclick: () => call(api.setConnectorEnabled, c.id, !c.enabled) }, c.enabled ? t('shards.disable') : t('shards.enable')),
       c.enabled ? h('button', { class: 'btn small', onclick: () => call(api.restartConnector, c.id) }, t('connectors.restart')) : null,
       c.bundled ? null : h('button', { class: 'btn danger small', onclick: () => call(api.uninstallConnector, c.id) }, t('shards.uninstall'))));
+}
+
+// What a connector may read (its manifest's "files"): each entry with what it is, and with `picked`
+// ({ id: path | null }), where the user pointed it on this PC
+function fileList(m, picked, isNew = () => false) {
+  return h('div', { class: 'file-reads' }, m.files.map((f) => h('div', { class: 'setting' },
+    h('div', { class: 'grow' },
+      h('div', null, h('span', { class: 'key text' + (isNew(f) ? ' new' : '') }, f.label), ' ', h('span', { class: 'hint small' }, t('connectors.fileType.' + f.type))),
+      f.description ? h('div', { class: 'hint small' }, f.description) : null,
+      picked ? pickedPath(picked[f.id]) : null))));
+}
+
+// Where a file entry points on this PC, or "Not chosen yet"
+function pickedPath(where, el = h('div')) {
+  el.className = 'hint small' + (where ? ' mono' : '');
+  el.textContent = where || t('connectors.fileNone');
+  return el;
 }
 
 // The install review of a connector: who made it, where it connects, what it does and publishes,
@@ -737,16 +754,21 @@ function reviewConnector(data) {
         h('div', { class: 'meta' }, [m.version ? 'v' + m.version : null, m.author ? t('shards.by', { author: m.author }) : null, m.id].filter(Boolean).join(' · ')))),
     m.description ? h('div', { class: 'desc' }, m.description) : null,
     data.source && data.source.kind === 'url' ? h('div', { class: 'hint small' }, t('review.source', { host: data.source.host })) : null,
-    h('div', { class: 'warnbox info' }, t('connectors.reviewIntro')),
+    h('div', { class: 'warnbox info' }, t(m.files.length ? 'connectors.reviewIntroFiles' : 'connectors.reviewIntro')),
     u ? h('div', { class: 'warnbox warn' },
       t('review.updateFrom', { from: u.fromVersion || '?', to: m.version || '?' }),
       u.addedConnect.length ? h('div', null, t('connectors.addedConnect', { list: u.addedConnect.join(', ') })) : null,
       u.addedActions.length ? h('div', null, t('connectors.addedActions', { count: u.addedActions.length })) : null,
       u.addedState.length ? h('div', null, t('connectors.addedState', { count: u.addedState.length })) : null,
-      u.addedSecrets.length ? h('div', null, t('connectors.addedSecrets', { count: u.addedSecrets.length })) : null) : null,
+      u.addedSecrets.length ? h('div', null, t('connectors.addedSecrets', { count: u.addedSecrets.length })) : null,
+      u.addedFiles && u.addedFiles.length ? h('div', null, t('connectors.addedFiles', { list: m.files.filter((f) => u.addedFiles.includes(f.id)).map((f) => f.label).join(', ') })) : null) : null,
     h('div', { class: 'section' },
       h('div', { class: 'label' }, t('connectors.connects')),
       m.connect.length ? destinations(m) : h('div', { class: 'hint small' }, t('connectors.noConnect'))),
+    m.files.length ? h('div', { class: 'section' },
+      h('div', { class: 'label' }, t('connectors.files')),
+      fileList(m, null, (f) => u && u.addedFiles && u.addedFiles.includes(f.id)),
+      h('div', { class: 'hint small' }, t('connectors.filesHint'))) : null,
     m.actions.length ? h('div', { class: 'section' },
       h('div', { class: 'label' }, t('review.actions', { count: m.actions.length })),
       h('div', { class: 'keys' }, m.actions.map((a) => h('span', { class: 'key text' + (isNewAction(a.id) ? ' new' : '') }, a.group ? a.group + ' · ' + a.label : a.label)))) : null,
@@ -798,16 +820,35 @@ function connectorSettings(c) {
     if (r && r.ok) { closeModal(); toast(t('shardSettings.restored', { name: c.name })); }
   };
   const hasSecrets = c.manifest.settings.some((s) => s.type === 'secret');
+  // A file or folder is picked in a dialog and kept at once (the connector starts again with it)
+  const fileRow = (f) => {
+    const where = pickedPath(c.files[f.id]);
+    const refresh = async () => {
+      const fresh = (await api.getState()).connectors.find((x) => x.id === c.id);
+      if (fresh) { c.files = fresh.files; pickedPath(c.files[f.id], where); forget.hidden = !c.files[f.id]; }
+    };
+    const forget = h('button', { class: 'btn small', type: 'button', hidden: !c.files[f.id], onclick: async () => { if ((await call(api.clearConnectorFile, c.id, f.id))?.ok) refresh(); } }, t('connectors.fileForget'));
+    return h('div', { class: 'setting' },
+      h('div', { class: 'grow' }, h('label', null, f.label), f.description ? h('div', { class: 'hint small' }, f.description) : null, where),
+      h('button', { class: 'btn small', type: 'button', onclick: async () => { if ((await call(api.pickConnectorFile, c.id, f.id))?.ok) refresh(); } }, t('connectors.fileChoose')),
+      forget);
+  };
   fill($('dialog'),
     h('div', { class: 'label' }, t('connectors.settingsTitle')),
     h('h3', null, c.name),
     h('div', null, c.manifest.settings.map(field)),
-    h('div', { class: 'hint small' }, t('connectors.settingsHint')),
+    c.manifest.files.length ? h('div', { class: 'section' },
+      h('div', { class: 'label' }, t('connectors.files')),
+      h('div', null, c.manifest.files.map(fileRow)),
+      h('div', { class: 'hint small' }, t('connectors.filesHint'))) : null,
+    c.manifest.settings.length ? h('div', { class: 'hint small' }, t('connectors.settingsHint')) : null,
     hasSecrets ? h('div', { class: 'hint small' }, t(state.secretsPlain ? 'connectors.secretsPlain' : 'connectors.secretsHint')) : null,
-    h('div', { class: 'buttons' },
+    // With only files there's nothing to save: each one is kept when picked
+    c.manifest.settings.length ? h('div', { class: 'buttons' },
       h('button', { class: 'btn', onclick: reset }, t('shardSettings.restore')),
       h('button', { class: 'btn', onclick: closeModal }, t('action.cancel')),
-      h('button', { class: 'btn primary', onclick: save }, t('action.save'))));
+      h('button', { class: 'btn primary', onclick: save }, t('action.save')))
+      : h('div', { class: 'buttons' }, h('button', { class: 'btn primary', onclick: closeModal }, t('action.close'))));
   $('modal').hidden = false;
   $('modal').onclick = (e) => { if (e.target === $('modal')) closeModal(); };
 }
@@ -853,6 +894,7 @@ function connectorDetails(id) {
         connectorBadge(last.run)),
       last.run.message ? h('div', { class: 'hint small' }, runMessage(last.run)) : null,
       h('div', { class: 'section' }, h('div', { class: 'label' }, t('connectors.connects')), m.connect.length ? destinations(m, c.settings.values) : h('div', { class: 'hint small' }, t('connectors.noConnect'))),
+      m.files.length ? h('div', { class: 'section' }, h('div', { class: 'label' }, t('connectors.files')), fileList(m, c.files)) : null,
       m.state.length ? h('div', { class: 'section' }, h('div', { class: 'label' }, t('connectors.stateNow')),
         stateRows.length ? stateRows : h('div', { class: 'hint small' }, t('connectors.noState'))) : null,
       m.actions.length ? h('div', { class: 'section' }, h('div', { class: 'label' }, t('review.actions', { count: m.actions.length })),

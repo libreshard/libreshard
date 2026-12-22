@@ -6,6 +6,8 @@
 // - The page has no network of its own: "fetch", "ws.*" and (0.8.1) "sock.*" messages, for TCP and
 //   UDP sockets, go to connectors/net.js, which only reaches the manifest's destinations. A UDP
 //   socket opened with { osc: true } carries OSC packets, encoded and decoded here (connectors/osc.js).
+// - It reads (0.8.1) only the files and folders the user picked on the PC for its manifest's "files"
+//   ("files.*" messages, connectors/files.js), by name, without ever learning where they are.
 
 // - It publishes state ("state", only declared keys and types) and its status ("status"), which the
 //   host passes on at most 10 times a second.
@@ -21,6 +23,7 @@ const { EventEmitter } = require('events');
 const { nullLog } = require('../log');
 const net = require('./net');
 const osc = require('./osc');
+const { createFileAccess } = require('./files');
 
 const TIMING = {
   helloMs: 10000, // the page must say hello this soon after opening
@@ -44,6 +47,8 @@ const LIMITS = {
   messagesPerSecond: 500,
   statusMessage: 200,
   wsMessageBytes: 1024 * 1024,
+  reads: 8, // file reads and lists at a time
+  watches: 10,
 };
 const PAGE_STATUSES = ['connected', 'connecting', 'disconnected', 'error'];
 const isReq = (v) => Number.isInteger(v) && v > 0 && v < 2 ** 31;
@@ -62,7 +67,7 @@ function cleanStateValue(type, v) {
 }
 
 // isPaused(): whether the PC is paused (server.isPaused), which refuses actions
-function createConnectorHost({ open, store, log = nullLog, deny, isPaused = () => false, netImpl = net, timing = {}, limits = {}, now = Date.now }) {
+function createConnectorHost({ open, store, log = nullLog, deny, isPaused = () => false, netImpl = net, fileAccess = createFileAccess, timing = {}, limits = {}, now = Date.now }) {
   const T = { ...TIMING, ...timing };
   const L = { ...LIMITS, ...limits };
   const events = new EventEmitter();
@@ -103,6 +108,9 @@ function createConnectorHost({ open, store, log = nullLog, deny, isPaused = () =
     inst.sockets.clear();
     for (const r of inst.raw.values()) { try { r.close(); } catch { /* already closed */ } }
     inst.raw.clear();
+    if (inst.files) inst.files.close();
+    inst.files = null;
+    inst.watches.clear();
     for (const p of inst.pending.values()) { clearTimeout(p.timer); p.resolve({ ok: false, reason: 'notRunning' }); }
     inst.pending.clear();
     inst.hello = false;
@@ -114,13 +122,14 @@ function createConnectorHost({ open, store, log = nullLog, deny, isPaused = () =
     let inst = instances.get(id);
     if (inst && inst.page) return; // already running
     if (!inst) {
-      inst = { id, status: null, message: '', state: {}, logs: [], sockets: new Map(), raw: new Map(), pending: new Map(), failures: 0, fetches: 0, seq: 0, page: null };
+      inst = { id, status: null, message: '', state: {}, logs: [], sockets: new Map(), raw: new Map(), watches: new Map(), reads: 0, pending: new Map(), failures: 0, fetches: 0, seq: 0, page: null };
       instances.set(id, inst);
     }
     clearTimeout(inst.restartTimer);
     inst.restartTimer = null;
     if (!entry.enabled) { setStatus(inst, 'disabled'); return; }
     inst.entry = entry;
+    inst.files = fileAccess({ files: entry.manifest.files || [], pathOf: (fileId) => (store.fileOf ? store.fileOf(id, fileId) : null) });
     inst.state = {};
     inst.startedAt = now();
     inst.window = { start: now(), count: 0 };
@@ -246,6 +255,14 @@ function createConnectorHost({ open, store, log = nullLog, deny, isPaused = () =
         if (!ws) return;
         const code = Number.isInteger(msg.code) && (msg.code === 1000 || (msg.code >= 3000 && msg.code <= 4999)) ? msg.code : 1000;
         try { ws.close(code, short(msg.reason, 120)); } catch { /* closed meanwhile */ }
+        return;
+      }
+      case 'files.read':
+      case 'files.list': return onFileRequest(inst, msg);
+      case 'files.watch': return onFileWatch(inst, msg);
+      case 'files.unwatch': {
+        const stop = inst.watches.get(msg.watch);
+        if (stop) { inst.watches.delete(msg.watch); stop(); }
         return;
       }
       case 'sock.open': return onRawOpen(inst, msg);
@@ -391,6 +408,42 @@ function createConnectorHost({ open, store, log = nullLog, deny, isPaused = () =
       r.send(buf);
     } catch (e) {
       send(inst, { type: 'sock.event', sock: msg.sock, event: 'error', message: short(e.message, 200) });
+    }
+  }
+
+  // Reading a picked file or listing a picked folder: answered with "files.result"
+  async function onFileRequest(inst, msg) {
+    if (!isReq(msg.req) || !inst.files) return;
+    const page = inst.page;
+    const files = inst.files;
+    const answer = (r) => { if (inst.page === page) reply(inst, { type: 'files.result', req: msg.req, ...r }); };
+    if (inst.reads >= L.reads) return answer({ ok: false, error: { code: 'busy', message: `At most ${L.reads} reads at a time` } });
+    inst.reads++;
+    try {
+      const value = msg.type === 'files.read'
+        ? await files.read(msg.file, { name: msg.name, start: msg.start === undefined ? 0 : msg.start })
+        : await files.list(msg.file);
+      answer({ ok: true, value });
+    } catch (e) {
+      answer({ ok: false, error: { code: e.code || 'unreadable', message: short(e.message, 200) } });
+    } finally {
+      inst.reads--;
+    }
+  }
+
+  // Watching a picked file or folder: "files.event" { watch, name? } on each change, or { watch,
+  // error } once if it can't be watched
+  function onFileWatch(inst, msg) {
+    const id = msg.watch;
+    if (!isReq(id) || inst.watches.has(id) || !inst.files) return;
+    const event = (e) => send(inst, { type: 'files.event', watch: id, ...e });
+    if (inst.watches.size >= L.watches) return event({ error: { code: 'busy', message: `At most ${L.watches} watches at a time` } });
+    const page = inst.page;
+    try {
+      const stop = inst.files.watch(msg.file, (change) => { if (inst.page === page && inst.watches.has(id)) event(change.name ? { name: change.name } : {}); });
+      inst.watches.set(id, stop);
+    } catch (e) {
+      event({ error: { code: e.code || 'unreadable', message: short(e.message, 200) } });
     }
   }
 

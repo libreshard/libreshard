@@ -192,5 +192,5 @@ test('a connector needs its main file, stays within its limits and lists what an
     { name: 'manifest.json', data: connector({ version: '1.1.0', connect: ['ws://{host}:4455', 'https://example.com'] }) },
     { name: 'connector.js', data: '' },
   ], { existingConnector: (id) => (id === 'obs' ? { manifest: before } : null) });
-  assert.deepEqual(r.update, { fromVersion: '1.0.0', addedConnect: ['https://example.com'], addedActions: [], addedState: [], addedSecrets: [] });
+  assert.deepEqual(r.update, { fromVersion: '1.0.0', addedConnect: ['https://example.com'], addedActions: [], addedState: [], addedSecrets: [], addedFiles: [] });
 });

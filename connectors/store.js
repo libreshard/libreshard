@@ -2,7 +2,11 @@
 // user installed (<userData>/connectors/<id>/). Their state lives in <userData>/connectors.json:
 //
 //   { "obs": { "enabled": true, "settings": { "host": "127.0.0.1" }, "secrets": { "password": "…" },
-//              "source": { "kind": "file" } } }
+//              "source": { "kind": "file" } },
+//     "elite": { "files": { "journal": "C:\\Users\\…\\Elite Dangerous" } } }
+//
+// "files" (0.8.1) are the paths the user picked on the PC for the manifest's "files" entries. They
+// stay here: the connector reads through connectors/files.js and never learns them.
 //
 // Secrets are kept encrypted by `secrets.encrypt` (safeStorage in the app; it may be async) and only
 // decrypted for the connector itself (forConnector). They never reach the PC window: it only learns
@@ -190,6 +194,33 @@ class ConnectorStore extends EventEmitter {
   resetSettings(id) {
     this.require(id);
     this.state[id] = { ...this.state[id], settings: {}, secrets: {} };
+    this.saveState();
+    this.emit('settings', id);
+  }
+
+  /* ---------- Files it may read (0.8.1) ---------- */
+
+  // { entryId: path | null } for every "files" entry of the manifest
+  filesOf(id) {
+    const e = this.require(id);
+    const saved = this.state[id]?.files || {};
+    const out = {};
+    for (const f of e.manifest.files || []) out[f.id] = typeof saved[f.id] === 'string' ? saved[f.id] : null;
+    return out;
+  }
+
+  fileOf(id, entryId) { return this.filesOf(id)[entryId] ?? null; }
+
+  // The path the user picked in a dialog on the PC, or null to forget it. The connector starts
+  // again with it, like with new settings.
+  setFile(id, entryId, picked) {
+    const e = this.require(id);
+    if (!(e.manifest.files || []).some((f) => f.id === entryId)) throw new Error('Unknown file entry');
+    if (picked !== null && (typeof picked !== 'string' || !path.isAbsolute(picked) || picked.length > 1024)) throw new Error('Invalid path');
+    const files = { ...this.state[id]?.files };
+    if (picked === null) delete files[entryId];
+    else files[entryId] = picked;
+    this.state[id] = { ...this.state[id], files };
     this.saveState();
     this.emit('settings', id);
   }

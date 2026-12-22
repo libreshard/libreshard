@@ -258,10 +258,11 @@ become the project's code signing policy once signing is in place.
 
 LibreShard is licensed under the **[Apache License 2.0](LICENSE)**.
 
-The shard template ([docs/shard-template/](docs/shard-template/)) and the shared shard files in
-[shard-base/](shard-base/) are under **[MIT No Attribution](LICENSES/MIT-0.txt)**, so you can copy
-them into your own shards without any notice. Shards you write are yours, under the license you
-choose.
+The shard template ([docs/shard-template/](docs/shard-template/)), the shared shard files in
+[shard-base/](shard-base/) and the example connectors in
+[docs/connector-examples/](docs/connector-examples/) are under **[MIT No Attribution](LICENSES/MIT-0.txt)**,
+so you can copy them into your own shards and connectors without any notice. Shards and connectors you
+write are yours, under the license you choose.
 
 The LibreShard name and logo aren't covered by the license: see [TRADEMARKS.md](TRADEMARKS.md).
 Other product names belong to their owners.

@@ -266,9 +266,11 @@ en marcha.
 
 LibreShard se distribuye bajo la **[Licencia Apache 2.0](LICENSE)**.
 
-La plantilla de shards ([docs/shard-template/](docs/shard-template/)) y los archivos compartidos de
-[shard-base/](shard-base/) están bajo **[MIT No Attribution](LICENSES/MIT-0.txt)**: puedes copiarlos
-en tus shards sin incluir ningún aviso. Los shards que escribas son tuyos, con la licencia que elijas.
+La plantilla de shards ([docs/shard-template/](docs/shard-template/)), los archivos compartidos de
+[shard-base/](shard-base/) y los conectores de ejemplo de
+[docs/connector-examples/](docs/connector-examples/) están bajo **[MIT No Attribution](LICENSES/MIT-0.txt)**:
+puedes copiarlos en tus shards y conectores sin incluir ningún aviso. Los shards y conectores que escribas
+son tuyos, con la licencia que elijas.
 
 El nombre y el logo de LibreShard no están cubiertos por la licencia: ver
 [TRADEMARKS.md](TRADEMARKS.md). Los demás nombres de productos pertenecen a sus dueños.
