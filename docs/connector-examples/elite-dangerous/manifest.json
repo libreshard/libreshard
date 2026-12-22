@@ -1,0 +1,49 @@
+{
+  "id": "elite-dangerous",
+  "type": "connector",
+  "name": "Elite Dangerous",
+  "version": "1.0.0",
+  "author": "LibreShard",
+  "license": "MIT-0",
+  "description": "Lights a shard's buttons with your ship's state in Elite Dangerous: landing gear, lights, hardpoints, cargo scoop and more, plus fuel, cargo and the current system. It only reads the game's journal folder.",
+  "main": "connector.js",
+  "files": [
+    {
+      "id": "journal",
+      "type": "folder",
+      "label": { "en": "Journal folder", "es": "Carpeta del diario", "fr": "Dossier du journal", "pt": "Pasta do diário" },
+      "description": { "en": "Where the game writes Status.json and its journal, usually Saved Games\\Frontier Developments\\Elite Dangerous", "es": "Donde el juego escribe Status.json y su diario, normalmente Partidas guardadas\\Frontier Developments\\Elite Dangerous", "fr": "Là où le jeu écrit Status.json et son journal, en général Parties enregistrées\\Frontier Developments\\Elite Dangerous", "pt": "Onde o jogo grava o Status.json e o diário, normalmente Jogos Salvos\\Frontier Developments\\Elite Dangerous" },
+      "suggest": "{home}/Saved Games/Frontier Developments/Elite Dangerous"
+    }
+  ],
+  "state": [
+    { "id": "docked", "type": "boolean", "label": { "en": "Docked", "es": "Atracado", "fr": "Amarré", "pt": "Atracado" } },
+    { "id": "landed", "type": "boolean", "label": { "en": "Landed", "es": "Aterrizado", "fr": "Posé", "pt": "Pousado" } },
+    { "id": "gear", "type": "boolean", "label": { "en": "Landing gear down", "es": "Tren de aterrizaje bajado", "fr": "Train d'atterrissage sorti", "pt": "Trem de pouso baixado" } },
+    { "id": "shields", "type": "boolean", "label": { "en": "Shields up", "es": "Escudos activos", "fr": "Boucliers actifs", "pt": "Escudos ativos" } },
+    { "id": "supercruise", "type": "boolean", "label": { "en": "Supercruise", "es": "Supercrucero", "fr": "Supercroisière", "pt": "Supercruzeiro" } },
+    { "id": "flight-assist-off", "type": "boolean", "label": { "en": "Flight assist off", "es": "Asistencia de vuelo apagada", "fr": "Assistance de vol désactivée", "pt": "Assistência de voo desligada" } },
+    { "id": "hardpoints", "type": "boolean", "label": { "en": "Hardpoints deployed", "es": "Armas desplegadas", "fr": "Points d'emport déployés", "pt": "Armas acionadas" } },
+    { "id": "in-wing", "type": "boolean", "label": { "en": "In a wing", "es": "En escuadrilla", "fr": "En escadrille", "pt": "Em esquadrilha" } },
+    { "id": "lights", "type": "boolean", "label": { "en": "Lights on", "es": "Luces encendidas", "fr": "Phares allumés", "pt": "Luzes acesas" } },
+    { "id": "cargo-scoop", "type": "boolean", "label": { "en": "Cargo scoop deployed", "es": "Recolector de carga desplegado", "fr": "Collecteur de cargaison déployé", "pt": "Coletor de carga aberto" } },
+    { "id": "silent-running", "type": "boolean", "label": { "en": "Silent running", "es": "Modo silencioso", "fr": "Mode silencieux", "pt": "Modo silencioso" } },
+    { "id": "scooping-fuel", "type": "boolean", "label": { "en": "Scooping fuel", "es": "Recogiendo combustible", "fr": "Récupération de carburant", "pt": "Coletando combustível" } },
+    { "id": "mass-locked", "type": "boolean", "label": { "en": "Mass locked", "es": "Bloqueo de masa", "fr": "Bloqué par la masse", "pt": "Bloqueio de massa" } },
+    { "id": "fsd-charging", "type": "boolean", "label": { "en": "FSD charging", "es": "FSD cargando", "fr": "FSD en charge", "pt": "FSD carregando" } },
+    { "id": "fsd-cooldown", "type": "boolean", "label": { "en": "FSD cooling down", "es": "FSD enfriándose", "fr": "FSD en refroidissement", "pt": "FSD resfriando" } },
+    { "id": "low-fuel", "type": "boolean", "label": { "en": "Low fuel", "es": "Poco combustible", "fr": "Carburant bas", "pt": "Pouco combustível" } },
+    { "id": "overheating", "type": "boolean", "label": { "en": "Overheating", "es": "Sobrecalentamiento", "fr": "Surchauffe", "pt": "Superaquecimento" } },
+    { "id": "in-danger", "type": "boolean", "label": { "en": "In danger", "es": "En peligro", "fr": "En danger", "pt": "Em perigo" } },
+    { "id": "interdicted", "type": "boolean", "label": { "en": "Being interdicted", "es": "Siendo interceptado", "fr": "Interdiction en cours", "pt": "Sendo interditado" } },
+    { "id": "in-srv", "type": "boolean", "label": { "en": "In the SRV", "es": "En el SRV", "fr": "Dans le VRS", "pt": "No SRV" } },
+    { "id": "analysis-mode", "type": "boolean", "label": { "en": "Analysis mode", "es": "Modo análisis", "fr": "Mode analyse", "pt": "Modo de análise" } },
+    { "id": "night-vision", "type": "boolean", "label": { "en": "Night vision", "es": "Visión nocturna", "fr": "Vision nocturne", "pt": "Visão noturna" } },
+    { "id": "on-foot", "type": "boolean", "label": { "en": "On foot", "es": "A pie", "fr": "À pied", "pt": "A pé" } },
+    { "id": "fuel", "type": "number", "label": { "en": "Fuel (tons)", "es": "Combustible (toneladas)", "fr": "Carburant (tonnes)", "pt": "Combustível (toneladas)" } },
+    { "id": "cargo", "type": "number", "label": { "en": "Cargo (tons)", "es": "Carga (toneladas)", "fr": "Cargaison (tonnes)", "pt": "Carga (toneladas)" } },
+    { "id": "legal-state", "type": "string", "label": { "en": "Legal state", "es": "Estado legal", "fr": "Statut légal", "pt": "Situação legal" } },
+    { "id": "system", "type": "string", "label": { "en": "Star system", "es": "Sistema estelar", "fr": "Système stellaire", "pt": "Sistema estelar" } },
+    { "id": "station", "type": "string", "label": { "en": "Docked at", "es": "Atracado en", "fr": "Amarré à", "pt": "Atracado em" } }
+  ]
+}

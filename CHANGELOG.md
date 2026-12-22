@@ -15,6 +15,14 @@ All notable changes to LibreShard are listed here. The format follows
   with the same checks. A UDP socket can send and receive OSC messages and bundles, which
   LibreShard encodes and checks for it. For connector authors: `Connector.socket(url, { osc })`,
   and `minAppVersion` 0.8.1.
+- **Reading files.** A connector can ask to read a file or a folder, such as the folder where a
+  game writes its log, and you choose which one in a dialog on the PC (in its settings). It reads
+  only that, by name, without knowing where it is; it never writes, never follows a link and never
+  reaches anything outside it. The review and the update review list what it asks to read. For
+  connector authors: `files` in the manifest and `Connector.files.read`, `list` and `watch`.
+- An example connector for authors, `docs/connector-examples/elite-dangerous/` (MIT-0): it lights
+  buttons with the ship's state in Elite Dangerous (landing gear, lights, hardpoints…) and shows
+  fuel, cargo and the current system, from the game's journal folder.
 - A connector's details now show the port the user set for a destination whose setting has a
   hyphen in its name (`{osc-port}`), instead of the placeholder.
 

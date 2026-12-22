@@ -7,6 +7,7 @@ const out = (msg) => ipcRenderer.send('connector:msg', msg);
 const actions = new Map(); // action id → the page's handler
 const sockets = new Map(); // sock id → { listeners }, WebSockets and TCP/UDP sockets alike
 const waiting = new Map(); // req id → { resolve, reject }
+const watches = new Map(); // watch id → the page's callback
 let settings = null;
 let settingsReady;
 const settingsPromise = new Promise((resolve) => { settingsReady = resolve; });
@@ -58,13 +59,25 @@ ipcRenderer.on('connector', (_e, msg) => {
       settings = msg.values || {};
       return settingsReady(settings);
     case 'action': return void runAction(msg);
+    case 'files.event': {
+      const cb = watches.get(msg.watch);
+      if (!cb) return;
+      if (msg.error) watches.delete(msg.watch);
+      try { cb(msg.error ? { error: { code: msg.error.code, message: msg.error.message } } : msg.name ? { name: msg.name } : {}); } catch (e) { out({ type: 'log', level: 'error', text: toText(e) }); }
+      return;
+    }
     case 'fetch.result':
+    case 'files.result':
     case 'store.result': {
       const w = waiting.get(msg.req);
       if (!w) return;
       waiting.delete(msg.req);
       if (!msg.ok) {
-        const err = new Error((msg.error && msg.error.message) || msg.error || 'Failed');
+        const message = (msg.error && msg.error.message) || msg.error || 'Failed';
+        // The contextBridge copies only an Error's message: a file error goes as a plain object, so
+        // the connector gets its code too
+        if (msg.type === 'files.result') return w.reject({ code: (msg.error && msg.error.code) || 'unreadable', message });
+        const err = new Error(message);
         if (msg.error && msg.error.code) err.code = msg.error.code;
         return w.reject(err);
       }
@@ -163,6 +176,26 @@ contextBridge.exposeInMainWorld('Connector', {
       close: () => out({ type: 'sock.close', sock }),
       readyState: () => s.state,
     };
+  },
+  // The files and folders the user picked on the PC for the manifest's "files" entries, read by the
+  // entry's id, never written. read(id, { name, start }) resolves with { text, size, modified }: the
+  // file (or, for a folder, the file called `name` in it) as UTF-8 text from byte `start` (0 by
+  // default) to the end, up to 5 MB, with the whole file's size, so a growing log can be read from
+  // where it was left. list(id) resolves with a folder's files: [{ name, size, modified }].
+  // watch(id, cb) calls cb({ name }) (cb({}) for a file) when something changes, or cb({ error })
+  // if it can't be watched, and returns a function that stops it. A failure is { code, message }
+  // (not an Error), with code one of notChosen (not picked on the PC yet), notFound, badName,
+  // tooBig, busy, unknownFile, badRequest or unreadable.
+  files: {
+    read: (id, options = {}) => ask({ type: 'files.read', file: String(id), name: options.name === undefined ? undefined : String(options.name), start: options.start }),
+    list: (id) => ask({ type: 'files.list', file: String(id) }),
+    watch: (id, cb) => {
+      if (typeof cb !== 'function') throw new TypeError('watch(id, cb) needs a callback');
+      const watch = ++seq;
+      watches.set(watch, cb);
+      out({ type: 'files.watch', watch, file: String(id) });
+      return () => { if (watches.delete(watch)) out({ type: 'files.unwatch', watch }); };
+    },
   },
   // The connector's own data, kept between runs (up to 256 KB of JSON)
   store: {

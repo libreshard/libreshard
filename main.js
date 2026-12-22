@@ -43,6 +43,7 @@ const { ConnectorStore } = require('./connectors/store');
 const { createConnectorHost } = require('./connectors/host');
 const { createConnectorHub } = require('./connectors/hub');
 const { validateConnector } = require('./connectors/manifest');
+const { expandSuggest } = require('./connectors/files');
 const { isLoopback, localAddresses } = require('./net');
 const { plainSecrets } = require('./connectors/store');
 
@@ -526,6 +527,7 @@ async function start() {
     settings: localSchema(m.settings),
     state: m.state.map((s) => ({ ...s, label: labelFor(s.label, locale) })),
     actions: localActions(m.actions).map((a) => (a.params ? { ...a, params: a.params.map((p) => ({ ...p, label: labelFor(p.label, locale) })) } : a)),
+    files: (m.files || []).map((f) => ({ ...f, label: labelFor(f.label, locale), ...(f.description ? { description: labelFor(f.description, locale) } : {}) })),
   });
   // A connector binding as people read it: the connector's name and its action's label
   const connectorLabel = (b) => {
@@ -595,7 +597,7 @@ async function start() {
         id: e.id, name: e.manifest.name || e.id, author: e.manifest.author, version: e.manifest.version,
         icon: e.manifest.icon, description: e.manifest.description, license: e.manifest.license, url: e.manifest.url,
         bundled: e.bundled, enabled: e.enabled, source: e.source,
-        manifest: localConnector(e.manifest), settings: connectorStore.settingsOf(e.id), run: connectorHost.status(e.id),
+        manifest: localConnector(e.manifest), settings: connectorStore.settingsOf(e.id), files: connectorStore.filesOf(e.id), run: connectorHost.status(e.id),
       })),
       connectorsRejected: connectorStore.rejected.map((r) => ({ folder: r.folder, root: r.root, errors: r.errors })),
       secretsPlain,
@@ -1433,6 +1435,32 @@ async function start() {
   });
   handle('connector:settings', async (id, values) => { await connectorStore.setSettings(connectorEntry(id).id, values); });
   handle('connector:reset', (id) => { connectorStore.resetSettings(connectorEntry(id).id); });
+  // A file or folder a connector may read (its manifest's "files"): only ever picked here, in a
+  // dialog, by the user. The dialog opens where the manifest suggests, if that exists on this PC.
+  handle('connector:pick-file', async (id, entryId) => {
+    const e = connectorEntry(id);
+    const f = (e.manifest.files || []).find((x) => x.id === entryId);
+    if (!f) throw new Error('Unknown file entry');
+    const folders = { home: app.getPath('home'), documents: app.getPath('documents'), appData: app.getPath('appData'), localAppData: process.env.LOCALAPPDATA || app.getPath('appData') };
+    const current = connectorStore.fileOf(e.id, f.id);
+    const suggested = expandSuggest(f.suggest, folders);
+    const start = [current, suggested].find((p) => p && fs.existsSync(f.type === 'file' ? path.dirname(p) : p));
+    const r = await dialog.showOpenDialog(win, {
+      title: labelFor(f.label, locale),
+      ...(start ? { defaultPath: start } : {}),
+      properties: [f.type === 'folder' ? 'openDirectory' : 'openFile'],
+      ...(f.extensions ? { filters: [{ name: labelFor(f.label, locale), extensions: f.extensions }] } : {}),
+    });
+    if (r.canceled || !r.filePaths[0]) return { ok: true, picked: false };
+    connectorStore.setFile(e.id, f.id, r.filePaths[0]);
+    log.info('connector-file-picked', { connector: e.id, entry: f.id, type: f.type });
+    return { ok: true, picked: true };
+  });
+  handle('connector:clear-file', (id, entryId) => {
+    const e = connectorEntry(id);
+    connectorStore.setFile(e.id, entryId, null);
+    log.info('connector-file-forgotten', { connector: e.id, entry: entryId });
+  });
   handle('connector:restart', (id) => { connectorHost.restart(connectorEntry(id).id); });
   handle('connector:uninstall', async (id) => {
     const e = connectorEntry(id);

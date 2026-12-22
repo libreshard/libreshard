@@ -106,5 +106,6 @@ test('an update lists the destinations, actions, state and secrets it adds', () 
     addedActions: ['screenshot'],
     addedState: ['fps'],
     addedSecrets: ['token'],
+    addedFiles: [],
   });
 });

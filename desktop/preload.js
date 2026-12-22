@@ -77,6 +77,8 @@ contextBridge.exposeInMainWorld('libreshard', {
   setConnectorEnabled: invoke('connector:enable'),
   setConnectorSettings: invoke('connector:settings'),
   resetConnectorSettings: invoke('connector:reset'),
+  pickConnectorFile: invoke('connector:pick-file'),
+  clearConnectorFile: invoke('connector:clear-file'),
   restartConnector: invoke('connector:restart'),
   uninstallConnector: invoke('connector:uninstall'),
   connectorDetails: invoke('connector:details'),
