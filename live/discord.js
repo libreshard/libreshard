@@ -400,13 +400,24 @@ function createDiscord({
     await signIn(app, g);
   }
 
-  // Connects now, unless connected or connecting (the same promise then)
+  // Connects now, unless connected or connecting (the same promise then). A run that a restart
+  // ended neither touches the new one's promise nor its status.
   function start() {
     if (closed || sock) return Promise.resolve();
     if (!starting) {
       clearTimeout(timer);
       timer = null;
-      starting = run().catch((e) => { log.error('discord-failed', { error: e }); drop(); setStatus('failed'); schedule(); }).finally(() => { starting = null; });
+      const g = gen;
+      const p = run()
+        .catch((e) => {
+          log.error('discord-failed', { error: e });
+          if (g !== gen) return;
+          drop();
+          setStatus('failed');
+          schedule();
+        })
+        .finally(() => { if (starting === p) starting = null; });
+      starting = p;
     }
     return starting;
   }

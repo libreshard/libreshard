@@ -429,6 +429,38 @@ test('a new application connects again with its id; forgetting closes the connec
   } finally { await t.done(); }
 });
 
+test('a connection still opening when the application changes ends without a second one taking its place', async () => {
+  const d = fakeDiscord();
+  await d.listen();
+  const file = tmpFile();
+  const store = createDiscordStore({ file, secrets });
+  await store.setApp(CLIENT, SECRET);
+  // The first connection opens late, the second later still
+  const delays = [60, 150];
+  let calls = 0;
+  const connect = (p) => {
+    const s = new net.Socket();
+    setTimeout(() => s.connect(p), delays[calls++] || 0);
+    return s;
+  };
+  const discord = createDiscord({ store, paths: [d.name], connect, retryMs: 5000, replyMs: 500 });
+  try {
+    discord.start();
+    await sleep(10);
+    await discord.setApp('9999999999999999999', 'other-secret-1');
+    await sleep(90); // the first one ended; the second is still opening
+    discord.start();
+    await waitFor(() => discord.info().status === 'unauthorized');
+    await sleep(50);
+    assert.equal(calls, 2, 'no third connection');
+    assert.deepEqual(d.handshakes.map((h) => h.client_id), ['9999999999999999999']);
+  } finally {
+    discord.close();
+    await d.close();
+    fs.rmSync(path.dirname(file), { recursive: true, force: true });
+  }
+});
+
 /* ---------- targets and states ---------- */
 
 test('Discord\'s targets are triggers that name nothing, may be a manifest\'s default, and have a state', () => {
