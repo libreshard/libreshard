@@ -34,6 +34,8 @@ contextBridge.exposeInMainWorld('libreshard', {
   galleryList: invoke('gallery:list'),
   galleryInstall: invoke('gallery:install'),
   galleryOpen: invoke('gallery:open'),
+  galleryConnectors: invoke('gallery:connectors'),
+  galleryInstallConnector: invoke('gallery:install-connector'),
   confirmInstall: invoke('install:confirm'),
   cancelInstall: invoke('install:cancel'),
   // Dropped files only expose their path through webUtils in a sandboxed page

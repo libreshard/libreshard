@@ -176,7 +176,8 @@ saves a `.libreshard` file. People install it by dropping it on their window, af
 keys it asks for.
 
 The full guide (keys, settings, languages, limiting to apps, design rules) is in
-**[docs/shards.md](docs/shards.md)**.
+**[docs/shards.md](docs/shards.md)**. To make a shard work with another program's API, write a
+connector: see **[docs/connectors.md](docs/connectors.md)**.
 
 ## Security and privacy
 

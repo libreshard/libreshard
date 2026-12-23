@@ -107,6 +107,69 @@ test('gallery links name an entry; the file and its sha256 come from the index',
   assert.deepEqual(parseLink('libreshard://install?gallery=sc-mfd&url=https%3A%2F%2Fevil.example%2Fx'), { action: 'install', gallery: 'sc-mfd' }, 'the gallery wins over an address');
 });
 
+/* ---------- connectors (0.8.2) ---------- */
+
+const connectorEntry = (extra = {}) => ({
+  id: 'elite-dangerous', name: 'Elite Dangerous', author: 'LibreShard', github: 'libreshard-bot', description: 'Ship state from the journal',
+  icon: '🚀', version: '1.0.0', minAppVersion: '0.8.1', license: 'MIT-0', url: 'https://github.com/libreshard/elite',
+  source: 'https://github.com/libreshard/elite/tree/v1.0.0', tags: ['games'], connect: [], files: 1,
+  download: { url: 'https://github.com/libreshard/elite/releases/download/v1.0.0/elite.libreshard', sha256: 'b'.repeat(64), size: 200 },
+  ...extra,
+});
+
+test('the index\'s connectors: kept apart, with the author\'s GitHub account, their code and where they connect', () => {
+  const raw = {
+    format: 1,
+    shards: [entry()],
+    connectors: [
+      connectorEntry(),
+      connectorEntry({ id: 'obs-remote', name: 'OBS remote', connect: ['ws://{host}:{port}', 'ws://{host}:{port}'], files: undefined }),
+      connectorEntry({ id: 'elite-dangerous', name: 'Impostor' }),
+      connectorEntry({ id: 'no-github', github: undefined }),
+      connectorEntry({ id: 'bad-github', github: '-nope' }),
+      connectorEntry({ id: 'long-github', github: 'a'.repeat(40) }),
+      connectorEntry({ id: 'no-source', source: undefined }),
+      connectorEntry({ id: 'http-source', source: 'http://github.com/x' }),
+      connectorEntry({ id: 'no-connect', connect: undefined }),
+      connectorEntry({ id: 'bad-connect', connect: ['ws://x\n'] }),
+      connectorEntry({ id: 'many-files', files: 6 }),
+      connectorEntry({ id: 'paid', download: undefined, paid: true, price: '4 USD', buyUrl: 'https://shop.example/a' }),
+      connectorEntry({ id: 'BAD' }),
+    ],
+  };
+  assert.deepEqual(gallery.cleanIndex(raw).map((e) => e.id), ['sc-mfd'], 'shards don\'t change');
+  const list = gallery.cleanConnectors(raw);
+  assert.deepEqual(list.map((e) => e.id), ['elite-dangerous', 'obs-remote']);
+  assert.deepEqual(list[0], connectorEntry());
+  assert.deepEqual(list[1].connect, ['ws://{host}:{port}']);
+  assert.equal(list[1].files, 0);
+  assert.equal('keys' in list[0], false);
+  assert.deepEqual(gallery.cleanConnectors({ format: 1, shards: [] }), [], 'an index from before 0.8.2');
+  assert.deepEqual(gallery.cleanConnectors({ format: 1, shards: [], connectors: 'x' }), []);
+});
+
+test('installed connectors match entries by their source or author; a bundled one with that id is taken', () => {
+  const [e] = gallery.cleanConnectors({ connectors: [connectorEntry({ version: '1.2.0', minAppVersion: '9.0.0' })] });
+  const one = (c) => gallery.annotateConnectors([e], c ? [c] : [], '0.8.2')[0];
+  assert.deepEqual([one(null).installed, one(null).update, one(null).needsApp], [null, false, true]);
+  const fromGallery = one({ id: 'elite-dangerous', version: '1.0.0', author: 'Someone else', source: { kind: 'gallery', id: 'elite-dangerous' } });
+  assert.deepEqual(fromGallery.installed, { version: '1.0.0', same: true });
+  assert.equal(fromGallery.update, true);
+  assert.equal(one({ id: 'elite-dangerous', version: '1.0.0', author: 'LibreShard', source: { kind: 'file' } }).update, true, 'same author');
+  const other = one({ id: 'elite-dangerous', version: '1.0.0', author: 'Someone else', source: { kind: 'file' } });
+  assert.deepEqual([other.installed.same, other.update], [false, false]);
+  const bundled = one({ id: 'elite-dangerous', version: '0.1.0', author: 'LibreShard', source: null, bundled: true });
+  assert.deepEqual([bundled.installed.same, bundled.update], [false, false]);
+  assert.equal(one({ id: 'elite-dangerous', version: '1.2.0', author: 'LibreShard', source: { kind: 'gallery', id: 'elite-dangerous' } }).update, false);
+});
+
+test('a connector link names its gallery entry, apart from shards\' (an id may be both)', () => {
+  assert.deepEqual(parseLink('libreshard://install?connector=obs'), { action: 'install', connector: 'obs' });
+  assert.deepEqual(parseLink('libreshard://install?gallery=obs'), { action: 'install', gallery: 'obs' });
+  assert.equal(parseLink('libreshard://install?connector=../x'), null);
+  assert.equal(parseLink('libreshard://install?connector='), null);
+});
+
 test('downloadText reads a small document with the same protections and its own size limit', async () => {
   const response = (status, body, headers = {}) => Object.assign(Readable.from([Buffer.from(body)]), { statusCode: status, headers });
   const get = async (u) => (u.hostname === 'libreshard.com' ? response(301, '', { location: 'https://cdn.example/index.json' }) : response(200, '{"format":1,"shards":[]}'));
