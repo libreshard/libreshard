@@ -180,7 +180,8 @@ cada vez que guardas. Para compartir cualquier shard que instalaste, paneles inc
 ventana, después de revisar las teclas que pide.
 
 La guía completa (teclas, ajustes, idiomas, limitar a apps, reglas de diseño) está en
-**[docs/shards.md](docs/shards.md)** (en inglés).
+**[docs/shards.md](docs/shards.md)** (en inglés). Para que un shard trabaje con la API de otro
+programa, escribe un conector: mira **[docs/connectors.md](docs/connectors.md)** (en inglés).
 
 ## Seguridad y privacidad
 

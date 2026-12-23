@@ -189,7 +189,7 @@ function renderDevices() {
 
 function renderShards() {
   const p = $('tab-shards');
-  if (gal) { renderGallery(p); return; }
+  if (gal && gal.kind === 'shards') { renderGallery(p); return; }
   const pending = state.shards.filter(isPending);
   const updatable = state.shards.filter((s) => s.gallery && s.gallery.update);
   const cards = state.shards.map(shardCard);
@@ -347,32 +347,76 @@ function svgIcon(name) {
 
 /* ---------- Gallery ---------- */
 
-// The shards reviewed for LibreShard's gallery, listed in the Shards tab. Its list comes from
-// libreshard.com when it opens (the main process keeps it 10 minutes); installing downloads the
-// reviewed file and shows the usual review.
-let gal = null; // { q, tag, loading, error, entries, busy } while the gallery is open
+// The shards reviewed for LibreShard's gallery, listed in the Shards tab, and its connectors (0.8.2),
+// whose code was reviewed too, in the Connectors tab. The list comes from libreshard.com when it
+// opens (the main process keeps it 10 minutes); installing downloads the reviewed file and shows the
+// usual review.
+let gal = null; // { kind: 'shards' | 'connectors', q, tag, loading, error, entries, busy } while open
 const GAL_TAGS = ['games', 'streaming', 'creative', 'video', 'audio', 'office', 'development', 'desktop', 'accessibility', 'other'];
+const galTab = () => (gal && gal.kind === 'connectors' ? 'connectors' : 'shards');
+function galRender() {
+  if (tab !== galTab()) return;
+  if (tab === 'connectors') renderConnectors(); else renderShards();
+}
 
-async function openGallery(refresh) {
-  gal = gal || { q: '', tag: '', entries: null, busy: null };
+async function openGallery(refresh, kind = 'shards') {
+  if (!gal || gal.kind !== kind) gal = { kind, q: '', tag: '', entries: null, busy: null };
+  const mine = gal;
   gal.loading = true;
   gal.error = null;
-  if (tab === 'shards') renderShards();
-  const r = await api.galleryList({ refresh });
-  if (!gal) return;
+  galRender();
+  const r = await (kind === 'connectors' ? api.galleryConnectors({ refresh }) : api.galleryList({ refresh }));
+  if (gal !== mine) return;
   gal.loading = false;
   if (r && r.ok) gal.entries = r.entries;
   else gal.error = ((r && r.errors) || [t('error.generic')]).join(' ');
-  if (tab === 'shards') renderShards();
+  galRender();
 }
 
 async function galleryInstall(e) {
+  const connector = gal.kind === 'connectors';
   gal.busy = e.id;
-  renderShards();
-  const r = await call(api.galleryInstall, e.id);
+  galRender();
+  const r = await call(connector ? api.galleryInstallConnector : api.galleryInstall, e.id);
   if (gal) gal.busy = null;
-  if (tab === 'shards') renderShards();
+  galRender();
   if (r && r.ok && r.review) review(r.review, 'install');
+}
+
+// A connector's entry: who publishes it (their GitHub account), where it connects and what it reads,
+// before anyone downloads it; its code is one click away
+function connectorGalleryCard(e) {
+  const busy = gal.busy === e.id;
+  const taken = e.installed && !e.installed.same;
+  let action = null;
+  if (e.needsApp || taken) action = null;
+  else if (e.update) action = h('button', { class: 'btn small primary', disabled: busy, onclick: () => galleryInstall(e) }, busy ? t('gallery.downloading') : t('gallery.update'));
+  else if (!e.installed) action = h('button', { class: 'btn small primary', disabled: busy, onclick: () => galleryInstall(e) }, busy ? t('gallery.downloading') : t('gallery.install'));
+  const open = (what) => call(api.galleryOpen, e.id, what, 'connector');
+  return h('div', { class: 'item' },
+    h('div', { class: 'item-head' },
+      h('div', { class: 'ico' }, iconText(e)),
+      h('div', { class: 'grow' },
+        h('div', null,
+          h('span', { class: 'name' }, e.name),
+          h('span', { class: 'badge' }, t('gallery.codeReviewed')),
+          e.update ? h('span', { class: 'badge warn' }, t('gallery.updateBadge', { version: e.version }))
+            : e.installed && e.installed.same ? h('span', { class: 'badge' }, t('gallery.installed')) : null,
+          e.needsApp ? h('span', { class: 'badge off' }, t('gallery.needsAppBadge', { version: e.minAppVersion })) : null),
+        h('div', { class: 'meta' }, [
+          'v' + e.version,
+          t('shards.by', { author: e.author }),
+          t('shards.license', { license: e.license }),
+        ].join(' · ')))),
+    h('div', { class: 'desc' }, e.description),
+    h('div', { class: 'hint small' }, e.connect.length ? t('gallery.connectsTo', { list: e.connect.join(', ') }) : t('gallery.connectsNowhere')),
+    e.files ? h('div', { class: 'hint small' }, e.files === 1 ? t('gallery.readsFile') : t('gallery.readsFiles', { count: e.files })) : null,
+    taken ? h('div', { class: 'hint small' }, t('gallery.connectorTaken')) : null,
+    h('div', { class: 'actions' },
+      action,
+      h('button', { class: 'btn small', title: e.source, onclick: () => open('source') }, t('gallery.code')),
+      h('button', { class: 'btn small', title: 'github.com/' + e.github, onclick: () => open('github') }, t('gallery.github', { login: e.github })),
+      e.url ? h('button', { class: 'btn small', title: e.url, onclick: () => open('page') }, t('gallery.page')) : null));
 }
 
 function galleryCard(e) {
@@ -413,28 +457,29 @@ function galleryCard(e) {
 }
 
 function renderGallery(p) {
+  const connectors = gal.kind === 'connectors';
   const q = gal.q.trim().toLowerCase();
   const list = (gal.entries || []).filter((e) => (!gal.tag || e.tags.includes(gal.tag)) &&
-    (!q || [e.name, e.author, e.description, ...e.apps, ...e.tags.map((x) => t('gallery.tag.' + x))].join(' ').toLowerCase().includes(q)));
-  const search = h('input', { type: 'search', class: 'grow-input', placeholder: t('gallery.search'), value: gal.q,
-    oninput: (ev) => { gal.q = ev.target.value; renderShards(); const s = $('galSearch'); if (s) { s.focus(); s.setSelectionRange(s.value.length, s.value.length); } } });
+    (!q || [e.name, e.author, e.description, ...(e.apps || []), ...(e.connect || []), e.github || '', ...e.tags.map((x) => t('gallery.tag.' + x))].join(' ').toLowerCase().includes(q)));
+  const search = h('input', { type: 'search', class: 'grow-input', placeholder: t(connectors ? 'gallery.searchConnectors' : 'gallery.search'), value: gal.q,
+    oninput: (ev) => { gal.q = ev.target.value; galRender(); const s = $('galSearch'); if (s) { s.focus(); s.setSelectionRange(s.value.length, s.value.length); } } });
   search.id = 'galSearch';
   fill(p,
     h('div', { class: 'row' },
-      h('button', { class: 'btn', onclick: () => { gal = null; renderShards(); } }, t('gallery.back')),
-      h('h2', { class: 'grow gal-title with-ico' }, svgIcon('gallery'), t('gallery.title')),
-      h('button', { class: 'btn small', disabled: gal.loading, onclick: () => openGallery(true) }, t('gallery.refresh'))),
-    h('p', { class: 'hint small' }, t('gallery.intro'), ' ',
-      h('button', { class: 'btn small', onclick: () => call(api.openLink, 'galleryPublish') }, t('gallery.publish'))),
+      h('button', { class: 'btn', onclick: () => { gal = null; render(); } }, t(connectors ? 'gallery.backConnectors' : 'gallery.back')),
+      h('h2', { class: 'grow gal-title with-ico' }, svgIcon('gallery'), t(connectors ? 'gallery.connectorsTitle' : 'gallery.title')),
+      h('button', { class: 'btn small', disabled: gal.loading, onclick: () => openGallery(true, gal.kind) }, t('gallery.refresh'))),
+    h('p', { class: 'hint small' }, t(connectors ? 'gallery.connectorsIntro' : 'gallery.intro'), ' ',
+      h('button', { class: 'btn small', onclick: () => call(api.openLink, connectors ? 'galleryPublishConnector' : 'galleryPublish') }, t(connectors ? 'gallery.publishConnector' : 'gallery.publish'))),
     h('div', { class: 'row' },
       search,
-      h('select', { onchange: (ev) => { gal.tag = ev.target.value; renderShards(); } },
+      h('select', { onchange: (ev) => { gal.tag = ev.target.value; galRender(); } },
         h('option', { value: '', selected: !gal.tag }, t('gallery.allTags')),
         GAL_TAGS.map((x) => h('option', { value: x, selected: gal.tag === x }, t('gallery.tag.' + x))))),
     gal.loading && !gal.entries ? h('p', { class: 'hint' }, t('gallery.loading')) : null,
-    gal.error ? h('div', { class: 'warnbox warn' }, gal.error, ' ', h('button', { class: 'btn small', onclick: () => openGallery(true) }, t('gallery.retry'))) : null,
-    gal.entries && !list.length ? h('p', { class: 'hint' }, t('gallery.empty')) : null,
-    h('div', { class: 'list' }, list.map(galleryCard)));
+    gal.error ? h('div', { class: 'warnbox warn' }, gal.error, ' ', h('button', { class: 'btn small', onclick: () => openGallery(true, gal.kind) }, t('gallery.retry'))) : null,
+    gal.entries && !list.length ? h('p', { class: 'hint' }, t(connectors ? 'gallery.emptyConnectors' : 'gallery.empty')) : null,
+    h('div', { class: 'list' }, list.map(connectors ? connectorGalleryCard : galleryCard)));
 }
 
 // "Install from URL…": an address, then the download and the usual review
@@ -513,7 +558,7 @@ function review(data, mode) {
       closeModal();
       toast(mode === 'install' ? t('shards.installed.toast', { name: m.name || m.id }) : t('shards.approved.toast', { name: m.name || m.id }));
       tab = 'shards';
-      if (gal) openGallery(false); // its "installed" marks change
+      if (gal) openGallery(false, gal.kind); // its "installed" marks change
     }
   };
 
@@ -664,6 +709,8 @@ function destinations(m, values) {
 
 function renderConnectors() {
   const p = $('tab-connectors');
+  if (gal && gal.kind === 'connectors') { renderGallery(p); return; }
+  const updatable = state.connectors.filter((c) => c.gallery && c.gallery.update);
   const iconBtn = (icon, label, onclick, small) => h('button', { class: 'btn with-ico' + (small ? ' small' : ''), onclick }, svgIcon(icon), label);
   const rejected = state.connectorsRejected.map((r) => h('div', { class: 'item attention' },
     h('div', { class: 'name' }, r.folder),
@@ -671,6 +718,11 @@ function renderConnectors() {
     h('div', { class: 'actions' }, h('button', { class: 'btn small', onclick: () => api.openPath('connector', r.root) }, t('shards.openFolder')))));
   fill(p,
     h('p', null, t('connectors.intro')),
+    h('div', { class: 'shards-start' },
+      h('button', { class: 'tile gallery', onclick: () => openGallery(false, 'connectors') },
+        h('span', { class: 'tile-ico' }, svgIcon('gallery')),
+        h('span', { class: 'tile-text' }, h('span', { class: 'tile-title' }, t('connectors.explore')), h('span', { class: 'tile-sub' }, t('connectors.galleryHint'))))),
+    updatable.length ? h('div', { class: 'hint small' }, updatable.length === 1 ? t('connectors.update') : t('connectors.updates', { count: updatable.length })) : null,
     h('div', { class: 'group' },
       h('div', { class: 'group-label' }, t('connectors.installGroup')),
       h('div', { class: 'row' },
@@ -693,6 +745,8 @@ function connectorCard(c) {
         h('div', null,
           h('span', { class: 'name' }, c.name),
           h('span', { class: 'badge' }, c.bundled ? t('shards.bundled') : t('shards.userInstalled')),
+          c.gallery && c.gallery.update ? h('span', { class: 'badge warn' }, t('gallery.updateBadge', { version: c.gallery.update })) : null,
+          c.gallery && c.gallery.gone ? h('span', { class: 'badge off' }, t('connectors.galleryGone')) : null,
           connectorBadge(c.run)),
         h('div', { class: 'meta' }, [
           c.version ? 'v' + c.version : null,
@@ -700,15 +754,34 @@ function connectorCard(c) {
           c.manifest.actions.length ? t('shards.actionCount', { count: c.manifest.actions.length }) : null,
           c.license ? t('shards.license', { license: c.license }) : null,
           c.source && c.source.kind === 'url' ? t('shards.from', { host: c.source.host }) : null,
+          c.source && c.source.kind === 'gallery' ? t('connectors.fromGallery') : null,
         ].filter(Boolean).join(' · ')))),
     c.description ? h('div', { class: 'desc' }, c.description) : null,
     c.run.message ? h('div', { class: 'hint small' }, runMessage(c.run)) : null,
+    c.gallery && c.gallery.update && c.gallery.needsApp ? h('div', { class: 'hint small' }, t('gallery.needsAppBadge', { version: c.gallery.needsApp })) : null,
     h('div', { class: 'actions' },
+      connectorUpdateButton(c),
       h('button', { class: 'btn small', onclick: () => connectorDetails(c.id) }, t('connectors.details')),
       c.manifest.settings.length || c.manifest.files.length ? h('button', { class: 'btn small', onclick: () => connectorSettings(c) }, t('shards.settings')) : null,
       h('button', { class: 'btn small', onclick: () => call(api.setConnectorEnabled, c.id, !c.enabled) }, c.enabled ? t('shards.disable') : t('shards.enable')),
       c.enabled ? h('button', { class: 'btn small', onclick: () => call(api.restartConnector, c.id) }, t('connectors.restart')) : null,
       c.bundled ? null : h('button', { class: 'btn danger small', onclick: () => call(api.uninstallConnector, c.id) }, t('shards.uninstall'))));
+}
+
+// "Version x available" on a connector's card: update from the gallery, through the connector review
+function connectorUpdateButton(c) {
+  const g = c.gallery;
+  if (!g || !g.update || g.needsApp) return null;
+  return h('button', {
+    class: 'btn primary small',
+    onclick: async (ev) => {
+      ev.target.disabled = true;
+      ev.target.textContent = t('gallery.downloading');
+      const r = await call(api.galleryInstallConnector, c.id);
+      if (r && r.ok && r.review) review(r.review, 'install');
+      else renderConnectors();
+    },
+  }, t('gallery.update'));
 }
 
 // What a connector may read (its manifest's "files"): each entry with what it is, and with `picked`
@@ -743,6 +816,7 @@ function reviewConnector(data) {
       toast(t('connectors.installedToast', { name: m.name || m.id }));
       tab = 'connectors';
       render();
+      if (gal) openGallery(false, gal.kind); // its "installed" marks change
     }
   };
   fill($('dialog'),

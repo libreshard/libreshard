@@ -105,7 +105,12 @@ class ConnectorStore extends EventEmitter {
     fs.mkdirSync(this.dir, { recursive: true });
     // Links inside the source are skipped: an installed connector is plain files only
     fs.cpSync(sourceDir, target, { recursive: true, filter: (src) => !fs.lstatSync(src).isSymbolicLink() });
-    const clean = source && SOURCE_KINDS.includes(source.kind) ? { kind: source.kind, ...(typeof source.host === 'string' ? { host: source.host.slice(0, 253) } : {}) } : null;
+    // From the gallery (0.8.2), the entry's id, to tell when it has a new version
+    const clean = source && SOURCE_KINDS.includes(source.kind) ? {
+      kind: source.kind,
+      ...(typeof source.host === 'string' ? { host: source.host.slice(0, 253) } : {}),
+      ...(source.kind === 'gallery' && typeof source.id === 'string' && /^[a-z0-9-]{1,64}$/.test(source.id) ? { id: source.id } : {}),
+    } : null;
     this.state[manifest.id] = { ...this.state[manifest.id], enabled: true, ...(clean ? { source: clean } : {}) };
     this.saveState();
     this.load();

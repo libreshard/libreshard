@@ -60,6 +60,9 @@ test('installing copies the folder, keeps settings across updates, and uninstall
     const e = s.install(src, manifest('mine'), { source: { kind: 'url', host: 'example.com', evil: 1 } });
     assert.equal(e.enabled, true);
     assert.deepEqual(e.source, { kind: 'url', host: 'example.com' });
+    // From the gallery (0.8.2) it keeps the entry's id, to tell when it has a new version
+    assert.deepEqual(s.install(src, manifest('mine'), { source: { kind: 'gallery', id: 'mine', connector: true } }).source, { kind: 'gallery', id: 'mine' });
+    assert.deepEqual(s.install(src, manifest('mine'), { source: { kind: 'gallery', id: '../x' } }).source, { kind: 'gallery' });
     assert.ok(fs.existsSync(path.join(t.paths.dir, 'mine', 'connector.js')));
     await s.setSettings('mine', { host: '192.168.1.9', password: 'pw' });
     s.setData('mine', { n: 1 });

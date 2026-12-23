@@ -70,6 +70,7 @@ const PANEL_TOP_LEVEL = 'pop-up-menu';
 const LINKS = {
   website: 'https://libreshard.com',
   galleryPublish: 'https://github.com/libreshard/shards#publish-your-shard',
+  galleryPublishConnector: 'https://github.com/libreshard/shards#publish-your-connector',
   source: 'https://github.com/libreshard/libreshard',
   security: 'https://libreshard.com/security/',
   license: 'https://github.com/libreshard/libreshard/blob/main/LICENSE',
@@ -637,6 +638,7 @@ async function start() {
         icon: e.manifest.icon, description: e.manifest.description, license: e.manifest.license, url: e.manifest.url,
         bundled: e.bundled, enabled: e.enabled, source: e.source,
         manifest: localConnector(e.manifest), settings: connectorStore.settingsOf(e.id), files: connectorStore.filesOf(e.id), run: connectorHost.status(e.id),
+        gallery: connectorGalleryStatus(e),
       })),
       connectorsRejected: connectorStore.rejected.map((r) => ({ folder: r.folder, root: r.root, errors: r.errors })),
       secretsPlain,
@@ -734,9 +736,9 @@ async function start() {
       update.failed = true;
       log.warn('update-check-failed', { manual, error: e });
     }
-    // New versions of shards from the gallery: its list is read too, but only when the user has
-    // installed shards (bundled ones and development links never come from it)
-    if (store.all().some((e) => !e.bundled && !e.linked)) {
+    // New versions of shards and connectors from the gallery: its list is read too, but only when the
+    // user has installed some (bundled ones and development links never come from it)
+    if (store.all().some((e) => !e.bundled && !e.linked) || connectorStore.all().some((e) => !e.bundled)) {
       try { await loadGallery(true); } catch { /* logged as gallery-failed; the cards keep what they knew */ }
     }
     update.checking = false;
@@ -764,11 +766,15 @@ async function start() {
       existingConnector: (id) => connectorStore.get(id),
     });
     if (!r.ok) return { ok: false, errors: r.errors };
-    // A connector comes only from a file or a web address picked on the PC: not linked, not from a
-    // backup and not from the shard gallery
-    if (r.kind === 'connector' && (link || fromBackup || origin?.kind === 'gallery')) {
+    // A connector comes only from a file, a web address or its gallery entry, picked on the PC: not
+    // linked, not from a backup and not from a shard's gallery entry (nor a shard from a connector's)
+    if (r.kind === 'connector' && (link || fromBackup || (origin?.kind === 'gallery' && !origin.connector))) {
       r.cleanup();
       return { ok: false, errors: [t('connectors.fileOnly')] };
+    }
+    if (r.kind !== 'connector' && origin?.connector) {
+      r.cleanup();
+      return { ok: false, errors: [t('gallery.changed')] };
     }
     const id = crypto.randomUUID();
     candidates.set(id, { ...r, link, fromBackup, after, origin });
@@ -979,13 +985,35 @@ async function start() {
       throw new Error(t('gallery.unavailable', { reason: explainDownload(e, gallery.INDEX_URL, 'gallery-failed').message }));
     }
     let entries;
-    try { entries = gallery.cleanIndex(JSON.parse(raw)); } catch (e) {
+    let connectors;
+    try {
+      const parsed = JSON.parse(raw);
+      entries = gallery.cleanIndex(parsed);
+      connectors = gallery.cleanConnectors(parsed);
+    } catch (e) {
       log.warn('gallery-failed', { error: e.message });
       throw new Error(t(/newer/.test(e.message) ? 'gallery.newerFormat' : 'gallery.invalid'));
     }
-    galleryCache = { at: Date.now(), entries };
-    log.info('gallery-fetched', { entries: entries.length, ms: Date.now() - started, local: localIndex ? true : undefined });
+    galleryCache = { at: Date.now(), entries, connectors };
+    log.info('gallery-fetched', { entries: entries.length, connectors: connectors.length, ms: Date.now() - started, local: localIndex ? true : undefined });
     return entries;
+  }
+  // The gallery's connectors (0.8.2), from the same list
+  async function loadConnectorGallery(refresh = false) {
+    await loadGallery(refresh);
+    return galleryCache.connectors;
+  }
+  const installedConnectors = () => connectorStore.all().map((e) => ({
+    id: e.id, version: e.manifest.version, author: e.manifest.author, source: e.source, bundled: e.bundled,
+  }));
+  // The same for an installed connector: { update, needsApp }, { listed } or { gone }
+  function connectorGalleryStatus(e) {
+    if (!galleryCache || e.bundled) return null;
+    const [a] = gallery.annotateConnectors(galleryCache.connectors.filter((x) => x.id === e.id),
+      [{ id: e.id, version: e.manifest.version, author: e.manifest.author, source: e.source, bundled: e.bundled }], app.getVersion());
+    if (!a || !a.installed.same) return e.source?.kind === 'gallery' ? { gone: true } : null;
+    if (!a.update) return { listed: true };
+    return { update: a.version, needsApp: a.needsApp ? a.minAppVersion : undefined };
   }
   // What the gallery says about an installed shard, from the last list read (null if none was read
   // yet, or the shard has nothing to do with it): { update, paid, needsApp }, { listed } or { gone }
@@ -1040,10 +1068,48 @@ async function start() {
     if (typeof id !== 'string') throw new Error(t('gallery.notFound'));
     return installFromGallery(id);
   });
-  // An entry's page or shop, from the index this process read (never an address from the page)
-  handle('gallery:open', async (id, what) => {
-    const entry = (galleryCache?.entries || []).find((e) => e.id === id);
-    const url = entry && httpsUrl(what === 'buy' ? entry.buyUrl : entry.url);
+  // Connectors (0.8.2): listed apart; one installs only if its file is the one the entry pins and
+  // it's that connector at that version, then the connector review
+  handle('gallery:connectors', async (opts) => {
+    const entries = await loadConnectorGallery(opts?.refresh === true);
+    push(); // the connector cards show what the fresh list says
+    return { ok: true, entries: gallery.annotateConnectors(entries, installedConnectors(), app.getVersion()) };
+  });
+  async function installConnectorFromGallery(id) {
+    const entry = (await loadConnectorGallery()).find((e) => e.id === id);
+    if (!entry) throw new Error(t('gallery.connectorNotFound'));
+    const [annotated] = gallery.annotateConnectors([entry], [], app.getVersion());
+    if (annotated.needsApp) throw new Error(t('gallery.connectorNeedsApp', { version: entry.minAppVersion }));
+    const d = await fetchShard(entry.download.url);
+    try {
+      if (!gallery.matchesEntry(d.file, entry)) {
+        log.warn('gallery-file-changed', { connector: entry.id, host: d.host });
+        throw new Error(t('gallery.changed'));
+      }
+      const r = await prepareInstall(d.file, { origin: { kind: 'gallery', id: entry.id, connector: true } });
+      if (r.ok && (r.review.kind !== 'connector' || r.review.manifest.id !== entry.id || r.review.manifest.version !== entry.version)) {
+        const c = candidates.get(r.review.id);
+        candidates.delete(r.review.id);
+        c?.cleanup();
+        throw new Error(t('gallery.changed'));
+      }
+      log.info('gallery-install', { connector: entry.id, version: entry.version });
+      return r;
+    } finally {
+      d.cleanup();
+    }
+  }
+  handle('gallery:install-connector', (id) => {
+    if (typeof id !== 'string') throw new Error(t('gallery.connectorNotFound'));
+    return installConnectorFromGallery(id);
+  });
+  // An entry's page, shop, code or author, from the index this process read (never an address from
+  // the page)
+  handle('gallery:open', async (id, what, kind) => {
+    const list = kind === 'connector' ? galleryCache?.connectors : galleryCache?.entries;
+    const entry = (list || []).find((e) => e.id === id);
+    const where = { buy: entry?.buyUrl, source: entry?.source, github: entry?.github ? 'https://github.com/' + entry.github : undefined }[what] ?? entry?.url;
+    const url = entry && httpsUrl(where);
     if (!url) throw new Error('No page');
     await shell.openExternal(url);
   });
@@ -1061,20 +1127,24 @@ async function start() {
     linkOpen = true;
     try {
       showWindow();
-      // A gallery link names an entry: say which one (from the index, not from the link)
+      // A gallery link names an entry, a shard's or a connector's: say which one (from the index,
+      // not from the link)
       let entry = null;
       if (link.gallery) {
         entry = (await loadGallery()).find((e) => e.id === link.gallery);
         if (!entry) throw new Error(t('gallery.notFound'));
+      } else if (link.connector) {
+        entry = (await loadConnectorGallery()).find((e) => e.id === link.connector);
+        if (!entry) throw new Error(t('gallery.connectorNotFound'));
       }
       const { response } = await dialog.showMessageBox(win, {
         type: 'question', buttons: [t('url.download'), t('action.cancel')], defaultId: 0, cancelId: 1, noLink: true,
         message: entry ? t('link.galleryMessage', { name: entry.name, author: entry.author }) : t('link.installMessage', { host: host || '?' }),
-        detail: entry ? t('link.galleryDetail') : t('link.installDetail'),
+        detail: link.connector ? t('link.galleryConnectorDetail') : entry ? t('link.galleryDetail') : t('link.installDetail'),
       });
-      log.info('link-opened', { host: host || undefined, gallery: link.gallery, accepted: response === 0 });
+      log.info('link-opened', { host: host || undefined, gallery: link.gallery, connector: link.connector, accepted: response === 0 });
       if (response !== 0) return;
-      const r = entry ? await installFromGallery(entry.id) : await installFromUrl(link.url);
+      const r = link.connector ? await installConnectorFromGallery(entry.id) : entry ? await installFromGallery(entry.id) : await installFromUrl(link.url);
       if (r.ok) win.webContents.send('install:review', r.review);
       else dialog.showErrorBox('LibreShard', r.errors.join('\n'));
     } catch (e) {

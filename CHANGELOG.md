@@ -37,6 +37,18 @@ All notable changes to LibreShard are listed here. The format follows
 - A shard can bring MIDI as its default (a shard for a DAW), which the review shows like a key:
   `{ "midi": { "type": "note", "channel": 10, "number": 36 } }`. Needs LibreShard 0.8.2.
 
+### Connector gallery
+
+- **Explore the gallery** in the Connectors tab lists connectors whose code a maintainer read.
+  Before downloading anything you see where each one connects, whether it reads files you pick,
+  its code and its author's GitHub account. Installing goes through the usual connector review,
+  and LibreShard only installs the exact file that was reviewed.
+- Connectors installed from the gallery tell you when it has a new version, like shards.
+- Web pages can link to a connector's entry with `libreshard://install?connector=<id>`; LibreShard
+  asks before downloading it.
+- For authors: a guide to writing connectors (`docs/connectors.md`), and how to publish one in the
+  gallery from your own GitHub account.
+
 ### Discord
 
 - **Mute and deafen in Discord.** **System…** can make a button mute or deafen you in Discord,
