@@ -32,6 +32,7 @@ const { SoundLibrary, checkFile: checkSoundFile, cleanName: cleanSoundName, LIMI
 const { createSoundHost } = require('./sound-host');
 const { createLiveData, defaultSources } = require('./live');
 const { createAudio, createActionStates } = require('./live/audio');
+const { createLock } = require('./live/lock');
 const { NAMES: TAP_SOUNDS } = require('./viewer/tap-sounds');
 const { spawn } = require('child_process');
 const { createHotkeys } = require('./hotkeys');
@@ -401,7 +402,12 @@ async function start() {
     ...(liveSources.volume && liveSources.volume.set ? { volume: (level) => liveSources.volume.set(level) } : {}),
     ...(audio ? { 'app-volume': (level, b) => audio.setAppVolume(b.app.exe, level) } : {}),
   };
-  const triggerTargets = audio ? { 'audio-output': (b) => audio.setOutput(b.device.id), 'mic-mute': () => audio.toggleMic() } : {};
+  // Triggers: an output, the microphone, and locking the PC
+  const lock = createLock();
+  const triggerTargets = {
+    ...(audio ? { 'audio-output': (b) => audio.setOutput(b.device.id), 'mic-mute': () => audio.toggleMic() } : {}),
+    ...(lock ? { lock: () => lock.lock() } : {}),
+  };
   if (cfg.pcId === null) {
     cfg.pcId = crypto.randomBytes(16).toString('hex');
     saveConfig(cfg);

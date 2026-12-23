@@ -27,8 +27,8 @@
 //
 // A "slider" button (0.7.2) sets a value action ("kind": "value", default { "builtin": "volume" },
 // range 0–100) as the finger moves, and follows the master volume when that's what it sets. A
-// button's text may show live data from the PC with {volume}, {cpu}, {ram}, {media.title},
-// {media.artist} and {app} (liveText). Panels that use either need LibreShard 0.7.2 and ask for
+// button's text may show live data from the PC with {volume}, {cpu}, {ram}, {gpu} (0.8.2),
+// {media.title}, {media.artist} and {app} (liveText). Panels that use either need LibreShard 0.7.2 and ask for
 // those kinds of data in the manifest's permissions.state (liveKinds).
 //
 // Connectors (0.8): an action's default may be a connector's action, { "connector": "obs",
@@ -82,8 +82,8 @@ const FILLS = ['flat', 'gradient', 'none'];
 const IMAGE_FITS = ['inset', 'bleed'];
 const TAB_FILLS = ['flat', 'none'];
 // Live data in a button's text: {token} → the kind of data it needs (permissions.state)
-const LIVE_TOKENS = { volume: 'volume', cpu: 'system', ram: 'system', 'media.title': 'media', 'media.artist': 'media', app: 'app' };
-const LIVE_TEXT = /\{(volume|cpu|ram|media\.title|media\.artist|app)\}/g;
+const LIVE_TOKENS = { volume: 'volume', cpu: 'system', ram: 'system', gpu: 'system', 'media.title': 'media', 'media.artist': 'media', app: 'app' };
+const LIVE_TEXT = /\{(volume|cpu|ram|gpu|media\.title|media\.artist|app)\}/g;
 // A text without its live data (and the % after it), for an action's name: nothing if only symbols
 // are left
 const LIVE_NAME = new RegExp(LIVE_TEXT.source + '%?', 'g');
@@ -555,9 +555,10 @@ function connectorsOf(panel) {
   return [...ids];
 }
 const usesConnectors = (panel) => connectorsOf(panel).length > 0 || panel.actions.some((a) => a.default?.connector);
-// The PC's own targets beyond the master volume, or a button following its action (0.8.2)
+// The PC's own targets beyond the master volume, a button following its action, or the GPU's use
+// in a text (0.8.2)
 const usesNative = (panel) => panel.actions.some((a) => a.default?.builtin && a.default.builtin !== 'volume')
-  || panel.pages.some((p) => p.buttons.some((b) => b.state?.action));
+  || panel.pages.some((p) => p.buttons.some((b) => b.state?.action || [b.label, b.alt?.label].some((x) => (x || '').includes('{gpu}'))));
 // A default with something picked on this PC (a connector's params, a program, a device): the
 // manifest has the action without it, and saving makes it this PC's binding
 const pickedHere = (d) => !!(d && (d.params || d.app || d.device));
