@@ -9,7 +9,7 @@ const { parse, normalize, unavailable, withLayout } = require('./keys');
 const { hostAllowed, isLoopback, isPrivateAddress } = require('./net');
 const { Pairing, Devices, RateLimiter, cleanName, safeEqual } = require('./pairing');
 const { ShardStore } = require('./shard-store');
-const { ID: ACTION_ID, valueFits, toPercent, mapRange, isTextValue, STATEFUL_BUILTINS } = require('./actions');
+const { ID: ACTION_ID, valueFits, toPercent, mapRange, isTextValue, STATEFUL_BUILTINS, MIDI_RANGE } = require('./actions');
 const BUTTONS = ['left', 'right', 'middle']; // mouse buttons, as pointer.js names them
 const { appLabel, appMatches, exeKey, isSelfApp } = require('./focus/apps');
 const i18n = require('./i18n');
@@ -191,10 +191,13 @@ function cleanCarry(carry) {
 //   with permissions.connectors ({ has, action, invoke, values, watch }). Without one, those actions
 //   fail and shards read no connector.
 // - targets: the PC's own targets for value actions, { volume: async (level 0–100) → { ok } or
-//   { ok: false, reason }, 'app-volume': async (level, binding) → the same } (main.js:
-//   live/volume-*.js, live/audio.js). Without one, setting it fails.
-// - triggers: the PC's own targets for triggers (0.8.2), { 'audio-output' | 'mic-mute': async
-//   (binding) → { ok } or { ok: false, reason } } (main.js: live/audio.js). Without one, they fail.
+//   { ok: false, reason }, 'app-volume': async (level, binding) → the same, midi: async (level
+//   0–127, binding) → the same } (main.js: live/volume-*.js, live/audio.js, live/midi.js). Without
+//   one, setting it fails.
+// - triggers: the PC's own targets for triggers (0.8.2), { 'audio-output' | 'mic-mute' | 'lock':
+//   async (binding) → { ok } or { ok: false, reason }, midi: async (binding, phase: 'press' |
+//   'down' | 'up') → the same } (main.js: live/audio.js, live/lock.js, live/midi.js). Without one,
+//   they fail.
 // - actionStates: live/audio.js createActionStates(), the state of actions bound to those targets
 //   ({ watch, ready, of, refresh }), sent with live data to the shard that has them open. Without one,
 //   tablets get no action states.
@@ -550,7 +553,8 @@ function startServer({
   }
 
   wss.on('connection', (ws, req) => {
-    // held: combo → the keys pressed for it, released exactly so even if the layout changes meanwhile.
+    // held: combo → the keys pressed for it, released exactly so even if the layout changes meanwhile,
+    // or (0.8.2) → { midi: binding }, a note held down, released with its note off.
     // A held action is kept as "<shard>\n<action>", so its 'up' releases what its 'down' pressed even
     // if the user picked another key in between.
     const c = { ws, ip: remoteIp(req), shardOrigin: localOrigin(req.socket), authed: false, device: null, held: new Map(), pending: 0, tokens: RATE, ptokens: POINTER_RATE, last: Date.now(), buttons: new Set() };
@@ -599,7 +603,7 @@ function startServer({
       const session = c.session && sessions.get(c.session);
       if (session && --session.conns <= 0) { session.conns = 0; session.until = Date.now() + sessionGraceMs; }
       queue = queue.then(async () => {
-        for (const keys of c.held.values()) await typer.up(keys).catch((e) => log.error('release-failed', { error: e }));
+        for (const keys of c.held.values()) await letGo(keys).catch((e) => log.error('release-failed', { error: e }));
         c.held.clear();
         releaseButtons(c);
         conns.delete(c);
@@ -778,6 +782,35 @@ function startServer({
       send({ type: 'error', code: 'builtin-failed', builtin: b.builtin, reason, ...(b.device ? { name: b.device.name } : {}) });
     }
 
+    // MIDI (0.8.2): a tap sends its message (a note sounds for a moment); a held button ('down')
+    // holds a note until its 'up', or sends a CC or program change once. No limit of its own beyond
+    // the connection's: drum pads repeat fast. Failures reach the tablet at most once a second.
+    async function startMidi(shard, actionId, action, msg) {
+      if (action.kind === 'value') return; // a value action takes 'set'
+      const b = action.binding;
+      if (typeof triggers.midi !== 'function') return notice(shard.id, { type: 'error', code: 'midi-failed', reason: 'unavailable' });
+      const block = await frontBlock(shard, '', { appsOnly: true });
+      if (block) return send(block);
+      const heldKey = shard.id + '\n' + actionId;
+      const hold = msg.type === 'down' && b.midi.type === 'note';
+      if (hold && !c.held.has(heldKey) && c.held.size >= MAX_HELD) {
+        log.warn('too-many-held', { device: shortId(c.device.id) });
+        return send({ type: 'error', code: 'too-many-held' });
+      }
+      tapFeedback(shard, msg);
+      if (hold) c.held.set(heldKey, { midi: b });
+      let r;
+      try { r = await triggers.midi(b, hold ? 'down' : 'press'); } catch (e) {
+        log.error('midi-failed', { shard: shard.id, error: e });
+        r = { ok: false, reason: 'failed' };
+      }
+      if (r && r.ok) return;
+      if (hold) c.held.delete(heldKey);
+      const reason = (r && r.reason) || 'failed';
+      warnOnce('midi-failed', { shard: shard.id, reason });
+      notice(shard.id, { type: 'error', code: 'midi-failed', reason });
+    }
+
     // Value actions ('set', 0.7.2): a slider sends many values. Only the latest of each action is
     // kept, and they're applied one at a time beside the queue, so a slow target never holds the
     // messages behind it.
@@ -826,28 +859,31 @@ function startServer({
         return notice(shardId, { type: 'denied', shard: shardId, action: actionId });
       }
       // `value`: the tablet says "this slider sets nothing yet", not "has no key"
-      if (!action.binding || !(action.binding.builtin || action.binding.connector)) return notice(shardId, { type: 'unbound', shard: shardId, action: actionId, value: true });
+      if (!action.binding || !(action.binding.builtin || action.binding.connector || action.binding.midi)) return notice(shardId, { type: 'unbound', shard: shardId, action: actionId, value: true });
       // A range input sends its number as text; an action with options takes a text
       if (!action.options && typeof value === 'string') value = /^-?\d+(\.\d+)?$/.test(value.trim()) ? Number(value) : NaN;
       else if (action.options && typeof value === 'number') value = String(value);
       if (!valueFits(action, value)) return warnOnce('value-out-of-range', { shard: shardId });
       if (action.binding.connector) return setConnector(shard, action, value);
-      const target = targets[action.binding.builtin];
-      if (typeof target !== 'function') return notice(shardId, { type: 'error', code: 'set-failed', reason: 'unavailable' });
+      // A MIDI CC (0.8.2) takes 0–127; the PC's own targets 0–100
+      const midi = !!action.binding.midi;
+      const failed = midi ? 'midi-failed' : 'set-failed';
+      const target = targets[midi ? 'midi' : action.binding.builtin];
+      if (typeof target !== 'function') return notice(shardId, { type: 'error', code: failed, reason: 'unavailable' });
       const block = await frontBlock(shard, '', { appsOnly: true });
       if (block) return notice(shardId, block);
       let r;
-      try { r = await target(toPercent(action, value), action.binding); } catch (e) {
+      try { r = await target(midi ? mapRange(action, MIDI_RANGE, value) : toPercent(action, value), action.binding); } catch (e) {
         log.error('set-failed', { shard: shardId, error: e });
         r = { ok: false, reason: 'failed' };
       }
       if (r && r.ok) {
-        if (action.binding.builtin === 'volume') liveData?.refresh?.('volume'); else actionStates?.refresh?.();
+        if (action.binding.builtin === 'volume') liveData?.refresh?.('volume'); else if (!midi) actionStates?.refresh?.();
         return;
       }
       const reason = (r && r.reason) || 'failed';
       warnOnce('set-failed', { shard: shardId, reason });
-      notice(shardId, { type: 'error', code: 'set-failed', reason, ...(action.binding.app ? { name: action.binding.app.name } : {}) });
+      notice(shardId, { type: 'error', code: failed, reason, ...(action.binding.app ? { name: action.binding.app.name } : {}) });
     }
 
     async function setConnector(shard, action, value) {
@@ -1149,7 +1185,7 @@ function startServer({
       if (byAction && msg.type === 'up' && c.held.has(heldKey)) {
         const keys = c.held.get(heldKey);
         c.held.delete(heldKey);
-        try { await typer.up(keys); } catch (e) { log.error('typing-failed', { shard: msg.shard, type: msg.type, error: e }); }
+        try { await letGo(keys); } catch (e) { log.error('typing-failed', { shard: msg.shard, type: msg.type, error: e }); }
         return;
       }
       // While paused nothing is pressed, but releasing is still allowed so no key stays down
@@ -1174,6 +1210,7 @@ function startServer({
         if (action.binding.sound) return startSound(shard, action.binding.sound, msg);
         if (action.binding.connector) return startConnector(shard, action, msg);
         if (action.binding.builtin) return startBuiltin(shard, msg.action, action, msg);
+        if (action.binding.midi) return startMidi(shard, msg.action, action, msg);
         combo = action.binding.keys;
       } else {
         combo = normalize(msg.keys);
@@ -1226,6 +1263,12 @@ function startServer({
     }
   });
 
+  // Lets go of something held: keys, or a MIDI note (its note off)
+  const letGo = async (held) => {
+    if (!held.midi) return typer.up(held);
+    if (typeof triggers.midi === 'function') await triggers.midi(held.midi, 'up');
+  };
+
   // The mouse buttons a connection holds down (a drag), let go
   function releaseButtons(c) {
     for (const b of c.buttons) {
@@ -1237,7 +1280,7 @@ function startServer({
 
   const releaseHeld = async () => {
     for (const c of conns) {
-      for (const keys of c.held.values()) await typer.up(keys).catch((e) => log.error('release-failed', { error: e }));
+      for (const keys of c.held.values()) await letGo(keys).catch((e) => log.error('release-failed', { error: e }));
       c.held.clear();
       releaseButtons(c);
     }

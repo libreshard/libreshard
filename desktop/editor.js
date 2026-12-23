@@ -145,7 +145,8 @@ const actionName = (a) => a.label || autoName(a) || t('editor.actionUnnamed');
 // What an action is set to: keys, a macro, a connector's action, (for "open" and "sound") what it
 // opens or plays, picked in this session or before on this PC (`custom`), or a value it sets (a slider's)
 const kindOf = (a) => (a.kind === 'open' || a.kind === 'sound' || a.kind === 'value' ? a.kind
-  : a.default && a.default.connector ? 'connector' : a.default && a.default.builtin ? 'system' : a.default && a.default.macro ? 'macro' : 'keys');
+  : a.default && a.default.connector ? 'connector' : a.default && a.default.builtin ? 'system' : a.default && a.default.midi ? 'midi'
+    : a.default && a.default.macro ? 'macro' : 'keys');
 // One of the PC's own targets (0.8.2), short: "Mute the microphone", "Output: Headphones"
 const builtinDoes = (d) => t('builtin.' + d.builtin, { name: (d.app || d.device || {}).name });
 // The PC's own targets whose actions light a button by their state (actions.js STATEFUL_BUILTINS)
@@ -181,6 +182,7 @@ function targetOf(a) {
 function actionDoes(a) {
   if (a.default && a.default.connector) return connectorDoes(a.default);
   if (a.default && a.default.builtin) return builtinDoes(a.default);
+  if (a.default && a.default.midi) return P.midiLabel(t, a.default.midi);
   if (a.kind === 'value') return t('editor.unassigned');
   if (a.kind === 'open' || a.kind === 'sound') {
     const target = targetOf(a);
@@ -1011,7 +1013,7 @@ function actionFields(id, set, slot, optional = false, type = 'press') {
   const custom = S.custom[a.id];
   const kind = kindOf(a);
   const picking = S.picker && S.picker.action === a.id ? S.picker : null;
-  const offered = ['keys', 'macro', 'open', 'sound', 'system', ...(S.connectors.length || kind === 'connector' ? ['connector'] : [])];
+  const offered = ['keys', 'macro', 'open', 'sound', 'system', 'midi', ...(S.connectors.length || kind === 'connector' ? ['connector'] : [])];
   const kinds = h('div', { class: 'ed-seg', role: 'group', 'aria-label': t('editor.actionKind') }, offered.map((k) => h('button', {
     class: 'btn small' + ((picking ? picking.kind : kind) === k ? ' on' : ''), 'aria-pressed': String((picking ? picking.kind : kind) === k),
     onclick: () => setKind(a, k),
@@ -1019,7 +1021,7 @@ function actionFields(id, set, slot, optional = false, type = 'press') {
   // A choice made on the PC (Actions window) that no longer matches what the action is set to here
   // goes when saving; one that still matches is what the action does
   const customNote = custom && !(kind === 'open' && custom.open) && !(kind === 'sound' && custom.sound) && !((kind === 'value' || kind === 'system') && custom.builtin)
-    && !((kind === 'connector' || kind === 'value') && custom.connector)
+    && !((kind === 'connector' || kind === 'value') && custom.connector) && !((kind === 'midi' || kind === 'value') && custom.midi)
     ? h('div', { class: 'hint small' }, t(custom.none ? 'editor.actionCustomNone' : 'editor.actionCustom', { value: customLabel(custom) })) : null;
   return h('div', { class: 'ed-action' },
     field('editor.action', pick, others ? t('editor.actionShared', { count: others }) : null),
@@ -1071,21 +1073,33 @@ function actionBody(a, kind, picking, slot) {
       cancel: close,
     });
   }
-  // What a slider sets: the master volume, a program's volume, or a connector's value action (an input's volume)
+  // MIDI (0.8.2): a note, a CC or a program change; the port is the PC's
+  if (picking && picking.kind === 'midi') {
+    return P.midiPicker(ui, picking.midi, {
+      action: { kind: a.kind === 'value' ? 'value' : 'keys' },
+      port: picking.port,
+      use: (binding) => { S.picker = null; change(() => { if (a.kind !== 'value') delete a.kind; a.default = binding; }); },
+      cancel: close,
+    });
+  }
+  // What a slider sets: the master volume, a program's volume, a MIDI CC, or a connector's value action (an input's volume)
   if (kind === 'value') {
     const conn = !!(a.default && a.default.connector);
     const app = !!(a.default && a.default.builtin === 'app-volume');
+    const midi = !!(a.default && a.default.midi);
     const canConnect = conn || S.connectors.some((c) => c.manifest.actions.some((ca) => P.connectorServes({ kind: 'value' }, ca)));
-    const pickTo = (v) => (v === 'connector' ? openPicker(a, 'connector') : v === 'app' ? openPicker(a, 'system') : change(() => { a.default = { builtin: v }; }));
+    const pickTo = (v) => (v === 'connector' ? openPicker(a, 'connector') : v === 'app' ? openPicker(a, 'system') : v === 'midi' ? openPicker(a, 'midi') : change(() => { a.default = { builtin: v }; }));
     return [field('editor.sliderSets', h('select', { onchange: (e) => pickTo(e.target.value) },
       h('option', { value: 'volume', selected: !!a.default && a.default.builtin === 'volume' }, t('builtin.volume')),
       h('option', { value: 'app', selected: app }, t('editor.sliderApp')),
+      h('option', { value: 'midi', selected: midi }, t('editor.sliderMidi')),
       canConnect ? h('option', { value: 'connector', selected: conn }, t('editor.kind.connector')) : null),
     t('editor.sliderHint')),
-    conn ? connectorChip(a) : app ? systemChip(a) : null];
+    conn ? connectorChip(a) : app ? systemChip(a) : midi ? midiChip(a) : null];
   }
   if (kind === 'connector') return connectorChip(a);
   if (kind === 'system') return systemChip(a);
+  if (kind === 'midi') return midiChip(a);
   if (kind === 'keys') return keyField(typeof a.default === 'string' ? a.default : '', (v) => change(() => { a.default = v; }), 'editor.key', slot);
   if (kind === 'macro') {
     return h('div', { class: 'ed-prop' },
@@ -1148,6 +1162,20 @@ function systemChip(a) {
       h('button', { class: 'btn small', onclick: () => openPicker(a, 'system') }, t('actions.change'))),
     a.default.app || a.default.device ? h('div', { class: 'hint small' }, t('editor.systemHereHint')) : null);
 }
+// A MIDI message, as set: what it sends and "Change"
+function midiChip(a) {
+  return h('div', { class: 'ed-prop' },
+    h('div', { class: 'ed-keyrow' },
+      h('span', { class: 'key text' }, P.midiLabel(t, a.default.midi)),
+      h('button', { class: 'btn small', onclick: () => openPicker(a, 'midi') }, t('actions.change'))));
+}
+// The PC's MIDI port, for the picker's hint: { choosesPort, name }
+async function loadMidiPort(picker) {
+  const r = await api.midiPorts().catch(() => null);
+  if (S.picker !== picker || !r) return;
+  picker.port = { choosesPort: !!r.choosesPort, name: r.port || '' };
+  renderProps();
+}
 // The programs with sound and the outputs the PC has now, for the "System" picker
 async function loadSystemLists(picker) {
   const p = picker && picker.sys;
@@ -1179,8 +1207,8 @@ function followByDefault(a, d) {
 // or a connector's action opens its picker (a macro starting from its keys) and changes it only
 // when used there.
 function setKind(a, kind) {
-  if (kind === kindOf(a) && kind !== 'macro') { if (kind === 'open' || kind === 'sound' || kind === 'connector' || kind === 'system') openPicker(a, kind); return; }
-  if (kind === 'macro' || kind === 'connector' || kind === 'system') { openPicker(a, kind); return; }
+  if (kind === kindOf(a) && kind !== 'macro') { if (kind === 'open' || kind === 'sound' || kind === 'connector' || kind === 'system' || kind === 'midi') openPicker(a, kind); return; }
+  if (kind === 'macro' || kind === 'connector' || kind === 'system' || kind === 'midi') { openPicker(a, kind); return; }
   S.picker = null;
   stopCaptureIfMacro();
   if (kind === 'keys') {
@@ -1210,6 +1238,7 @@ function pickerFor(a, kind) {
     return { action: a.id, kind, conn: { connector: d ? d.connector : first && first.id, act: d ? d.action : null, params: d && d.params ? { ...d.params } : {}, value: d ? d.value : undefined, lists: null } };
   }
   if (kind === 'system') return { action: a.id, kind, sys: { apps: null, outputs: null } };
+  if (kind === 'midi') return { action: a.id, kind, midi: P.midiState(a, a.default), port: { choosesPort: init.platform === 'win32', name: '' } };
   return { action: a.id, kind };
 }
 function openPicker(a, kind) {
@@ -1219,6 +1248,7 @@ function openPicker(a, kind) {
   if (kind === 'open') loadApps(S.picker);
   if (kind === 'connector') loadConnectorState(S.picker);
   if (kind === 'system') loadSystemLists(S.picker);
+  if (kind === 'midi') loadMidiPort(S.picker);
 }
 // What the picker's connector publishes now: its lists for params and values
 async function loadConnectorState(picker) {
@@ -1250,7 +1280,7 @@ async function loadSounds() {
 
 // What the user chose on this PC for an action, short
 const customLabel = (v) => (v.keys !== undefined ? K.label(v.keys, init.platform) : v.open ? '↗ ' + v.open : v.http ? '⇄ ' + v.http : v.sound ? '♪ ' + (soundName(v.sound) || '') : v.builtin ? t('builtin.' + v.builtin, { name: v.name || (v.app || v.device || {}).name })
-  : v.connector ? `${v.connector.name}: ${v.connector.action}` : v.none ? '' : 'Macro');
+  : v.connector ? `${v.connector.name}: ${v.connector.action}` : v.midi ? P.midiLabel(t, v.midi) : v.none ? '' : 'Macro');
 
 function resize(b, w, h2) {
   w = Math.max(1, Math.round(w) || 1);

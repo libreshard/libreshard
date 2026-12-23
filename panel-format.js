@@ -47,13 +47,15 @@
 // (a slider) or { "builtin": "audio-output", "device": { id, name } } (a button); those that name a
 // program or a device stay in panel.json and become this PC's binding (the manifest has the action
 // without a default). A press or toggle button with "state": { "action": true } is lit while its
-// action is on (the microphone muted, the output in use). Such panels need LibreShard 0.8.2.
+// action is on (the microphone muted, the output in use). An action may also send MIDI,
+// { "midi": { type, channel, number, value? } } (actions.js), to the PC's port. Such panels need
+// LibreShard 0.8.2.
 //
 // Format 1 (0.4–0.6) panels, with "key" and "keys" on the buttons, are read as format 2
 // (upgradePanel) and saved as format 2.
 const crypto = require('crypto');
 const { parse, normalize } = require('./keys');
-const { cleanMacro, ID: ACTION_ID, MAX_ACTIONS, BUILTIN_TARGETS, cleanConnector, cleanBuiltin, isTextValue } = require('./actions');
+const { cleanMacro, ID: ACTION_ID, MAX_ACTIONS, BUILTIN_TARGETS, cleanConnector, cleanBuiltin, cleanMidi, fitsKind, isTextValue } = require('./actions');
 
 const FORMAT = 2;
 const MIN_APP_VERSION = '0.7.0';
@@ -337,14 +339,19 @@ function cleanAction(raw, warn, where) {
   // One of the PC's own targets, with the program or device picked in the editor (0.8.2)
   const own = isObject(d) && 'builtin' in d ? cleanBuiltin(d) : null;
   const ownKind = own && BUILTIN_TARGETS[own.builtin].kind;
+  // A MIDI message (0.8.2): the port is the PC's
+  const midi = isObject(d) && Object.keys(d).length === 1 && 'midi' in d ? cleanMidi(d.midi) : null;
   if (kind === 'value') {
     // What it sets: a built-in target, such as the master volume, or a connector's value action
     if (ownKind === 'value') a.default = own;
     else if (conn && conn.value === undefined) a.default = conn;
-    else warn(`action "${raw.id}": "default" must be { "builtin": "volume" | "app-volume", … } or { "connector", "action", "params"? }`);
+    else if (midi && fitsKind('value', { midi })) a.default = { midi };
+    else warn(`action "${raw.id}": "default" must be { "builtin": "volume" | "app-volume", … }, { "midi": { "type": "cc", … } } or { "connector", "action", "params"? }`);
   } else if (kind !== 'keys') warn(`action "${raw.id}": an "${kind}" action has no default`);
   else if (conn) a.default = conn;
   else if (ownKind === 'trigger') a.default = own;
+  else if (midi) a.default = { midi };
+  else if (isObject(d) && 'midi' in d) warn(`action "${raw.id}": unknown MIDI message`);
   else if (isObject(d) && 'builtin' in d) warn(`action "${raw.id}": unknown builtin target`);
   else if (isObject(d) && 'connector' in d) warn(`action "${raw.id}": unknown connector action`);
   else if (typeof d === 'string') {
@@ -494,6 +501,7 @@ function keysOf(panel) {
 const NAMES = {
   key: (combo) => combo, macro: 'Macro', open: 'Open', sound: 'Sound', value: 'Slider', connector: (d) => `${d.connector}: ${d.action}`,
   builtin: (d) => (d.app || d.device ? `${d.builtin}: ${(d.app || d.device).name}` : d.builtin),
+  midi: (m) => `MIDI ${m.type} ${m.number} · ch ${m.channel}`,
   long: (label) => `${label} (long press)`, double: (label) => `${label} (double tap)`,
 };
 
@@ -518,7 +526,8 @@ function actionLabels(panel, names = {}) {
   for (const a of panel.actions) {
     if (a.label) out[a.id] = a.label;
     else if (!out[a.id]) {
-      out[a.id] = a.default?.connector ? n.connector(a.default) : a.default?.builtin && a.kind !== 'value' ? n.builtin(a.default) : a.kind === 'value' ? n.value : typeof a.default === 'string' ? n.key(a.default) : a.default ? n.macro
+      out[a.id] = a.default?.connector ? n.connector(a.default) : a.default?.builtin && a.kind !== 'value' ? n.builtin(a.default)
+        : a.default?.midi ? n.midi(a.default.midi) : a.kind === 'value' ? n.value : typeof a.default === 'string' ? n.key(a.default) : a.default ? n.macro
         : a.kind === 'open' ? n.open : a.kind === 'sound' ? n.sound : a.id;
     }
   }
@@ -555,9 +564,9 @@ function connectorsOf(panel) {
   return [...ids];
 }
 const usesConnectors = (panel) => connectorsOf(panel).length > 0 || panel.actions.some((a) => a.default?.connector);
-// The PC's own targets beyond the master volume, a button following its action, or the GPU's use
-// in a text (0.8.2)
-const usesNative = (panel) => panel.actions.some((a) => a.default?.builtin && a.default.builtin !== 'volume')
+// The PC's own targets beyond the master volume, MIDI, a button following its action, or the
+// GPU's use in a text (0.8.2)
+const usesNative = (panel) => panel.actions.some((a) => (a.default?.builtin && a.default.builtin !== 'volume') || a.default?.midi)
   || panel.pages.some((p) => p.buttons.some((b) => b.state?.action || [b.label, b.alt?.label].some((x) => (x || '').includes('{gpu}'))));
 // A default with something picked on this PC (a connector's params, a program, a device): the
 // manifest has the action without it, and saving makes it this PC's binding

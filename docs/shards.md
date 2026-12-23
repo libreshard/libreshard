@@ -211,6 +211,7 @@ the user decides on the PC which key it presses.
   { "id": "horn", "label": "Air horn", "kind": "sound" },
   { "id": "vol", "label": "Volume", "kind": "value", "default": { "builtin": "volume" } },
   { "id": "mic", "label": "Mute microphone", "default": { "builtin": "mic-mute" } },
+  { "id": "kick", "label": "Kick", "default": { "midi": { "type": "note", "channel": 10, "number": 36 } } },
   { "id": "sign", "label": "Signature",
     "default": { "macro": [ { "keys": "ctrl+end" }, { "wait": 100 }, { "text": "Regards, Ana" } ] } }
 ]
@@ -282,6 +283,15 @@ Shard.set('vol', 40);                 // a value action (since 0.7.2)
   `v.actions` with `{ on }` for the microphone (muted) and an output (in use), and `{ value }`
   for a program's volume on the action's range (`null` while that program plays nothing). Set
   `minAppVersion` to `"0.8.2"` when you use them.
+- **MIDI** (LibreShard 0.8.2). An action can send MIDI to a music program, lighting or video
+  software: `{ "midi": { "type": "note" | "cc" | "program", "channel": 1–16, "number": 0–127,
+  "value"?: 0–127 } }`. A note plays for a moment on a tap, and while held with `data-action-hold`;
+  `value` is its velocity, or a CC's fixed value (127 when left out). A `value` action can send a
+  CC without a `value`: the slider's value, mapped onto 0–127. It can be the `default` (a shard for a
+  DAW), shown in the review like a key, or picked with **MIDI…** in the Actions window. The port is
+  always the PC's: on Windows the one picked in Settings → MIDI (a Windows MIDI Services loopback
+  or loopMIDI), on Linux LibreShard's own port, "LibreShard". The tablet only learns that the
+  action sends MIDI (`{ midi: true }`). Set `minAppVersion` to `"0.8.2"`.
 - **Defaults need approval** like `permissions.keys`: the install review lists every action with the
   key it would press or the steps of its macro, and a new version that changes a default asks again.
   What the user picks in the Actions window (keys, a macro of their own, something to open or a sound) needs no approval.

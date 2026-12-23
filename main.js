@@ -33,6 +33,7 @@ const { createSoundHost } = require('./sound-host');
 const { createLiveData, defaultSources } = require('./live');
 const { createAudio, createActionStates } = require('./live/audio');
 const { createLock } = require('./live/lock');
+const { createSystemMidi } = require('./live/midi');
 const { NAMES: TAP_SOUNDS } = require('./viewer/tap-sounds');
 const { spawn } = require('child_process');
 const { createHotkeys } = require('./hotkeys');
@@ -100,6 +101,8 @@ const SETTINGS = {
   // Where sounds play: an output's id from the sound window, '' for the system's default. Local:
   // ids are only good on this PC, so a backup leaves it out
   soundOutput: { default: '', local: true, valid: (v) => typeof v === 'string' && v.length <= 200 },
+  // Where MIDI actions go on Windows: a port's name ('' for none). Local, like the sound output
+  midiPort: { default: '', local: true, valid: (v) => typeof v === 'string' && v.length <= 100 },
   // The sound on tap: where it plays (nowhere, on the PC or on the tablet), which one (a built-in
   // sound or a library sound's id; a missing one plays "tap") and how loud
   tapSoundWhere: { default: 'none', valid: (v) => ['none', 'pc', 'tablet'].includes(v) },
@@ -393,6 +396,12 @@ async function start() {
   const liveData = createLiveData({ sources: liveSources, log });
   // The PC's own audio targets (0.8.2): a program's volume, the default output and the microphone,
   // with the state of the actions bound to them, read only while a tablet's shard has one open
+  // MIDI output (0.8.2): WinMM to the port in the settings, or LibreShard's own ALSA port
+  const midi = createSystemMidi({ portName: () => cfg.midiPort, log });
+  // LibreShard's own port (Linux) shows up once some action sends MIDI, so a DAW can connect to it first
+  const prepareMidi = () => {
+    if (!midi.choosesPort && [...store.entries.values()].some((e) => (e.actions || []).some((a) => a.binding && a.binding.midi))) midi.prepare();
+  };
   let audio = null;
   try { audio = createAudio(); } catch (e) { log.warn('audio-unavailable', { error: e }); }
   const actionStates = createActionStates({ audio, log });
@@ -402,12 +411,14 @@ async function start() {
     ...(liveSources.volume && liveSources.volume.set ? { volume: (level) => liveSources.volume.set(level) } : {}),
     ...(audio ? { 'app-volume': (level, b) => audio.setAppVolume(b.app.exe, level) } : {}),
   };
-  // Triggers: an output, the microphone, and locking the PC
+  // Triggers: an output, the microphone, locking the PC and MIDI (a note while held: phase 'down', 'up')
   const lock = createLock();
   const triggerTargets = {
     ...(audio ? { 'audio-output': (b) => audio.setOutput(b.device.id), 'mic-mute': () => audio.toggleMic() } : {}),
     ...(lock ? { lock: () => lock.lock() } : {}),
+    midi: (b, phase) => midi.play(b, phase),
   };
+  valueTargets.midi = (level, b) => midi.set(b, level);
   if (cfg.pcId === null) {
     cfg.pcId = crypto.randomBytes(16).toString('hex');
     saveConfig(cfg);
@@ -607,7 +618,7 @@ async function start() {
         port: cfg.port, allowPublicNetworks: cfg.allowPublicNetworks, confirmDevices: cfg.confirmDevices,
         allowAppsFromTablet: cfg.allowAppsFromTablet, language: cfg.language,
         closeToTray: cfg.closeToTray, openAtLogin: cfg.openAtLogin, panelAlwaysOnTop: cfg.panelAlwaysOnTop, panelAutoSwitch: cfg.panelAutoSwitch,
-        checkUpdates: cfg.checkUpdates, soundOutput: cfg.soundOutput,
+        checkUpdates: cfg.checkUpdates, soundOutput: cfg.soundOutput, midiPort: cfg.midiPort,
         tapSoundWhere: cfg.tapSoundWhere, tapSound: cfg.tapSound, tapSoundVolume: cfg.tapSoundVolume,
       },
       sounds: { list: sounds.list(), total: sounds.totalBytes(), max: SOUND_LIMITS.totalBytes, fileMax: SOUND_LIMITS.fileBytes, seconds: SOUND_LIMITS.seconds },
@@ -634,6 +645,10 @@ async function start() {
   store.on('change', push);
   store.on('settings', push);
   store.on('actions', push);
+  // A new MIDI binding (Linux) makes LibreShard's own port appear
+  store.on('actions', prepareMidi);
+  store.on('change', prepareMidi);
+  prepareMidi();
   sounds.on('change', push);
   devices.on('change', push);
   pairing.on('change', push);
@@ -1185,6 +1200,7 @@ async function start() {
         // A web request by its name, method and address; secret headers are never in a backup
         http: b.http ? { name: b.http.name, method: b.http.method, url: b.http.url, secrets: b.http.headers.filter((h) => h.secret).length } : null,
         connector: b.connector ? connectorLabel(b) : null,
+        midi: b.midi || null,
         soundName: b.sound ? (d.sounds.find((x) => x.id === b.sound) || sounds.get(b.sound))?.name || null : null,
       };
     }));
@@ -1294,7 +1310,7 @@ async function start() {
     log.info('action-key', {
       shard: e.id, custom: binding !== null,
       kind: !binding ? null : binding.macro ? 'macro' : open ? 'open-' + open.kind : binding.http ? 'http' : binding.none ? 'none' : binding.sound ? 'sound'
-        : binding.builtin ? 'builtin-' + binding.builtin : binding.connector ? 'connector' : 'keys',
+        : binding.builtin ? 'builtin-' + binding.builtin : binding.connector ? 'connector' : binding.midi ? 'midi' : 'keys',
     });
     pruneWebSecrets();
   });
@@ -1351,6 +1367,12 @@ async function start() {
   };
   handle('open:apps', openApps);
   // The PC's audio, for its own targets in the Actions window: programs with sound now, and outputs
+  // MIDI: the ports to pick from (Windows); on Linux, LibreShard's own port is made ready
+  const midiPorts = async () => {
+    if (!midi.choosesPort) { const r = await midi.prepare(); return { choosesPort: false, ok: !!r.ok, ports: [], port: '' }; }
+    return { choosesPort: true, ok: true, ports: await midi.ports(), port: cfg.midiPort };
+  };
+  handle('midi:ports', midiPorts);
   handle('audio:apps', async () => (audio ? audio.apps() : []));
   handle('audio:outputs', async () => (audio ? audio.outputs() : []));
   handle('open:pick', (kind) => openPick(win, kind));
@@ -1902,7 +1924,7 @@ async function start() {
     const out = {};
     for (const [actionId, b] of Object.entries(store.bindingsOf(id))) {
       out[actionId] = b.none ? { none: true } : b.keys !== undefined ? { keys: b.keys } : b.open ? { open: b.open.name } : b.http ? { http: b.http.name } : b.sound ? { sound: b.sound }
-        : b.builtin ? { builtin: b.builtin } : b.connector ? { connector: connectorLabel(b) } : { macro: true };
+        : b.builtin ? { builtin: b.builtin } : b.connector ? { connector: connectorLabel(b) } : b.midi ? { midi: b.midi } : { macro: true };
     }
     return out;
   }
@@ -1933,6 +1955,7 @@ async function start() {
   // What an action opens or plays is picked in the editor as in the Actions window, and saved with
   // the panel (to action-bindings.json, never to panel.json)
   editorHandle('editor:open-apps', openApps);
+  editorHandle('editor:midi-ports', midiPorts);
   editorHandle('editor:audio-apps', async () => (audio ? audio.apps() : []));
   editorHandle('editor:audio-outputs', async () => (audio ? audio.outputs() : []));
   editorHandle('editor:open-pick', (kind) => openPick(editor, kind));
@@ -1976,6 +1999,8 @@ async function start() {
         long: (label) => t('editor.nameLong', { label }), double: (label) => t('editor.nameDouble', { label }),
         connector: (d) => { const l = connectorLabel(d); return `${l.name}: ${l.action}` + (d.value !== undefined ? ' · ' + d.value : ''); },
         builtin: (d) => t('builtin.' + d.builtin, { name: (d.app || d.device || {}).name }),
+        midi: (m) => t(m.type === 'note' ? 'midi.chip.note' : m.type === 'program' ? 'midi.chip.program' : m.value === undefined ? 'midi.chip.cc' : 'midi.chip.ccValue',
+          { number: m.number, channel: m.channel, value: m.value }),
       },
     });
     const checked = validateManifest(built.manifest, { appVersion: app.getVersion() });

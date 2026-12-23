@@ -19,4 +19,5 @@ contextBridge.exposeInMainWorld('libreshardEditor', {
   connectorState: invoke('editor:connector-state'),
   audioApps: invoke('editor:audio-apps'),
   audioOutputs: invoke('editor:audio-outputs'),
+  midiPorts: invoke('editor:midi-ports'),
 });

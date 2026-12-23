@@ -494,7 +494,7 @@ function review(data, mode) {
   const actionRow = (a) => h('div', { class: 'action-review' + (newActions.includes(a.id) && mode !== 'view' ? ' new' : '') },
     h('span', null, a.group ? a.group + ' · ' + a.label : a.label),
     a.default
-      ? h('span', { class: 'key' + (a.default.builtin || a.default.connector ? ' text' : '') + (riskyIn(a.default, data.risk) ? ' danger' : '') }, bindingLabel(a.default))
+      ? h('span', { class: 'key' + (a.default.builtin || a.default.connector || a.default.midi ? ' text' : '') + (riskyIn(a.default, data.risk) ? ' danger' : '') }, bindingLabel(a.default))
       : h('span', { class: 'hint small' }, t({ open: 'review.opensChoice', sound: 'review.soundChoice', value: 'review.valueChoice' }[a.kind] || 'review.noActionKey')),
     a.default && a.default.macro ? h('div', { class: 'macro-sum' }, M.summary(a.default.macro, t, keyLabel)) : null);
   const warnings = [];
@@ -932,7 +932,8 @@ const soundOf = (id) => (state.sounds?.list || []).find((x) => x.id === id) || n
 const bindingLabel = (b) => (!b ? '' : b.keys !== undefined ? keyLabel(b.keys) : b.open ? t('open.chip', { name: b.open.name })
   : b.http ? t('http.chip', { name: b.http.name })
   : b.sound ? (soundOf(b.sound) ? t('sound.chip', { name: soundOf(b.sound).name }) : t('sound.missing'))
-    : b.builtin ? t('builtin.' + b.builtin, { name: (b.app || b.device || {}).name }) : b.connector ? connectorChip(b) : t('macro.chip', { count: b.macro.length }));
+    : b.builtin ? t('builtin.' + b.builtin, { name: (b.app || b.device || {}).name }) : b.connector ? connectorChip(b)
+      : b.midi ? P.midiLabel(t, b.midi) : t('macro.chip', { count: b.macro.length }));
 // A connector binding: "OBS: Scene · Gaming", by the connector's name and its action's label
 const connectorOf = (id) => (state.connectors || []).find((c) => c.id === id) || null;
 const connectorActionOf = (b) => connectorOf(b.connector)?.manifest.actions.find((a) => a.id === b.action) || null;
@@ -964,10 +965,11 @@ const fold = P.fold;
 // webPick: the "Web request" picker, { action, method, url, name, body, headers: [{ name, value,
 // secret, ref (a secret header kept on the PC: left empty, it stays as it is) }], trying, result }
 // sysPick: the "System" picker (0.8.2), { action, apps, outputs (null while loading) }
+// midiPick: the "MIDI" picker (0.8.2), { action, type, channel, number, value }
 let actionsView = null;
 
 function actionsEditor(shard) {
-  actionsView = { id: shard.id, query: '', filter: 'all', open: new Set(), closed: new Set(), capture: null, chooser: null, macro: null, opener: null, soundPick: null, connPick: null, webPick: null, sysPick: null, taken: {} };
+  actionsView = { id: shard.id, query: '', filter: 'all', open: new Set(), closed: new Set(), capture: null, chooser: null, macro: null, opener: null, soundPick: null, connPick: null, webPick: null, sysPick: null, midiPick: null, taken: {} };
   drawActions();
   checkTaken();
   $('modal').hidden = false;
@@ -994,13 +996,25 @@ async function checkTaken() {
 function openSystemPick(a) {
   const v = actionsView;
   v.sysPick = { action: a.id, apps: null, outputs: null };
-  v.chooser = null; v.macro = null; v.opener = null; v.soundPick = null; v.capture = null; v.connPick = null; v.webPick = null;
+  v.chooser = null; v.macro = null; v.opener = null; v.soundPick = null; v.capture = null; v.connPick = null; v.webPick = null; v.midiPick = null;
   loadSystemLists();
   drawActions();
 }
 function closeSystemPick() {
   if (!actionsView) return;
-  actionsView.sysPick = null;
+  actionsView.sysPick = null; actionsView.midiPick = null;
+  drawActions();
+}
+// The "MIDI" picker: a note, a CC or a program change, sent to the port picked in the settings
+function openMidiPick(a) {
+  const v = actionsView;
+  v.midiPick = { action: a.id, ...P.midiState(a, a.binding) };
+  v.chooser = null; v.macro = null; v.opener = null; v.soundPick = null; v.capture = null; v.connPick = null; v.webPick = null; v.sysPick = null;
+  drawActions();
+}
+function closeMidiPick() {
+  if (!actionsView) return;
+  actionsView.midiPick = null;
   drawActions();
 }
 async function loadSystemLists() {
@@ -1025,7 +1039,7 @@ function openConnectorPick(a) {
     action: a.id, connector: b ? b.connector : first && first.id, act: b ? b.action : null,
     params: b && b.params ? { ...b.params } : {}, value: b ? b.value : undefined, lists: null,
   };
-  v.chooser = null; v.macro = null; v.opener = null; v.soundPick = null; v.capture = null; v.webPick = null; v.sysPick = null;
+  v.chooser = null; v.macro = null; v.opener = null; v.soundPick = null; v.capture = null; v.webPick = null; v.sysPick = null; v.midiPick = null;
   loadConnectorLists();
   drawActions();
 }
@@ -1082,6 +1096,7 @@ function drawActions() {
     const connecting = v.connPick && v.connPick.action === a.id;
     const requesting = v.webPick && v.webPick.action === a.id;
     const sysPicking = v.sysPick && v.sysPick.action === a.id;
+    const midiPicking = v.midiPick && v.midiPick.action === a.id;
     // Bound to a connector that isn't installed or is off: it does nothing until it is
     const lostConnector = !!(a.binding && a.binding.connector && a.unavailable);
     const conflict = conflictOf(a);
@@ -1102,25 +1117,27 @@ function drawActions() {
           h('div', { class: 'meta' }, !a.custom ? (a.default ? t('actions.byDefault') : t(CHOOSE[a.kind] || 'actions.noDefault'))
             : !a.binding ? t('actions.cleared')
               : a.default ? t('actions.customOf', { keys: bindingLabel(a.default) }) : t('actions.customNoDefault'))),
-        h('span', { class: 'key' + (shown ? '' : ' empty') + (shown && (shown.builtin || shown.connector) ? ' text' : '') + (risky || lostSound || lostConnector || a.lostSecret ? ' danger' : '') },
+        h('span', { class: 'key' + (shown ? '' : ' empty') + (shown && (shown.builtin || shown.connector || shown.midi) ? ' text' : '') + (risky || lostSound || lostConnector || a.lostSecret ? ' danger' : '') },
           shown ? bindingLabel(shown) : t(pickKind(a) ? 'actions.noneOpen' : 'actions.none')),
         h('div', { class: 'action-buttons' },
         // A value action only goes to one of the PC's own targets: offered while it goes to none
         a.kind === 'value' ? [
           a.options ? null : systemButton(a, sysPicking),
+          a.options ? null : midiButton(a, midiPicking),
           connectorButton(a, connecting)] : [
         h('button', { class: 'btn small' + (capturing ? ' primary' : ''), onclick: () => (capturing ? stopActionCapture() : startActionCapture(a.id)) },
           capturing ? t('editor.capturing') : t('actions.change')),
-        h('button', { class: 'btn small' + (choosing ? ' on' : ''), onclick: () => { v.chooser = choosing ? null : a.id; v.macro = null; v.opener = null; v.soundPick = null; v.connPick = null; v.webPick = null; v.sysPick = null; drawActions(); } }, t('editor.chooseKey')),
+        h('button', { class: 'btn small' + (choosing ? ' on' : ''), onclick: () => { v.chooser = choosing ? null : a.id; v.macro = null; v.opener = null; v.soundPick = null; v.connPick = null; v.webPick = null; v.sysPick = null; v.midiPick = null; drawActions(); } }, t('editor.chooseKey')),
         h('button', { class: 'btn small' + (editing ? ' on' : ''), onclick: () => (editing ? closeMacro() : openMacro(a)) }, t('actions.macro')),
         h('button', { class: 'btn small' + (opening ? ' on' : ''), onclick: () => (opening ? closeOpener() : openOpener(a)) }, t('actions.open')),
         h('button', { class: 'btn small' + (picking ? ' on' : ''), onclick: () => {
           v.soundPick = picking ? null : a.id;
-          v.chooser = null; v.macro = null; v.opener = null; v.capture = null; v.connPick = null; v.webPick = null; v.sysPick = null;
+          v.chooser = null; v.macro = null; v.opener = null; v.capture = null; v.connPick = null; v.webPick = null; v.sysPick = null; v.midiPick = null;
           drawActions();
         } }, t('actions.sound')),
         h('button', { class: 'btn small' + (requesting ? ' on' : ''), onclick: () => (requesting ? closeWebPick() : openWebPick(a)) }, t('actions.http')),
         systemButton(a, sysPicking),
+        midiButton(a, midiPicking),
         connectorButton(a, connecting)],
         // Without a default, removing it is going back to how the shard left it
         a.binding ? h('button', { class: 'btn small', onclick: () => setActionKey(a.id, a.default ? { none: true } : null) }, t('actions.clear')) : null,
@@ -1136,7 +1153,8 @@ function drawActions() {
       picking ? soundPicker(a) : null,
       connecting ? connectorPicker(a) : null,
       requesting ? webPicker(a) : null,
-      sysPicking ? systemPicker(a) : null);
+      sysPicking ? systemPicker(a) : null,
+      midiPicking ? midiPicker(a) : null);
   }
 
   // "Web request": the method, the address, headers (a secret one is kept encrypted on the PC and
@@ -1183,8 +1201,21 @@ function drawActions() {
       action: a,
       current: a.binding,
       load: loadSystemLists,
-      use: (binding) => { v.sysPick = null; setActionKey(a.id, binding); },
+      use: (binding) => { v.sysPick = null; v.midiPick = null; setActionKey(a.id, binding); },
       cancel: closeSystemPick,
+    });
+  }
+
+  // "MIDI" (0.8.2): the port is the one in Settings (Windows) or LibreShard's own (Linux)
+  function midiButton(a, picking) {
+    return h('button', { class: 'btn small' + (picking ? ' on' : ''), onclick: () => (picking ? closeMidiPick() : openMidiPick(a)) }, t('actions.midi'));
+  }
+  function midiPicker(a) {
+    return P.midiPicker(ui, v.midiPick, {
+      action: a,
+      port: { choosesPort: state.platform === 'win32', name: state.settings.midiPort },
+      use: (binding) => { v.midiPick = null; setActionKey(a.id, binding); },
+      cancel: closeMidiPick,
     });
   }
 
@@ -1312,7 +1343,7 @@ function startActionCapture(actionId, step) {
   actionsView.opener = null;
   actionsView.soundPick = null;
   actionsView.webPick = null;
-  actionsView.sysPick = null;
+  actionsView.sysPick = null; actionsView.midiPick = null;
   if (actionsView.macro) actionsView.macro.chooser = null;
   refreshLayout();
   drawActions();
@@ -1329,7 +1360,7 @@ function openMacro(a) {
   actionsView.capture = null;
   actionsView.connPick = null;
   actionsView.webPick = null;
-  actionsView.sysPick = null;
+  actionsView.sysPick = null; actionsView.midiPick = null;
   drawActions();
 }
 function closeMacro() {
@@ -1347,7 +1378,7 @@ function openOpener(a) {
   actionsView.soundPick = null;
   actionsView.connPick = null;
   actionsView.webPick = null;
-  actionsView.sysPick = null;
+  actionsView.sysPick = null; actionsView.midiPick = null;
   drawActions();
   if (actionsView.opener.tab === 'app') loadApps();
 }
@@ -1365,7 +1396,7 @@ function openWebPick(a) {
     headers: b ? b.headers.map((x) => ({ name: x.name, value: x.value || '', secret: !!x.secret, ref: x.secret || null })) : [],
     trying: false, result: null,
   };
-  v.chooser = null; v.macro = null; v.opener = null; v.soundPick = null; v.capture = null; v.connPick = null; v.sysPick = null;
+  v.chooser = null; v.macro = null; v.opener = null; v.soundPick = null; v.capture = null; v.connPick = null; v.sysPick = null; v.midiPick = null;
   drawActions();
 }
 function closeWebPick() {
@@ -1605,6 +1636,7 @@ function renderSettings() {
     toggle('allowPublicNetworks', t('settings.publicNetworks'), t('settings.publicNetworksHint')),
     renderTapSound(),
     renderSounds(),
+    renderMidi(),
     h('h2', null, t('settings.folders')),
     h('div', { class: 'row' },
       h('button', { class: 'btn small', onclick: () => api.openPath('shards') }, t('shards.openShardsFolder')),
@@ -1674,6 +1706,43 @@ function renderSounds() {
       h('button', { class: 'btn small', onclick: addSoundsFromDialog }, t('sound.add')),
       S.list.length ? h('button', { class: 'btn small', onclick: () => api.stopSounds() }, t('sound.stop')) : null,
       h('span', { class: 'hint small' }, t('sound.used', { used: fmtSize(S.total || 0), max: fmtSize(S.max) }))),
+  ];
+}
+
+/* ---------- MIDI ---------- */
+
+// The MIDI ports (0.8.2), asked for once Settings shows them: null until then. On Linux, asking
+// makes LibreShard's own port appear.
+let midiInfo = null;
+let midiLoading = false;
+async function loadMidiPorts() {
+  if (midiLoading) return;
+  midiLoading = true;
+  const r = await api.midiPorts().catch(() => null);
+  midiLoading = false;
+  midiInfo = r || { choosesPort: state.platform === 'win32', ok: false, ports: [] };
+  if (tab === 'settings') renderSettings();
+}
+
+// Ajustes → MIDI: on Windows, the port MIDI actions go to; on Linux, LibreShard's own port
+function renderMidi() {
+  if (midiInfo === null) loadMidiPorts();
+  const win = state.platform === 'win32';
+  const head = [h('h2', null, t('midi.title')), h('p', { class: 'hint small' }, t(win ? 'midi.hintWindows' : 'midi.hintLinux'))];
+  if (!win) return [...head, midiInfo && !midiInfo.ok ? h('p', { class: 'hint small warn-text' }, t('midi.unavailable')) : null];
+  const current = state.settings.midiPort || '';
+  const ports = (midiInfo && midiInfo.ports) || [];
+  const gone = current && midiInfo && !ports.some((p) => p.name === current);
+  const select = h('select', { id: 'set-midiPort', onchange: (e) => call(api.setSetting, 'midiPort', e.target.value) },
+    h('option', { value: '', selected: !current }, t('midi.portNone')),
+    ports.map((p) => h('option', { value: p.name, selected: p.name === current }, p.name)),
+    gone ? h('option', { value: current, selected: true }, t('midi.portGone', { name: current })) : null);
+  return [
+    ...head,
+    h('div', { class: 'setting' },
+      h('div', { class: 'grow' }, h('label', { for: 'set-midiPort' }, t('midi.port')), h('div', { class: 'hint small' }, midiInfo ? t('midi.portHint') : t('system.loading'))),
+      select,
+      h('button', { class: 'btn small', onclick: () => { midiInfo = null; renderSettings(); } }, t('system.refresh'))),
   ];
 }
 
@@ -1791,14 +1860,14 @@ async function importBackup() {
       s.riskyActionKeys.length ? h('div', { class: 'warnbox warn' }, t('backup.actionKeysRisky')) : null,
       h('div', { class: 'action-review-list' }, s.actionKeys.map((a) => {
         const b = a.keys ? { keys: a.keys } : a.macro ? { macro: a.macro } : a.sound ? { sound: a.sound } : a.builtin ? { builtin: a.builtin, ...(a.builtinName ? { app: { name: a.builtinName } } : {}) }
-          : a.connector ? { connector: a.connector } : null;
+          : a.connector ? { connector: a.connector } : a.midi ? { midi: a.midi } : null;
         // A sound named as the backup names it: it may not be in this PC's library yet. A connector's
         // action by the names this PC gives it (the backup keeps no connectors)
         const label = a.sound ? (a.soundName ? t('sound.chip', { name: a.soundName }) : t('sound.missing'))
           : a.connector ? `${a.connector.name}: ${a.connector.action}` : bindingLabel(b);
         return h('div', { class: 'action-review' },
           h('span', null, a.shard + ' · ' + a.action),
-          b ? h('span', { class: 'key' + (b.builtin || b.connector ? ' text' : '') + (riskyIn(b, { dangerous: s.riskyActionKeys }) ? ' danger' : '') }, label) : h('span', { class: 'hint small' }, t('review.noActionKey')),
+          b ? h('span', { class: 'key' + (b.builtin || b.connector || b.midi ? ' text' : '') + (riskyIn(b, { dangerous: s.riskyActionKeys }) ? ' danger' : '') }, label) : h('span', { class: 'hint small' }, t('review.noActionKey')),
           b && b.macro ? h('div', { class: 'macro-sum' }, M.summary(b.macro, t, keyLabel)) : null);
       }))) : null,
     s.actionOpens.length ? h('div', { class: 'section' },

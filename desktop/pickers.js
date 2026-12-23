@@ -258,5 +258,58 @@
         h('button', { class: 'btn small', onclick: opts.cancel }, t('action.cancel'))));
   }
 
-  root.Pickers = { fold, chooser, macroEditor, openerState, opener, soundPicker, connectorServes, connectorPicker, systemPicker };
+  // A MIDI binding, short: "MIDI note 60 · ch 1", "MIDI CC 7 = 127 · ch 1", "MIDI program 5 · ch 1"
+  function midiLabel(t, m) {
+    if (m.type === 'note') return t('midi.chip.note', { number: m.number, channel: m.channel });
+    if (m.type === 'program') return t('midi.chip.program', { number: m.number, channel: m.channel });
+    return t(m.value === undefined ? 'midi.chip.cc' : 'midi.chip.ccValue', { number: m.number, channel: m.channel, value: m.value });
+  }
+
+  // The MIDI picker's state for an action, from its binding (or a note on channel 1)
+  const midiState = (action, current) => {
+    const m = current && current.midi;
+    if (m) return { type: m.type, channel: m.channel, number: m.number, value: m.value };
+    return action.kind === 'value' ? { type: 'cc', channel: 1, number: 1 } : { type: 'note', channel: 1, number: 60 };
+  };
+
+  // "MIDI" (0.8.2): a note, a control change (CC) or a program change on a channel, sent to the
+  // port picked in the PC's settings (Windows) or LibreShard's own port (Linux). A value action (a
+  // slider) sends a CC with its value. `p` is midiState(); value is a note's velocity or a CC's
+  // fixed value, 127 when left empty.
+  // opts: { action (the shard's: { kind, options }), port: { choosesPort, name }, use(binding), cancel() }
+  function midiPicker(ui, p, opts) {
+    const { h, t } = ui;
+    const slider = opts.action.kind === 'value';
+    if (slider) { p.type = 'cc'; p.value = undefined; }
+    const err = h('div', { class: 'hint small warn-text', hidden: true }, t('midi.invalid'));
+    const field = (key, min, max, label) => h('input', {
+      type: 'number', min, max, step: 1, value: p[key] ?? '', 'aria-label': label,
+      oninput: (e) => { p[key] = e.target.value === '' ? undefined : Number(e.target.value); err.hidden = true; },
+    });
+    const line = (label, control) => h('div', { class: 'row' }, h('label', { class: 'grow' }, label), control);
+    const inRange = (n, min, max) => Number.isInteger(n) && n >= min && n <= max;
+    const use = () => {
+      const m = { type: p.type, channel: p.channel, number: p.number };
+      if (!slider && p.type !== 'program' && p.value !== undefined) m.value = p.value;
+      if (!inRange(m.channel, 1, 16) || !inRange(m.number, 0, 127) || (m.value !== undefined && !inRange(m.value, 0, 127))) { err.hidden = false; return; }
+      opts.use({ midi: m });
+    };
+    const numberLabel = t(p.type === 'note' ? 'midi.noteNumber' : p.type === 'cc' ? 'midi.ccNumber' : 'midi.programNumber');
+    const valueLabel = t(p.type === 'note' ? 'midi.velocity' : 'midi.ccValue');
+    const port = opts.port || {};
+    return h('div', { class: 'ed-chooser midi-pick' },
+      slider ? h('div', { class: 'hint small' }, t('midi.sliderHint'))
+        : line(t('midi.type'), h('select', { onchange: (e) => { p.type = e.target.value; if (p.type === 'program') p.value = undefined; ui.redraw(); } },
+          ['note', 'cc', 'program'].map((x) => h('option', { value: x, selected: x === p.type }, t('midi.type.' + x))))),
+      line(t('midi.channel'), field('channel', 1, 16, t('midi.channel'))),
+      line(numberLabel, field('number', 0, 127, numberLabel)),
+      !slider && p.type !== 'program' ? [line(valueLabel, field('value', 0, 127, valueLabel)), h('div', { class: 'hint small' }, t('midi.valueHint'))] : null,
+      h('div', { class: 'hint small' }, port.choosesPort ? (port.name ? t('midi.portIs', { name: port.name }) : t('midi.noPort')) : t('midi.ownPort')),
+      err,
+      h('div', { class: 'row' },
+        h('button', { class: 'btn small', onclick: opts.cancel }, t('action.cancel')),
+        h('button', { class: 'btn small primary', onclick: use }, t('actions.use'))));
+  }
+
+  root.Pickers = { fold, chooser, macroEditor, openerState, opener, soundPicker, connectorServes, connectorPicker, systemPicker, midiPicker, midiState, midiLabel };
 })(this);

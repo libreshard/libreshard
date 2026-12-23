@@ -44,6 +44,12 @@
 // take a trigger. What names a program or a device is only picked on the PC, so a manifest's default
 // can only be "volume", "mic-mute" or "lock".
 //
+// MIDI (0.8.2): { "midi": { "type": "note" | "cc" | "program", "channel": 1–16, "number": 0–127,
+// "value"?: 0–127 } } sends a note (value: its velocity, 127 when left out), a control change (value:
+// fixed, 127 when left out) or a program change (no value) to the MIDI port picked in the PC's
+// settings. A value action takes a CC without a value: the tablet's value, mapped onto 0–127. A
+// manifest may have one as its default: the port is always the PC's.
+//
 // "Web request" (0.8): { "http": { method, url, headers, body?, name } }, typed only on the PC, like
 // what an "Open" opens: a webhook (Home Assistant, n8n, Node-RED). A header the user marked secret
 // keeps no value here, only { name, secret: ref }: its value is encrypted apart (http-action.js), so
@@ -230,10 +236,14 @@ function validateActions(list) {
         Object.assign(action, range.value);
       }
       if (raw.default !== undefined) {
-        // A connector's value action, or (a number only) one of the PC's own targets
+        // A connector's value action, or (a number only) one of the PC's own targets or a MIDI CC
         const conn = cleanConnector(raw.default);
-        const d = conn && conn.value === undefined && !conn.params ? conn : !action.options ? cleanBuiltinDefault(raw.default, 'value') : null;
-        if (!d) { errors.push(`action "${raw.id}": a "value" action's default must be ${action.options ? '' : `{ "builtin": "${defaultBuiltins('value').join('" | "')}" } or `}{ "connector": "…", "action": "…" }`); continue; }
+        const midi = isMidi(raw.default) ? cleanMidi(raw.default.midi) : null;
+        const d = conn && conn.value === undefined && !conn.params ? conn
+          : action.options ? null
+            : midi ? (fitsKind('value', { midi }) ? { midi } : null)
+              : cleanBuiltinDefault(raw.default, 'value');
+        if (!d) { errors.push(`action "${raw.id}": a "value" action's default must be ${action.options ? '' : `{ "builtin": "${defaultBuiltins('value').join('" | "')}" }, { "midi": { "type": "cc", "channel", "number" } } or `}{ "connector": "…", "action": "…" }`); continue; }
         action.default = d;
       }
     }
@@ -246,7 +256,11 @@ function validateActions(list) {
     // One of the PC's own triggers as the default (one that names nothing: mic-mute, lock)
     const builtinDefault = kind === 'keys' && raw.default && typeof raw.default === 'object' && !Array.isArray(raw.default) && 'builtin' in raw.default;
     if (builtinDefault && !cleanBuiltinDefault(raw.default, 'trigger')) { errors.push(`action "${raw.id}": a builtin default is { "builtin": "${defaultBuiltins('trigger').join('" | "')}" }`); continue; }
+    // A MIDI message as the default
+    const midiDefault = kind === 'keys' && isMidi(raw.default);
+    if (midiDefault && !cleanMidi(raw.default.midi)) { errors.push(`action "${raw.id}": a MIDI default is { "midi": { "type": "note" | "cc" | "program", "channel": 1–16, "number": 0–127, "value"?: 0–127 } }`); continue; }
     const def = kind === 'value' ? { value: action.default } : connDefault ? { value: cleanConnector(raw.default) }
+      : midiDefault ? { value: { midi: cleanMidi(raw.default.midi) } }
       : builtinDefault ? { value: cleanBuiltinDefault(raw.default, 'trigger') } : cleanDefault(raw.default);
     if (def.error) { errors.push(`action "${raw.id}": ${def.error}`); continue; }
     if (raw.group !== undefined) {
@@ -271,6 +285,19 @@ function cleanRange(raw) {
   if (!(step > 0) || step > max - min) return { error: '"step" must be more than 0 and fit between "min" and "max"' };
   return { value: { min, max, step } };
 }
+
+// A MIDI message: { type, channel, number, value? } (above), or null
+const MIDI_TYPES = ['note', 'cc', 'program'];
+const MIDI_RANGE = { min: 0, max: 127, step: 1 };
+const midiByte = (n) => Number.isInteger(n) && n >= 0 && n <= 127;
+function cleanMidi(v) {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return null;
+  if (Object.keys(v).some((k) => !['type', 'channel', 'number', 'value'].includes(k))) return null;
+  if (!MIDI_TYPES.includes(v.type) || !Number.isInteger(v.channel) || v.channel < 1 || v.channel > 16 || !midiByte(v.number)) return null;
+  if (v.value !== undefined && (v.type === 'program' || !midiByte(v.value))) return null;
+  return { type: v.type, channel: v.channel, number: v.number, ...(v.value !== undefined ? { value: v.value } : {}) };
+}
+const isMidi = (v) => !!v && typeof v === 'object' && !Array.isArray(v) && Object.keys(v).length === 1 && 'midi' in v;
 
 // A name to show: one line, cut to its limit
 const cleanName = (v) => (typeof v === 'string' ? v.replace(CONTROL, '').trim().slice(0, BUILTIN_NAME.name) : '');
@@ -322,12 +349,13 @@ function mapRange(from, to, v) {
 }
 
 // Whether a binding can serve an action of this kind: a value action only goes to a builtin value
-// target (a number) or a connector's action (taking the tablet's value, so without a fixed one; a
+// target (a number), a MIDI CC without a fixed value, or a connector's action (taking the tablet's value, so without a fixed one; a
 // trigger may fix one); a builtin target serves its own kind only. Whether the connector's action
 // itself fits is checked against its manifest (main.js, connectorFits). `options`: the action takes texts.
 const fitsKind = (kind, b, options = false) => (b && b.builtin
   ? (BUILTIN_TARGETS[b.builtin]?.kind === 'value' ? kind === 'value' && !options : !!BUILTIN_TARGETS[b.builtin] && kind !== 'value')
-  : b && b.connector ? kind !== 'value' || b.value === undefined : kind !== 'value');
+  : b && b.connector ? kind !== 'value' || b.value === undefined
+    : b && b.midi ? kind !== 'value' || (b.midi.type === 'cc' && b.midi.value === undefined && !options) : kind !== 'value');
 
 // Whether a connector binding fits the connector's action (its manifest's, connectors/manifest.js):
 // the action exists; its params are all given and nothing else; a value action of the shard goes to
@@ -432,6 +460,10 @@ function cleanBinding(v) {
     const http = cleanHttp(v.http);
     return http ? { http } : null;
   }
+  if (isMidi(v)) {
+    const midi = cleanMidi(v.midi);
+    return midi ? { midi } : null;
+  }
   if (Object.keys(v).length === 1 && 'sound' in v) return typeof v.sound === 'string' && SOUND_ID.test(v.sound) ? { sound: v.sound } : null;
   if ('builtin' in v) return cleanBuiltin(v);
   if ('connector' in v) return cleanConnector(v);
@@ -444,6 +476,7 @@ function cleanBinding(v) {
 const bindingKey = (b) => (!b ? null : b.keys !== undefined ? b.keys : b.open ? 'open:' + JSON.stringify(b.open) : b.http ? 'http:' + JSON.stringify(b.http)
   : b.sound ? 'sound:' + b.sound : b.builtin ? 'builtin:' + b.builtin + (b.app ? ':' + b.app.exe.toLowerCase() : b.device ? ':' + b.device.id : '')
     : b.connector ? 'connector:' + JSON.stringify([b.connector, b.action, b.params || null, b.value === undefined ? null : b.value])
+      : b.midi ? 'midi:' + JSON.stringify([b.midi.type, b.midi.channel, b.midi.number, b.midi.value === undefined ? null : b.midi.value])
       : 'macro:' + JSON.stringify(b.macro));
 
 // Every combo a binding presses, and whether it types text
@@ -505,7 +538,7 @@ function resolveActions(actions, { system, bindings = new Map(), approved = {}, 
 }
 
 // What the tablet gets: { actionId: { keys } | { macro: true } | { open: name } | { http: name } | { sound: true } |
-// { builtin, name? } | { connector: id } | null }, null when the action can't run now. A target
+// { builtin, name? } | { connector: id } | { midi: true } | null }, null when the action can't run now. A target
 // that names a program or a device gives its name only (never a device's id)
 // (unassigned, its default still waits for approval, or its connector isn't there). A macro's steps,
 // what an action opens (its path or address), a web request (its address, headers and body) and a
@@ -513,7 +546,7 @@ function resolveActions(actions, { system, bindings = new Map(), approved = {}, 
 // tablet only gets a name to show.
 function publicActions(resolved) {
   const pub = (b) => (b.keys !== undefined ? { keys: b.keys } : b.open ? { open: b.open.name } : b.http ? { http: b.http.name } : b.sound ? { sound: true }
-    : b.builtin ? { builtin: b.builtin, ...(b.app || b.device ? { name: (b.app || b.device).name } : {}) } : b.connector ? { connector: b.connector } : { macro: true });
+    : b.builtin ? { builtin: b.builtin, ...(b.app || b.device ? { name: (b.app || b.device).name } : {}) } : b.connector ? { connector: b.connector } : b.midi ? { midi: true } : { macro: true });
   return Object.fromEntries(resolved.map((a) => [a.id, a.binding && !a.pending && !a.unavailable ? pub(a.binding) : null]));
 }
 
@@ -532,7 +565,7 @@ function conflicts(resolved) {
 module.exports = {
   validateActions, currentSystem, resolveDefault, cleanBinding, cleanCombo, cleanMacro, cleanOpen, loadBindings, saveBindings,
   resolveActions, publicActions, conflicts, bindingKey, bindingKeys, bindingTypes, isOpen, valueFits, toPercent, fitsKind,
-  cleanConnector, connectorFits, mapRange, isTextValue, cleanHttp,
+  cleanConnector, connectorFits, mapRange, isTextValue, cleanHttp, cleanMidi, MIDI_RANGE,
   ID, MAX_ACTIONS, HTTP, SECRET_REF, MACRO, OPEN_KINDS, SOUND_ID, SYSTEMS, DESKTOPS, BUILTINS, BUILTIN_TARGETS, STATEFUL_BUILTINS, MAX_TEXT_VALUE,
   cleanBuiltin, cleanBuiltinDefault, defaultBuiltins,
 };
