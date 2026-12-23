@@ -229,10 +229,10 @@ timeline
         0.7.2 : Datos en vivo : Deslizadores, estado en vivo y ratón
         0.8.0 : Conectores : OBS y peticiones web, con estado en vivo
         0.8.1 : Más conectores : Sockets, archivos y gRPC, y Star Citizen
-    section Siguiente
         0.8.2 : Integraciones propias : Galería de conectores, audio por app, MIDI y más
-    section Después
+    section Siguiente
         0.9 : Varias PCs : Una tablet para la PC de juego y la de emisión
+    section Después
         1.0 : Primera versión estable : Firma y actualizaciones automáticas
         1.1 : Importar (tentativa) : Perfiles de Touch Portal y Macro Deck
 ```

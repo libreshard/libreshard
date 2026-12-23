@@ -6,6 +6,13 @@ All notable changes to LibreShard are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.8.2] - 2026-12-22
+
+LibreShard controls more of the PC on its own: a program's volume, the sound output, the
+microphone, locking the PC, the GPU in live data, MIDI for music and lighting software, and
+mute and deafen in Discord. Connectors now have their own gallery, where each one's code is read
+before it's listed, and a guide for making them.
+
 ### The PC's sound
 
 - **A program's volume.** In the Actions window, **System…** lets a slider set the volume of a
@@ -655,7 +662,8 @@ First public release.
 - Linux `.deb` (with an AppArmor profile for Ubuntu 24.04 and newer) and AppImage.
 - Electron Fuses: no `ELECTRON_RUN_AS_NODE`, no inspector flags, and `app.asar` integrity checks.
 
-[Unreleased]: https://github.com/libreshard/libreshard/compare/v0.8.1...HEAD
+[Unreleased]: https://github.com/libreshard/libreshard/compare/v0.8.2...HEAD
+[0.8.2]: https://github.com/libreshard/libreshard/compare/v0.8.1...v0.8.2
 [0.8.1]: https://github.com/libreshard/libreshard/compare/v0.8.0...v0.8.1
 [0.8.0]: https://github.com/libreshard/libreshard/compare/v0.7.2...v0.8.0
 [0.7.2]: https://github.com/libreshard/libreshard/compare/v0.7.1...v0.7.2
