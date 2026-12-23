@@ -63,6 +63,7 @@ contextBridge.exposeInMainWorld('libreshard', {
   soundOutputs: invoke('sounds:outputs'),
   audioApps: invoke('audio:apps'),
   audioOutputs: invoke('audio:outputs'),
+  midiPorts: invoke('midi:ports'),
   actionsTaken: invoke('actions:taken'),
   resetShardSettings: invoke('shard:reset-settings'),
   pickDevInstall: invoke('install:pick-dev'),

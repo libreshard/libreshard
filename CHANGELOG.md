@@ -25,6 +25,18 @@ All notable changes to LibreShard are listed here. The format follows
   `v.actions` with each of these actions' state, with no permission. Panels use
   `"state": { "action": true }`. These need LibreShard 0.8.2.
 
+### MIDI
+
+- **Send MIDI from a button or a slider.** **MIDI…** in the Actions window (and **MIDI** in the
+  shard editor) makes an action send a note, a control change (CC) or a program change, to a
+  music program, lighting or video software. A note plays while the button is held; a slider
+  sends a CC from 0 to 127.
+- On Windows, pick the port in Settings → MIDI: create one in MIDI Settings (Windows MIDI
+  Services) or with loopMIDI. On Linux, LibreShard has its own port, "LibreShard", to connect
+  your program to.
+- A shard can bring MIDI as its default (a shard for a DAW), which the review shows like a key:
+  `{ "midi": { "type": "note", "channel": 10, "number": 36 } }`. Needs LibreShard 0.8.2.
+
 ### Lock and GPU
 
 - **Lock the PC.** **System…** can also make a button lock the PC (Windows, and Linux with

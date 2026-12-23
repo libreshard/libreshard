@@ -155,6 +155,7 @@ function connect(mode) {
     if (m.type === 'error' && m.code === 'text-failed') showToast(t('viewer.textFailed'));
     if (m.type === 'error' && m.code === 'set-failed') showToast(m.reason === 'not-playing' && m.name ? t('viewer.appNotPlaying', { name: m.name }) : t('viewer.setFailed'));
     // One of the PC's own triggers (0.8.2): an output that isn't connected says which
+    if (m.type === 'error' && m.code === 'midi-failed') showToast(t(m.reason === 'no-port' ? 'viewer.midiNoPort' : m.reason === 'unavailable' ? 'viewer.midiUnavailable' : 'viewer.midiFailed'));
     if (m.type === 'error' && m.code === 'builtin-failed') showToast(m.builtin === 'lock' ? t('viewer.lockFailed') : m.reason === 'no-device' && m.name ? t('viewer.outputMissing', { name: m.name }) : t('viewer.builtinFailed'));
     if (m.type === 'error' && m.code === 'pointer-failed') showToast(t('viewer.pointerFailed'));
     if (m.type === 'error' && m.code === 'connector-missing') showToast(t('viewer.connectorMissing', { name: m.name || '?' }));
