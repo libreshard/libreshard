@@ -53,7 +53,8 @@ const { validateSchema, cleanLabel } = require('../shard-settings');
 const { compareVersions, versionParts, httpsUrl, LICENSE, ID } = require('../manifest');
 const { isLoopback, isPrivateAddress } = require('../net');
 
-const LIMITS = { actions: 100, state: 100, connect: 20, params: 5, reads: 5, files: 200, bytes: 5 * 1024 * 1024, jsBytes: 1024 * 1024 };
+// 250 state keys: the Star Citizen connector publishes everything the game's telemetry sends (156)
+const LIMITS = { actions: 100, state: 250, connect: 20, params: 5, reads: 5, files: 200, bytes: 5 * 1024 * 1024, jsBytes: 1024 * 1024 };
 const FILE_TYPES = ['file', 'folder'];
 const SUGGEST = /^\{(home|documents|appData|localAppData)\}(\/[^\\:*?"<>|\0]{1,120}){0,8}$/;
 // Action and state ids: letters, digits and - _ . (OBS's "record.toggle")

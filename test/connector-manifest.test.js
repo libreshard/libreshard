@@ -74,6 +74,9 @@ test('state and actions: declared types, lists for options and params, limits', 
   assert.match(err({ actions: [{ id: 'a', label: 'A', kind: 'value', min: 5, max: 1 }] }), /min below max/);
   assert.match(err({ actions: [{ id: 'a', label: 'A', params: [{ id: 'p', label: 'P', from: 'scene' }] }] }), /"from" a "list"/);
   assert.match(err({ actions: [{ id: 'a', label: 'A' }, { id: 'a', label: 'B' }] }), /repeated/);
+  const keys = (n) => new Array(n).fill(0).map((_, i) => ({ id: `k${i}`, type: 'number', label: 'K' }));
+  assert.deepEqual(validateConnector(base({ state: keys(LIMITS.state), actions: [] })).errors, []);
+  assert.match(err({ state: keys(LIMITS.state + 1) }), /more than 250/);
   assert.match(err({ actions: new Array(LIMITS.actions + 1).fill(0).map((_, i) => ({ id: `a${i}`, label: 'A' })) }), /more than/);
   assert.match(validateConnector(base({ minAppVersion: '9.0.0' }), { appVersion: '0.8.0' }).errors.join('\n'), /needs LibreShard 9\.0\.0/);
 });

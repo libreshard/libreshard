@@ -6,6 +6,11 @@ All notable changes to LibreShard are listed here. The format follows
 
 ## [Unreleased]
 
+### Connectors
+
+- A connector can publish up to 250 state values, instead of 100, so the Star Citizen connector
+  can share everything the game's telemetry sends.
+
 ## [0.8.1] - 2026-12-21
 
 Connectors reach further: TCP, UDP and OSC sockets, files you pick on the PC, and gRPC. The free
