@@ -123,7 +123,7 @@ const usersOf = (id) => allButtons().filter((b) => actionsOfButton(b).includes(i
 // A value action that sets the master volume, for a new slider
 const VOLUME = { kind: 'value', default: { builtin: 'volume' } };
 // Live data in a button's text (and the % after it), as panel-format.js LIVE_NAME: left out of an action's name
-const LIVE_TEXT = /\{(volume|cpu|ram|media\.title|media\.artist|app)\}%?/g;
+const LIVE_TEXT = /\{(volume|cpu|ram|gpu|media\.title|media\.artist|app)\}%?/g;
 // An action's name when it has no label of its own: like actionLabels() in panel-format.js, the
 // text of the first button that runs it, else its keys, else what kind of action it is
 function autoName(a) {

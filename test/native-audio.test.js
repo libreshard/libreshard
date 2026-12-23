@@ -33,7 +33,7 @@ test('a target that names a program or a device keeps a file name and an id, nev
     { builtin: 'app-volume' }, { builtin: 'app-volume', app: { exe: 'C:\\Games\\x.exe' } }, { builtin: 'app-volume', app: { exe: '/usr/bin/x' } },
     { builtin: 'app-volume', app: { exe: '' } }, { builtin: 'app-volume', app: { exe: 'a'.repeat(261) } }, { builtin: 'app-volume', app: { exe: 'x', id: 'y' } },
     { builtin: 'app-volume', device: { id: 'x' } }, { builtin: 'audio-output' }, { builtin: 'audio-output', device: { id: '' } },
-    { builtin: 'audio-output', device: { id: 'x\n' } }, { builtin: 'mic-mute', device: { id: 'x' } }, { builtin: 'lock' }, { builtin: 'volume', app: { exe: 'x' } },
+    { builtin: 'audio-output', device: { id: 'x\n' } }, { builtin: 'mic-mute', device: { id: 'x' } }, { builtin: 'lock', app: { exe: 'x' } }, { builtin: 'shutdown' }, { builtin: 'volume', app: { exe: 'x' } },
   ]) assert.equal(cleanBuiltin(bad), null, JSON.stringify(bad));
   assert.deepEqual(cleanBinding(SPOTIFY), SPOTIFY, 'a saved binding is read the same way');
 });

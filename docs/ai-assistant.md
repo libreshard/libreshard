@@ -100,8 +100,9 @@ Follow these rules from docs/shards.md:
   "value" part of "Actions" says; then set minAppVersion to "0.7.2" too.
 - To mute the PC's microphone, use an action with default { "builtin": "mic-mute" } and light its
   button from Shard.onState's v.actions[id].on, as "The PC's audio" in "Actions" says; then set
-  minAppVersion to "0.8.2". A program's volume or a sound output is picked by the user on the PC:
-  leave those actions without a default.
+  minAppVersion to "0.8.2". To lock the PC, use an action with default { "builtin": "lock" }. A
+  program's volume or a sound output is picked by the user on the PC: leave those actions without
+  a default.
 - To move the PC's mouse, click or scroll, set "permissions": { "pointer": true } and use
   Shard.pointer or data-scroll, as "Mouse and scroll" says; then set minAppVersion to "0.7.2" too.
 - Add "tags" to manifest.json: 1 to 3 of games, streaming, creative, video, audio, office,

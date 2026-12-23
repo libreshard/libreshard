@@ -40,8 +40,9 @@
 // The PC's own targets (0.7.2, more in 0.8.2): { "builtin": "volume" } (the master volume) and
 // { "builtin": "app-volume", "app": { exe, name } } (a program's volume) take a value action;
 // { "builtin": "audio-output", "device": { id, name } } (makes that output the default) and
-// { "builtin": "mic-mute" } (mutes or unmutes the microphone) take a trigger. What names a program or
-// a device is only picked on the PC, so a manifest's default can only be "volume" or "mic-mute".
+// { "builtin": "mic-mute" } (mutes or unmutes the microphone) and { "builtin": "lock" } (locks the PC)
+// take a trigger. What names a program or a device is only picked on the PC, so a manifest's default
+// can only be "volume", "mic-mute" or "lock".
 //
 // "Web request" (0.8): { "http": { method, url, headers, body?, name } }, typed only on the PC, like
 // what an "Open" opens: a webhook (Home Assistant, n8n, Node-RED). A header the user marked secret
@@ -68,6 +69,7 @@ const BUILTIN_TARGETS = {
   'app-volume': { kind: 'value', names: 'app' },
   'audio-output': { kind: 'trigger', names: 'device' },
   'mic-mute': { kind: 'trigger' },
+  lock: { kind: 'trigger' },
 };
 const BUILTINS = Object.keys(BUILTIN_TARGETS);
 // Targets with a state the tablet gets for the action (0.8.2): on/off, or a value
@@ -241,7 +243,7 @@ function validateActions(list) {
       const d = cleanConnector(raw.default);
       if (!d || d.params) { errors.push(`action "${raw.id}": a connector default is { "connector": "…", "action": "…", "value"?: … } (params are picked on the PC)`); continue; }
     }
-    // One of the PC's own triggers as the default (one that names nothing: mic-mute)
+    // One of the PC's own triggers as the default (one that names nothing: mic-mute, lock)
     const builtinDefault = kind === 'keys' && raw.default && typeof raw.default === 'object' && !Array.isArray(raw.default) && 'builtin' in raw.default;
     if (builtinDefault && !cleanBuiltinDefault(raw.default, 'trigger')) { errors.push(`action "${raw.id}": a builtin default is { "builtin": "${defaultBuiltins('trigger').join('" | "')}" }`); continue; }
     const def = kind === 'value' ? { value: action.default } : connDefault ? { value: cleanConnector(raw.default) }

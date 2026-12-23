@@ -25,6 +25,15 @@ All notable changes to LibreShard are listed here. The format follows
   `v.actions` with each of these actions' state, with no permission. Panels use
   `"state": { "action": true }`. These need LibreShard 0.8.2.
 
+### Lock and GPU
+
+- **Lock the PC.** **System…** can also make a button lock the PC (Windows, and Linux with
+  GNOME, KDE, XFCE and other desktops that have a screen locker). A shard can make it a default
+  with `{ "builtin": "lock" }`, which the review shows like a key.
+- **GPU use.** Live data from the PC now has the graphics card's use next to CPU and RAM
+  (`system.gpu`), and panels can show it with `{gpu}`. On Windows it's read like Task Manager
+  does; on Linux, only AMD and NVIDIA cards give it. These need LibreShard 0.8.2.
+
 ### Connectors
 
 - A connector can publish up to 250 state values, instead of 100, so the Star Citizen connector

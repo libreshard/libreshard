@@ -12,7 +12,7 @@
 // on the tablet with the toggles', so a running stopwatch or timer keeps going across reloads.
 // A slider (0.7.2) is an <input type="range" data-action-value>: the shard API sends its value. One
 // that sets the master volume follows it, except while the finger is on it. Texts with {volume},
-// {cpu}, {ram}, {media.title}, {media.artist} or {app} show that live data from the PC (Shard.onState);
+// {cpu}, {ram}, {gpu}, {media.title}, {media.artist} or {app} show that live data from the PC (Shard.onState);
 // the editor's preview shows them as written.
 // Connectors (0.8): a text may show what a connector publishes ({obs.scene}), and a press or toggle
 // button with "state" lights up while that state is true or equals its "is". A toggle that follows a
@@ -98,7 +98,7 @@
   }
 
   /* ---------- Live data ---------- */
-  const LIVE_TEXT = /\{(volume|cpu|ram|media\.title|media\.artist|app)\}/g;
+  const LIVE_TEXT = /\{(volume|cpu|ram|gpu|media\.title|media\.artist|app)\}/g;
   let live = null; // the last live data from the PC ({ volume, media, system, app }), null until it comes
   const liveTexts = new Set(); // [element, text] of the texts on screen that show live data
   const percent = (v) => (typeof v === 'number' && Number.isFinite(v) ? String(Math.round(v)) : null);
@@ -107,9 +107,10 @@
     const v = token === 'volume' ? percent(d.volume?.level)
       : token === 'cpu' ? percent(d.system?.cpu)
         : token === 'ram' ? percent(d.system?.ram)
-          : token === 'media.title' ? d.media?.title
-            : token === 'media.artist' ? d.media?.artist
-              : d.app?.name;
+          : token === 'gpu' ? percent(d.system?.gpu)
+            : token === 'media.title' ? d.media?.title
+              : token === 'media.artist' ? d.media?.artist
+                : d.app?.name;
     return typeof v === 'string' && v ? v : '—';
   }
   // What a connector publishes, as text: a number with at most one decimal, a list by its length,

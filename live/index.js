@@ -1,4 +1,4 @@
-// Live data for shards (permissions.state): the PC's volume, what's playing, CPU and RAM use and
+// Live data for shards (permissions.state): the PC's volume, what's playing, CPU, RAM and GPU use and
 // the name of the app in front. Each kind comes from a source that answers the same way:
 //   { name, read() → value or null, cover() (media only), reset() (optional) }
 // A kind is only read while someone watches it, each on its own timer, and watchers hear when its
@@ -28,7 +28,9 @@ function appSource(focus) {
 // The sources for this system. Each native one is created lazily by its module and fails on its own
 // (the kind then reads null), so a missing tool never stops the others.
 function defaultSources({ platform = process.platform, focus } = {}) {
-  const sources = { system: require('./system').createSystem() };
+  const gpu = platform === 'win32' ? require('./gpu-windows').createWindowsGpu()
+    : platform === 'linux' ? require('./gpu-linux').createLinuxGpu() : null;
+  const sources = { system: require('./system').createSystem({ gpu }) };
   if (focus) sources.app = appSource(focus);
   if (platform === 'win32') {
     sources.volume = require('./volume-windows').createWindowsVolume();

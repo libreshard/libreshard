@@ -273,9 +273,9 @@ Shard.set('vol', 40);                 // a value action (since 0.7.2)
 - **The PC's audio** (LibreShard 0.8.2). In the Actions window, **System…** sends an action to the
   PC's sound instead of a key: a `value` action can set one program's volume (Spotify, a game,
   Discord) besides the master volume, and any other action can mute or unmute the microphone or
-  switch the sound to another output (headphones, speakers). Programs and outputs belong to each
-  PC, so the user picks them there; the only one a manifest can set as a `default` is
-  `{ "builtin": "mic-mute" }`, which the review shows like a key. The PC runs each of these at most
+  switch the sound to another output (headphones, speakers), or lock the PC. Programs and outputs belong to each
+  PC, so the user picks them there; the only ones a manifest can set as a `default` are
+  `{ "builtin": "mic-mute" }` and `{ "builtin": "lock" }`, which the review shows like a key. The PC runs each of these at most
   every 300 ms, and not while LibreShard is paused. The tablet learns the target and its name
   (`{ builtin: 'audio-output', name: 'Headphones' }`), never the device's id. Without asking for
   any permission, the shard also learns the state of these actions: `Shard.onState` gives
@@ -385,7 +385,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 |---|---|---|
 | `volume` | `{ level, muted }` | The master volume, `level` from 0 to 100. |
 | `media` | `{ title, artist, album, status, cover }`, or `null` when nothing plays | `status` is `playing`, `paused` or `stopped`. `cover` is an address for an `<img>` (or `null`): set it as `src` as it comes. On Windows, the media session the volume flyout shows; on Linux, the MPRIS players (a cover only when the player gives a local file). |
-| `system` | `{ cpu, ram }` | Percent in use. |
+| `system` | `{ cpu, ram, gpu }` | Percent in use. `gpu` (LibreShard 0.8.2) is the busiest engine of the main graphics card, as Task Manager shows it; it's left out where the PC can't tell (on Linux, only AMD and NVIDIA cards give it). |
 | `app` | `{ name }`, or `null` when unknown | The name of the program in front. Never a window title. |
 | `actions` | `{ id: { on } \| { value } }` | 0.8.2, with no permission: the state of each of the shard's actions bound to the microphone, an output or a program's volume (see "Actions"). |
 
