@@ -223,10 +223,10 @@ timeline
         0.7.2 : Live data : Sliders, live state and mouse
         0.8.0 : Connectors : OBS and web requests, with live state
         0.8.1 : More connectors : Sockets, files and gRPC, and Star Citizen
-    section Next
         0.8.2 : Built-in integrations : Connector gallery, per-app audio, MIDI and more
-    section Later
+    section Next
         0.9 : Several PCs : One tablet for a gaming and a streaming PC
+    section Later
         1.0 : First stable version : Signed builds and automatic updates
         1.1 : Imports (tentative) : Touch Portal and Macro Deck profiles
 ```
