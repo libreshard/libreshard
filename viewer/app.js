@@ -153,7 +153,9 @@ function connect(mode) {
     if (m.type === 'error' && m.code === 'sound-failed') showToast(t(m.reason === 'missing' ? 'viewer.soundMissing' : 'viewer.soundFailed'));
     if (m.type === 'error' && m.code === 'key-unavailable') showToast(t('viewer.keyUnavailable', { keys: m.keys.toUpperCase() }));
     if (m.type === 'error' && m.code === 'text-failed') showToast(t('viewer.textFailed'));
-    if (m.type === 'error' && m.code === 'set-failed') showToast(t('viewer.setFailed'));
+    if (m.type === 'error' && m.code === 'set-failed') showToast(m.reason === 'not-playing' && m.name ? t('viewer.appNotPlaying', { name: m.name }) : t('viewer.setFailed'));
+    // One of the PC's own triggers (0.8.2): an output that isn't connected says which
+    if (m.type === 'error' && m.code === 'builtin-failed') showToast(m.reason === 'no-device' && m.name ? t('viewer.outputMissing', { name: m.name }) : t('viewer.builtinFailed'));
     if (m.type === 'error' && m.code === 'pointer-failed') showToast(t('viewer.pointerFailed'));
     if (m.type === 'error' && m.code === 'connector-missing') showToast(t('viewer.connectorMissing', { name: m.name || '?' }));
     if (m.type === 'error' && m.code === 'connector-failed') {
@@ -726,13 +728,18 @@ function onSettings(id, values) {
 function onActions(id, actions) {
   const s = shards.find((x) => x.id === id);
   if (s) s.actions = actions;
-  if (id === current) $('frame').contentWindow.postMessage({ __libreshard: true, t: 'actions', values: actions }, '*');
+  if (id !== current) return;
+  $('frame').contentWindow.postMessage({ __libreshard: true, t: 'actions', values: actions }, '*');
+  // An action now bound to a target with a state (the microphone, an output) starts the watch
+  if (live.asked) watchLive();
 }
 
 /* ---------- Live data (permissions.state) ---------- */
 // Asked for by the open shard itself (Shard.state, Shard.onState): only then does the PC start
 // reading. It sends values only for the shard open here, only the kinds the user approved for it.
 const LIVE_ASKS_MAX = 20;
+// The PC's own targets whose actions have a state (actions.js STATEFUL_BUILTINS)
+const STATEFUL_BUILTINS = ['app-volume', 'audio-output', 'mic-mute'];
 const freshLive = () => ({ shard: current, asked: false, watching: false, values: null, asks: [] });
 let live = freshLive();
 
@@ -743,7 +750,9 @@ function watchLive() {
   live.asked = true;
   const s = shards.find((x) => x.id === current);
   const reads = (list) => Array.isArray(list) && list.length > 0;
-  if (live.watching || !s || !(reads(s.state) || reads(s.connectors))) return false;
+  // An action bound to one of the PC's targets with a state (0.8.2) is read without a permission
+  const stateful = s && s.actions && Object.values(s.actions).some((a) => a && STATEFUL_BUILTINS.includes(a.builtin));
+  if (live.watching || !s || !(reads(s.state) || reads(s.connectors) || stateful)) return false;
   live.watching = true;
   send({ type: 'watch', shard: current });
   return true;

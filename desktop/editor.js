@@ -145,7 +145,11 @@ const actionName = (a) => a.label || autoName(a) || t('editor.actionUnnamed');
 // What an action is set to: keys, a macro, a connector's action, (for "open" and "sound") what it
 // opens or plays, picked in this session or before on this PC (`custom`), or a value it sets (a slider's)
 const kindOf = (a) => (a.kind === 'open' || a.kind === 'sound' || a.kind === 'value' ? a.kind
-  : a.default && a.default.connector ? 'connector' : a.default && a.default.macro ? 'macro' : 'keys');
+  : a.default && a.default.connector ? 'connector' : a.default && a.default.builtin ? 'system' : a.default && a.default.macro ? 'macro' : 'keys');
+// One of the PC's own targets (0.8.2), short: "Mute the microphone", "Output: Headphones"
+const builtinDoes = (d) => t('builtin.' + d.builtin, { name: (d.app || d.device || {}).name });
+// The PC's own targets whose actions light a button by their state (actions.js STATEFUL_BUILTINS)
+const STATEFUL = ['app-volume', 'audio-output', 'mic-mute'];
 // A connector's action, short: "OBS Studio: Scene · Gaming", by the installed connector's names
 const connectorById = (id) => S.connectors.find((c) => c.id === id) || null;
 function connectorDoes(d) {
@@ -176,7 +180,8 @@ function targetOf(a) {
 // a slider sets
 function actionDoes(a) {
   if (a.default && a.default.connector) return connectorDoes(a.default);
-  if (a.kind === 'value') return a.default ? t('builtin.' + a.default.builtin) : t('editor.unassigned');
+  if (a.default && a.default.builtin) return builtinDoes(a.default);
+  if (a.kind === 'value') return t('editor.unassigned');
   if (a.kind === 'open' || a.kind === 'sound') {
     const target = targetOf(a);
     return (a.kind === 'open' ? '↗' : '♪') + (target ? ' ' + target.name : '');
@@ -906,23 +911,28 @@ function renderButtonProps(box) {
 // were last read.
 function stateFields(b) {
   const keys = S.connectors.flatMap((c) => (c.manifest.state || []).filter((s) => s.type !== 'list').map((s) => ({ c, s })));
-  if (!keys.length && !b.state) return null;
+  // Its own action's state (0.8.2): offered when that action goes to one of the PC's targets with one
+  const first = actionById(b.action || (b.actions && b.actions[0]));
+  const ownState = !!(first && first.default && STATEFUL.includes(first.default.builtin)) || !!(b.state && b.state.action);
+  if (!keys.length && !b.state && !ownState) return null;
   const valueOf = (c, s) => c.id + '|' + s.id;
-  const cur = b.state ? b.state.connector + '|' + b.state.key : '';
+  const cur = b.state ? (b.state.action ? 'action' : b.state.connector + '|' + b.state.key) : '';
   const known = keys.find(({ c, s }) => valueOf(c, s) === cur);
   const type = known ? known.s.type : b.state && b.state.is === undefined ? 'boolean' : 'string';
   const select = h('select', {
     onchange: (e) => change(() => {
       if (!e.target.value) { delete b.state; return; }
+      if (e.target.value === 'action') { b.state = { action: true }; return; }
       const [connector, key] = e.target.value.split('|');
       b.state = { connector, key };
     }),
   },
   h('option', { value: '', selected: !b.state }, t('editor.stateNone')),
+  ownState ? h('option', { value: 'action', selected: cur === 'action' }, t('editor.stateAction')) : null,
   keys.map(({ c, s }) => h('option', { value: valueOf(c, s), selected: valueOf(c, s) === cur }, `${c.name}: ${s.label}`)),
-  b.state && !known ? h('option', { value: cur, selected: true }, `${b.state.connector}: ${b.state.key}`) : null);
+  b.state && !b.state.action && !known ? h('option', { value: cur, selected: true }, `${b.state.connector}: ${b.state.key}`) : null);
   const out = [field('editor.stateFollows', select, t(b.type === 'toggle' ? 'editor.stateHintToggle' : 'editor.stateHintPress'))];
-  if (b.state && type !== 'boolean') {
+  if (b.state && !b.state.action && type !== 'boolean') {
     // Suggestions: every value of the connector's lists (its scenes…), read once
     if (!S.connLists[b.state.connector] && connectorById(b.state.connector)) {
       S.connLists[b.state.connector] = {};
@@ -1001,14 +1011,14 @@ function actionFields(id, set, slot, optional = false, type = 'press') {
   const custom = S.custom[a.id];
   const kind = kindOf(a);
   const picking = S.picker && S.picker.action === a.id ? S.picker : null;
-  const offered = ['keys', 'macro', 'open', 'sound', ...(S.connectors.length || kind === 'connector' ? ['connector'] : [])];
+  const offered = ['keys', 'macro', 'open', 'sound', 'system', ...(S.connectors.length || kind === 'connector' ? ['connector'] : [])];
   const kinds = h('div', { class: 'ed-seg', role: 'group', 'aria-label': t('editor.actionKind') }, offered.map((k) => h('button', {
     class: 'btn small' + ((picking ? picking.kind : kind) === k ? ' on' : ''), 'aria-pressed': String((picking ? picking.kind : kind) === k),
     onclick: () => setKind(a, k),
   }, t('editor.kind.' + k))));
   // A choice made on the PC (Actions window) that no longer matches what the action is set to here
   // goes when saving; one that still matches is what the action does
-  const customNote = custom && !(kind === 'open' && custom.open) && !(kind === 'sound' && custom.sound) && !(kind === 'value' && custom.builtin)
+  const customNote = custom && !(kind === 'open' && custom.open) && !(kind === 'sound' && custom.sound) && !((kind === 'value' || kind === 'system') && custom.builtin)
     && !((kind === 'connector' || kind === 'value') && custom.connector)
     ? h('div', { class: 'hint small' }, t(custom.none ? 'editor.actionCustomNone' : 'editor.actionCustom', { value: customLabel(custom) })) : null;
   return h('div', { class: 'ed-action' },
@@ -1051,17 +1061,31 @@ function actionBody(a, kind, picking, slot) {
       cancel: close,
     });
   }
-  // What a slider sets: the master volume, or a connector's value action (an input's volume)
+  // The PC's own targets (0.8.2): the shared "System" picker, with what the PC has now
+  if (picking && picking.kind === 'system') {
+    return P.systemPicker(ui, picking.sys, {
+      action: { kind: a.kind === 'value' ? 'value' : 'keys' },
+      current: a.default,
+      load: () => loadSystemLists(picking),
+      use: (binding) => { S.picker = null; change(() => { if (a.kind !== 'value') delete a.kind; a.default = binding; lightByDefault(a, binding); }); },
+      cancel: close,
+    });
+  }
+  // What a slider sets: the master volume, a program's volume, or a connector's value action (an input's volume)
   if (kind === 'value') {
     const conn = !!(a.default && a.default.connector);
+    const app = !!(a.default && a.default.builtin === 'app-volume');
     const canConnect = conn || S.connectors.some((c) => c.manifest.actions.some((ca) => P.connectorServes({ kind: 'value' }, ca)));
-    return [field('editor.sliderSets', h('select', { onchange: (e) => (e.target.value === 'connector' ? openPicker(a, 'connector') : change(() => { a.default = { builtin: e.target.value }; })) },
-      ['volume'].map((v) => h('option', { value: v, selected: !!a.default && a.default.builtin === v }, t('builtin.' + v))),
+    const pickTo = (v) => (v === 'connector' ? openPicker(a, 'connector') : v === 'app' ? openPicker(a, 'system') : change(() => { a.default = { builtin: v }; }));
+    return [field('editor.sliderSets', h('select', { onchange: (e) => pickTo(e.target.value) },
+      h('option', { value: 'volume', selected: !!a.default && a.default.builtin === 'volume' }, t('builtin.volume')),
+      h('option', { value: 'app', selected: app }, t('editor.sliderApp')),
       canConnect ? h('option', { value: 'connector', selected: conn }, t('editor.kind.connector')) : null),
     t('editor.sliderHint')),
-    conn ? connectorChip(a) : null];
+    conn ? connectorChip(a) : app ? systemChip(a) : null];
   }
   if (kind === 'connector') return connectorChip(a);
+  if (kind === 'system') return systemChip(a);
   if (kind === 'keys') return keyField(typeof a.default === 'string' ? a.default : '', (v) => change(() => { a.default = v; }), 'editor.key', slot);
   if (kind === 'macro') {
     return h('div', { class: 'ed-prop' },
@@ -1115,6 +1139,34 @@ function connectorChip(a) {
       : !c.enabled ? h('div', { class: 'hint small warn-text' }, t('actions.connectorOff', { name: c.name })) : null,
     a.default.params ? h('div', { class: 'hint small' }, t('editor.connectorParamsHint')) : null);
 }
+// One of the PC's own targets, as set: what it does and "Change"; a program or an output is this
+// PC's, picked again on another
+function systemChip(a) {
+  return h('div', { class: 'ed-prop' },
+    h('div', { class: 'ed-keyrow' },
+      h('span', { class: 'key text' }, builtinDoes(a.default)),
+      h('button', { class: 'btn small', onclick: () => openPicker(a, 'system') }, t('actions.change'))),
+    a.default.app || a.default.device ? h('div', { class: 'hint small' }, t('editor.systemHereHint')) : null);
+}
+// The programs with sound and the outputs the PC has now, for the "System" picker
+async function loadSystemLists(picker) {
+  const p = picker && picker.sys;
+  if (!p) return;
+  p.apps = null; p.outputs = null;
+  renderProps();
+  const [apps, outputs] = await Promise.all([api.audioApps().catch(() => []), api.audioOutputs().catch(() => [])]);
+  if (S.picker !== picker) return;
+  p.apps = Array.isArray(apps) ? apps : [];
+  p.outputs = Array.isArray(outputs) ? outputs : [];
+  renderProps();
+}
+// A button set to mute the microphone or switch the output lights up while that holds, unless it
+// already follows something
+function lightByDefault(a, d) {
+  if (!STATEFUL.includes(d.builtin) || a.kind === 'value') return;
+  for (const b of allButtons()) if ((b.type === 'press' || b.type === 'toggle') && (b.action === a.id || (b.actions && b.actions[0] === a.id)) && !b.state) b.state = { action: true };
+}
+
 // A button that sets a value a connector also publishes (a scene) lights up while it's that one,
 // unless it already follows something
 function followByDefault(a, d) {
@@ -1127,8 +1179,8 @@ function followByDefault(a, d) {
 // or a connector's action opens its picker (a macro starting from its keys) and changes it only
 // when used there.
 function setKind(a, kind) {
-  if (kind === kindOf(a) && kind !== 'macro') { if (kind === 'open' || kind === 'sound' || kind === 'connector') openPicker(a, kind); return; }
-  if (kind === 'macro' || kind === 'connector') { openPicker(a, kind); return; }
+  if (kind === kindOf(a) && kind !== 'macro') { if (kind === 'open' || kind === 'sound' || kind === 'connector' || kind === 'system') openPicker(a, kind); return; }
+  if (kind === 'macro' || kind === 'connector' || kind === 'system') { openPicker(a, kind); return; }
   S.picker = null;
   stopCaptureIfMacro();
   if (kind === 'keys') {
@@ -1157,6 +1209,7 @@ function pickerFor(a, kind) {
     const first = S.connectors.find((c) => c.manifest.actions.some((ca) => P.connectorServes(want, ca)));
     return { action: a.id, kind, conn: { connector: d ? d.connector : first && first.id, act: d ? d.action : null, params: d && d.params ? { ...d.params } : {}, value: d ? d.value : undefined, lists: null } };
   }
+  if (kind === 'system') return { action: a.id, kind, sys: { apps: null, outputs: null } };
   return { action: a.id, kind };
 }
 function openPicker(a, kind) {
@@ -1165,6 +1218,7 @@ function openPicker(a, kind) {
   renderProps();
   if (kind === 'open') loadApps(S.picker);
   if (kind === 'connector') loadConnectorState(S.picker);
+  if (kind === 'system') loadSystemLists(S.picker);
 }
 // What the picker's connector publishes now: its lists for params and values
 async function loadConnectorState(picker) {
@@ -1195,7 +1249,7 @@ async function loadSounds() {
 }
 
 // What the user chose on this PC for an action, short
-const customLabel = (v) => (v.keys !== undefined ? K.label(v.keys, init.platform) : v.open ? '↗ ' + v.open : v.http ? '⇄ ' + v.http : v.sound ? '♪ ' + (soundName(v.sound) || '') : v.builtin ? t('builtin.' + v.builtin)
+const customLabel = (v) => (v.keys !== undefined ? K.label(v.keys, init.platform) : v.open ? '↗ ' + v.open : v.http ? '⇄ ' + v.http : v.sound ? '♪ ' + (soundName(v.sound) || '') : v.builtin ? t('builtin.' + v.builtin, { name: v.name || (v.app || v.device || {}).name })
   : v.connector ? `${v.connector.name}: ${v.connector.action}` : v.none ? '' : 'Macro');
 
 function resize(b, w, h2) {

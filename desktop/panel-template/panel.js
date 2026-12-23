@@ -18,6 +18,9 @@
 // button with "state" lights up while that state is true or equals its "is". A toggle that follows a
 // state shows the look of the state it's in and runs the action that changes it; while the state is
 // unknown (the connector isn't connected) it works on its own, as any toggle.
+// Action states (0.8.2): "state": { "action": true } lights a press or toggle button while its action
+// (a toggle's first) is on, as the PC tells it (the microphone muted, an output in use), and a slider
+// whose action has a value (a program's volume) follows it.
 (() => {
   const FONTS = { mono: 'var(--ls-mono)', serif: 'Georgia, Cambria, "Times New Roman", serif' };
   const SCALE = { s: '0.85', l: '1.2' };
@@ -122,8 +125,14 @@
   }
   const fillLive = (text, d) => text.replace(LIVE_TEXT, (_, token) => liveValue(token, d || {}))
     .replace(CONNECTOR_TEXT, (_, id, key) => connectorValue(stateOf(d, id, key)));
-  // Whether a button's "state" holds now: true, false, or null while unknown
-  function lit(state, d) {
+  // Whether a button's "state" holds now: true, false, or null while unknown. `b`: the button, for
+  // a state that follows its own action
+  function lit(state, d, b) {
+    if (state.action) {
+      const id = b && (b.action || (b.actions && b.actions[0]));
+      const st = id && own(d?.actions, id) ? d.actions[id] : undefined;
+      return st && typeof st.on === 'boolean' ? st.on : null;
+    }
     const v = stateOf(d, state.connector, state.key);
     if (v === undefined || v === null) return null;
     return state.is === undefined ? v === true : v === state.is;
@@ -441,7 +450,7 @@
 
     // A slider's range: the action's own (0–100 unless it says otherwise). While the finger is on it,
     // and a moment after, the live volume doesn't move it (the PC answers a little later).
-    const sliders = new Set(); // [input, action] of the sliders on screen that follow the volume
+    const sliders = new Set(); // [input, action] of the sliders on screen, which may follow a value
     let draggedAt = 0;
     const DRAG_QUIET_MS = 800;
     function slider(el, b, look) {
@@ -461,12 +470,15 @@
         input.addEventListener('pointerdown', busy);
         for (const type of ['pointerup', 'pointercancel', 'change']) input.addEventListener(type, free);
         input.addEventListener('input', () => { if (draggedAt !== Infinity) draggedAt = Date.now(); });
-        if (a.default?.builtin === 'volume') sliders.add([input, a]);
+        sliders.add([input, a]);
       } else { input.tabIndex = -1; input.style.pointerEvents = 'none'; } // the editor's preview: a click selects the button
       el.append(input);
     }
-    // Where a slider that follows the volume stands now, in its own range (null: not known)
+    // Where a slider stands now, in its own range (null: not known): its action's own value when the
+    // PC sends one (0.8.2, already on that range), else the master volume for one that sets it
     function slideValue(a) {
+      const own = a.id && live?.actions?.[a.id];
+      if (own && typeof own.value === 'number') return own.value;
       const level = a.default?.builtin === 'volume' ? live?.volume?.level : null;
       if (typeof level !== 'number') return null;
       const min = a.min ?? 0;
@@ -483,7 +495,7 @@
 
     // A toggle's state: what it follows, once known, else its own
     const isOn = (b) => {
-      const l = b.state && window.Shard ? lit(b.state, live) : null;
+      const l = b.state && window.Shard ? lit(b.state, live, b) : null;
       return l === null ? !!saved.toggles[b.id] : l;
     };
     function button(b) {
@@ -536,7 +548,7 @@
       // Following a connector's state: lit while it holds (a toggle by its look, above), and drawn
       // again when it changes
       if (b.state) {
-        const now = window.Shard ? lit(b.state, live) : null;
+        const now = window.Shard ? lit(b.state, live, b) : null;
         followers.set(el, [b, now]);
         if (b.type === 'press') {
           el.classList.toggle('lsp-lit', now === true);
@@ -550,7 +562,7 @@
           const now = isOn(b);
           if (window.Shard) Shard.action(b.actions[now ? 1 : 0], b.tapSound ? { tapSound: b.tapSound } : undefined);
           // A toggle that follows a known state changes when the state does
-          if (b.state && window.Shard && lit(b.state, live) !== null) return;
+          if (b.state && window.Shard && lit(b.state, live, b) !== null) return;
           if (now) delete saved.toggles[b.id]; else saved.toggles[b.id] = 1;
           remember();
           followers.delete(el);
@@ -576,7 +588,7 @@
     const followers = new Map();
     function follow() {
       for (const [el, [b, was]] of [...followers]) {
-        if (lit(b.state, live) === was || !el.isConnected) continue;
+        if (lit(b.state, live, b) === was || !el.isConnected) continue;
         followers.delete(el);
         el.replaceWith(button(b));
       }

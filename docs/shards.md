@@ -210,6 +210,7 @@ the user decides on the PC which key it presses.
   { "id": "music", "label": "Music player", "kind": "open" },
   { "id": "horn", "label": "Air horn", "kind": "sound" },
   { "id": "vol", "label": "Volume", "kind": "value", "default": { "builtin": "volume" } },
+  { "id": "mic", "label": "Mute microphone", "default": { "builtin": "mic-mute" } },
   { "id": "sign", "label": "Signature",
     "default": { "macro": [ { "keys": "ctrl+end" }, { "wait": 100 }, { "text": "Regards, Ana" } ] } }
 ]
@@ -269,6 +270,18 @@ Shard.set('vol', 40);                 // a value action (since 0.7.2)
   (`{ builtin: 'volume' }`); to show the volume as it changes, ask for `volume` in
   `permissions.state`. Older versions reject a manifest with a `value` action: set `minAppVersion`
   to `"0.7.2"`.
+- **The PC's audio** (LibreShard 0.8.2). In the Actions window, **System…** sends an action to the
+  PC's sound instead of a key: a `value` action can set one program's volume (Spotify, a game,
+  Discord) besides the master volume, and any other action can mute or unmute the microphone or
+  switch the sound to another output (headphones, speakers). Programs and outputs belong to each
+  PC, so the user picks them there; the only one a manifest can set as a `default` is
+  `{ "builtin": "mic-mute" }`, which the review shows like a key. The PC runs each of these at most
+  every 300 ms, and not while LibreShard is paused. The tablet learns the target and its name
+  (`{ builtin: 'audio-output', name: 'Headphones' }`), never the device's id. Without asking for
+  any permission, the shard also learns the state of these actions: `Shard.onState` gives
+  `v.actions` with `{ on }` for the microphone (muted) and an output (in use), and `{ value }`
+  for a program's volume on the action's range (`null` while that program plays nothing). Set
+  `minAppVersion` to `"0.8.2"` when you use them.
 - **Defaults need approval** like `permissions.keys`: the install review lists every action with the
   key it would press or the steps of its macro, and a new version that changes a default asks again.
   What the user picks in the Actions window (keys, a macro of their own, something to open or a sound) needs no approval.
@@ -374,6 +387,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 | `media` | `{ title, artist, album, status, cover }`, or `null` when nothing plays | `status` is `playing`, `paused` or `stopped`. `cover` is an address for an `<img>` (or `null`): set it as `src` as it comes. On Windows, the media session the volume flyout shows; on Linux, the MPRIS players (a cover only when the player gives a local file). |
 | `system` | `{ cpu, ram }` | Percent in use. |
 | `app` | `{ name }`, or `null` when unknown | The name of the program in front. Never a window title. |
+| `actions` | `{ id: { on } \| { value } }` | 0.8.2, with no permission: the state of each of the shard's actions bound to the microphone, an output or a program's volume (see "Actions"). |
 
 - Each kind is in the values only if the user approved it. A kind can be `null` while the PC can't
   tell (no sound device, a desktop without the tools).

@@ -17,4 +17,6 @@ contextBridge.exposeInMainWorld('libreshardEditor', {
   addSounds: invoke('editor:sound-add'),
   playSound: invoke('editor:sound-play'),
   connectorState: invoke('editor:connector-state'),
+  audioApps: invoke('editor:audio-apps'),
+  audioOutputs: invoke('editor:audio-outputs'),
 });

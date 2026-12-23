@@ -12,7 +12,7 @@ const { ShardStore } = require('./shard-store');
 const moved = require('./moved');
 const { classifyKeys, validateManifest, httpsUrl, TAGS, MAX_TAGS, cleanTags } = require('./manifest');
 const Keycodes = require('./desktop/keycodes');
-const { validatePanel, imagesOf, importedImages, imageFile, buildShard, isOwnPanel, copyOfPanel, LIMITS: PANEL_LIMITS } = require('./panel-format');
+const { validatePanel, imagesOf, importedImages, imageFile, buildShard, isOwnPanel, copyOfPanel, pickedHere, LIMITS: PANEL_LIMITS } = require('./panel-format');
 const zip = require('./zip');
 const download = require('./download');
 const links = require('./links');
@@ -25,12 +25,13 @@ const elevation = require('./focus/elevation');
 const { appLabel, isSelfApp } = require('./focus/apps');
 const i18n = require('./i18n');
 const { labelFor } = require('./shard-settings');
-const { conflicts: actionConflicts, bindingKeys, bindingTypes, currentSystem, cleanBinding, cleanHttp, connectorFits } = require('./actions');
+const { conflicts: actionConflicts, bindingKeys, bindingTypes, currentSystem, cleanBinding, cleanHttp, connectorFits, fitsKind } = require('./actions');
 const { sendWebRequest, WebSecrets, secretRefs } = require('./http-action');
 const { listApps, openTarget } = require('./open-targets');
 const { SoundLibrary, checkFile: checkSoundFile, cleanName: cleanSoundName, LIMITS: SOUND_LIMITS } = require('./sounds');
 const { createSoundHost } = require('./sound-host');
 const { createLiveData, defaultSources } = require('./live');
+const { createAudio, createActionStates } = require('./live/audio');
 const { NAMES: TAP_SOUNDS } = require('./viewer/tap-sounds');
 const { spawn } = require('child_process');
 const { createHotkeys } = require('./hotkeys');
@@ -389,8 +390,18 @@ async function start() {
   // Live data for shards (permissions.state), read only while a tablet's shard watches it
   const liveSources = defaultSources({ focus });
   const liveData = createLiveData({ sources: liveSources, log });
-  // The PC's own targets for value actions: the master volume, set through the same source that reads it
-  const valueTargets = liveSources.volume && liveSources.volume.set ? { volume: (level) => liveSources.volume.set(level) } : {};
+  // The PC's own audio targets (0.8.2): a program's volume, the default output and the microphone,
+  // with the state of the actions bound to them, read only while a tablet's shard has one open
+  let audio = null;
+  try { audio = createAudio(); } catch (e) { log.warn('audio-unavailable', { error: e }); }
+  const actionStates = createActionStates({ audio, log });
+  // The PC's own targets for value actions: the master volume, set through the same source that
+  // reads it, and a program's volume
+  const valueTargets = {
+    ...(liveSources.volume && liveSources.volume.set ? { volume: (level) => liveSources.volume.set(level) } : {}),
+    ...(audio ? { 'app-volume': (level, b) => audio.setAppVolume(b.app.exe, level) } : {}),
+  };
+  const triggerTargets = audio ? { 'audio-output': (b) => audio.setOutput(b.device.id), 'mic-mute': () => audio.toggleMic() } : {};
   if (cfg.pcId === null) {
     cfg.pcId = crypto.randomBytes(16).toString('hex');
     saveConfig(cfg);
@@ -454,6 +465,8 @@ async function start() {
       liveData,
       connectors: connectorHub,
       targets: valueTargets,
+      triggers: triggerTargets,
+      actionStates,
       isOverSelf: pointerOverSelf,
       log,
     });
@@ -1161,6 +1174,8 @@ async function start() {
       return {
         shard: here(sid)?.manifest.name || sid, action: label ? labelFor(label, locale) : action,
         keys: b.keys || null, macro: b.macro || null, open: b.open || null, sound: b.sound || null, builtin: b.builtin || null,
+        // A program's or an output's name, for the PC's own targets that name one
+        builtinName: (b.app || b.device) ? (b.app || b.device).name : null,
         // A web request by its name, method and address; secret headers are never in a backup
         http: b.http ? { name: b.http.name, method: b.http.method, url: b.http.url, secrets: b.http.headers.filter((h) => h.secret).length } : null,
         connector: b.connector ? connectorLabel(b) : null,
@@ -1329,6 +1344,9 @@ async function start() {
     return { ok: true, open: { kind, target, name: kind === 'app' ? base.replace(/\.(exe|lnk|url)$/i, '') : base } };
   };
   handle('open:apps', openApps);
+  // The PC's audio, for its own targets in the Actions window: programs with sound now, and outputs
+  handle('audio:apps', async () => (audio ? audio.apps() : []));
+  handle('audio:outputs', async () => (audio ? audio.outputs() : []));
   handle('open:pick', (kind) => openPick(win, kind));
   /* ---------- Sounds ---------- */
 
@@ -1909,6 +1927,8 @@ async function start() {
   // What an action opens or plays is picked in the editor as in the Actions window, and saved with
   // the panel (to action-bindings.json, never to panel.json)
   editorHandle('editor:open-apps', openApps);
+  editorHandle('editor:audio-apps', async () => (audio ? audio.apps() : []));
+  editorHandle('editor:audio-outputs', async () => (audio ? audio.outputs() : []));
   editorHandle('editor:open-pick', (kind) => openPick(editor, kind));
   editorHandle('editor:sounds', () => ({ ok: true, list: sounds.list().map((s) => ({ id: s.id, name: s.name, duration: s.duration })) }));
   editorHandle('editor:sound-add', () => addSoundsFromDialog(editor));
@@ -1949,20 +1969,23 @@ async function start() {
         key: (combo) => Keycodes.label(combo, process.platform), macro: 'Macro', open: t('editor.kind.open'), sound: t('editor.kind.sound'), value: t('editor.type.slider'),
         long: (label) => t('editor.nameLong', { label }), double: (label) => t('editor.nameDouble', { label }),
         connector: (d) => { const l = connectorLabel(d); return `${l.name}: ${l.action}` + (d.value !== undefined ? ' · ' + d.value : ''); },
+        builtin: (d) => t('builtin.' + d.builtin, { name: (d.app || d.device || {}).name }),
       },
     });
     const checked = validateManifest(built.manifest, { appVersion: app.getVersion() });
     if (!checked.ok) throw new Error(checked.errors.join('\n'));
-    // A connector action with what it needs (params) was picked here, on the PC: it becomes this
-    // PC's binding when it's new or changed since the last save, or the action has none (a choice
-    // made later in the Actions window stays). The manifest has it without a default.
+    // A connector action with what it needs (params), a program's volume or an output (0.8.2) was
+    // picked here, on the PC: it becomes this PC's binding when it's new or changed since the last
+    // save, or the action has none (a choice made later in the Actions window stays). The manifest
+    // has it without a default.
     const prevDefaults = new Map(((editing.id && editing.panel && editing.panel.actions) || []).map((a) => [a.id, JSON.stringify(a.default ?? null)]));
     const picked = [];
     for (const a of r.panel.actions) {
-      if (!a.default?.params) continue;
+      if (!pickedHere(a.default)) continue;
       const binding = cleanBinding(a.default);
-      const ca = connectorStore.get(binding.connector)?.manifest.actions.find((x) => x.id === binding.action);
       const own = checked.manifest.actions.find((x) => x.id === a.id);
+      if (!binding || !fitsKind(own.kind, binding, own.options)) throw new Error(t('editor.connectorInvalid', { name: a.label || a.id }));
+      const ca = binding.connector && connectorStore.get(binding.connector)?.manifest.actions.find((x) => x.id === binding.action);
       if (ca && !connectorFits(own, binding, ca)) throw new Error(t('editor.connectorInvalid', { name: a.label || a.id }));
       picked.push({ id: a.id, binding, fresh: prevDefaults.get(a.id) !== JSON.stringify(a.default) });
     }
