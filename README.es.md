@@ -22,7 +22,7 @@ en tu red local, y los paneles (**shards**) son HTML, CSS y JavaScript que cualq
 y compartir.
 
 <p align="center">
-  <img src="docs/images/tablet-shard.png" alt="Un shard abierto en una tablet" width="720"><br>
+  <img src="docs/images/tablet-shard.png" alt="Stream Control en una tablet, con OBS conectado: grabando, en directo y la escena actual iluminada" width="720"><br>
   <img src="docs/images/desktop.png" alt="La ventana de LibreShard en la PC" width="420">
   <img src="docs/images/tablet-menu.png" alt="El menú de shards en la tablet" width="420">
 </p>
