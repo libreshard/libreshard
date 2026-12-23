@@ -22,7 +22,7 @@ network, and the panels (**shards**) are plain HTML, CSS and JavaScript that any
 share.
 
 <p align="center">
-  <img src="docs/images/tablet-shard.png" alt="A shard open on a tablet" width="720"><br>
+  <img src="docs/images/tablet-shard.png" alt="Stream Control on a tablet, with OBS connected: recording, streaming and the current scene lit" width="720"><br>
   <img src="docs/images/desktop.png" alt="The LibreShard window on the PC" width="420">
   <img src="docs/images/tablet-menu.png" alt="The shard menu on the tablet" width="420">
 </p>
