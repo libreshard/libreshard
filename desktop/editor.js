@@ -150,7 +150,7 @@ const kindOf = (a) => (a.kind === 'open' || a.kind === 'sound' || a.kind === 'va
 // One of the PC's own targets (0.8.2), short: "Mute the microphone", "Output: Headphones"
 const builtinDoes = (d) => t('builtin.' + d.builtin, { name: (d.app || d.device || {}).name });
 // The PC's own targets whose actions light a button by their state (actions.js STATEFUL_BUILTINS)
-const STATEFUL = ['app-volume', 'audio-output', 'mic-mute'];
+const STATEFUL = ['app-volume', 'audio-output', 'mic-mute', 'discord-mute', 'discord-deafen'];
 // A connector's action, short: "OBS Studio: Scene · Gaming", by the installed connector's names
 const connectorById = (id) => S.connectors.find((c) => c.id === id) || null;
 function connectorDoes(d) {

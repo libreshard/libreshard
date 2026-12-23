@@ -40,9 +40,11 @@
 // The PC's own targets (0.7.2, more in 0.8.2): { "builtin": "volume" } (the master volume) and
 // { "builtin": "app-volume", "app": { exe, name } } (a program's volume) take a value action;
 // { "builtin": "audio-output", "device": { id, name } } (makes that output the default) and
-// { "builtin": "mic-mute" } (mutes or unmutes the microphone) and { "builtin": "lock" } (locks the PC)
-// take a trigger. What names a program or a device is only picked on the PC, so a manifest's default
-// can only be "volume", "mic-mute" or "lock".
+// { "builtin": "mic-mute" } (mutes or unmutes the microphone), { "builtin": "lock" } (locks the PC),
+// { "builtin": "discord-mute" } and { "builtin": "discord-deafen" } (mute or deafen the user in
+// Discord, set up in the PC's settings: live/discord.js) take a trigger. What names a program or a
+// device is only picked on the PC, so a manifest's default can only be one that names nothing:
+// "volume", "mic-mute", "lock", "discord-mute" or "discord-deafen".
 //
 // MIDI (0.8.2): { "midi": { "type": "note" | "cc" | "program", "channel": 1–16, "number": 0–127,
 // "value"?: 0–127 } } sends a note (value: its velocity, 127 when left out), a control change (value:
@@ -76,10 +78,12 @@ const BUILTIN_TARGETS = {
   'audio-output': { kind: 'trigger', names: 'device' },
   'mic-mute': { kind: 'trigger' },
   lock: { kind: 'trigger' },
+  'discord-mute': { kind: 'trigger' },
+  'discord-deafen': { kind: 'trigger' },
 };
 const BUILTINS = Object.keys(BUILTIN_TARGETS);
 // Targets with a state the tablet gets for the action (0.8.2): on/off, or a value
-const STATEFUL_BUILTINS = ['app-volume', 'audio-output', 'mic-mute'];
+const STATEFUL_BUILTINS = ['app-volume', 'audio-output', 'mic-mute', 'discord-mute', 'discord-deafen'];
 // What a target names: a program's executable (a file name) and a device's id, with a name to show
 const BUILTIN_NAME = { exe: 260, id: 512, name: 100 };
 const VALUE_LIMIT = 1e6; // min and max of a value action stay within ±this
@@ -253,7 +257,7 @@ function validateActions(list) {
       const d = cleanConnector(raw.default);
       if (!d || d.params) { errors.push(`action "${raw.id}": a connector default is { "connector": "…", "action": "…", "value"?: … } (params are picked on the PC)`); continue; }
     }
-    // One of the PC's own triggers as the default (one that names nothing: mic-mute, lock)
+    // One of the PC's own triggers as the default (one that names nothing: mic-mute, lock, Discord's)
     const builtinDefault = kind === 'keys' && raw.default && typeof raw.default === 'object' && !Array.isArray(raw.default) && 'builtin' in raw.default;
     if (builtinDefault && !cleanBuiltinDefault(raw.default, 'trigger')) { errors.push(`action "${raw.id}": a builtin default is { "builtin": "${defaultBuiltins('trigger').join('" | "')}" }`); continue; }
     // A MIDI message as the default

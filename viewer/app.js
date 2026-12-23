@@ -156,7 +156,12 @@ function connect(mode) {
     if (m.type === 'error' && m.code === 'set-failed') showToast(m.reason === 'not-playing' && m.name ? t('viewer.appNotPlaying', { name: m.name }) : t('viewer.setFailed'));
     // One of the PC's own triggers (0.8.2): an output that isn't connected says which
     if (m.type === 'error' && m.code === 'midi-failed') showToast(t(m.reason === 'no-port' ? 'viewer.midiNoPort' : m.reason === 'unavailable' ? 'viewer.midiUnavailable' : 'viewer.midiFailed'));
-    if (m.type === 'error' && m.code === 'builtin-failed') showToast(m.builtin === 'lock' ? t('viewer.lockFailed') : m.reason === 'no-device' && m.name ? t('viewer.outputMissing', { name: m.name }) : t('viewer.builtinFailed'));
+    if (m.type === 'error' && m.code === 'builtin-failed') {
+      // Discord: not set up or authorized on the PC, not running, or it didn't answer
+      const discord = /^discord-/.test(m.builtin || '');
+      showToast(discord ? t(m.reason === 'not-set-up' || m.reason === 'unauthorized' ? 'viewer.discordSetUp' : m.reason === 'not-running' ? 'viewer.discordClosed' : 'viewer.discordFailed')
+        : m.builtin === 'lock' ? t('viewer.lockFailed') : m.reason === 'no-device' && m.name ? t('viewer.outputMissing', { name: m.name }) : t('viewer.builtinFailed'));
+    }
     if (m.type === 'error' && m.code === 'pointer-failed') showToast(t('viewer.pointerFailed'));
     if (m.type === 'error' && m.code === 'connector-missing') showToast(t('viewer.connectorMissing', { name: m.name || '?' }));
     if (m.type === 'error' && m.code === 'connector-failed') {
@@ -740,7 +745,7 @@ function onActions(id, actions) {
 // reading. It sends values only for the shard open here, only the kinds the user approved for it.
 const LIVE_ASKS_MAX = 20;
 // The PC's own targets whose actions have a state (actions.js STATEFUL_BUILTINS)
-const STATEFUL_BUILTINS = ['app-volume', 'audio-output', 'mic-mute'];
+const STATEFUL_BUILTINS = ['app-volume', 'audio-output', 'mic-mute', 'discord-mute', 'discord-deafen'];
 const freshLive = () => ({ shard: current, asked: false, watching: false, values: null, asks: [] });
 let live = freshLive();
 

@@ -47,7 +47,7 @@
 // (a slider) or { "builtin": "audio-output", "device": { id, name } } (a button); those that name a
 // program or a device stay in panel.json and become this PC's binding (the manifest has the action
 // without a default). A press or toggle button with "state": { "action": true } is lit while its
-// action is on (the microphone muted, the output in use). An action may also send MIDI,
+// action is on (the microphone muted, the output in use, muted or deafened in Discord). An action may also send MIDI,
 // { "midi": { type, channel, number, value? } } (actions.js), to the PC's port. Such panels need
 // LibreShard 0.8.2.
 //

@@ -87,7 +87,7 @@ These are documented on purpose. Keep them in mind:
 LibreShard sends no data about you anywhere. There's no telemetry, no account and no cloud service:
 the app talks to the devices you pair on your own network, and shards can't reach the network.
 
-It connects outside your network in three cases, plus the connectors you install and the web requests you set up.
+It connects outside your network in three cases, plus the connectors you install, the web requests you set up and Discord if you set it up.
 
 The **check for new versions**: once a day, and when
 you press "Check now", it asks GitHub's API (`api.github.com`) which LibreShard release is the
@@ -123,6 +123,15 @@ OBS's WebSocket server: `127.0.0.1:4455`, or the address and port you set.
 **Web request actions** (0.8) send the request you typed in a shard's Actions window, to the address
 you typed, when you tap its button or press **Try**: nothing else, and nothing about you beyond what
 you wrote in it (plus a generic `LibreShard` User-Agent). The log keeps only the server's name.
+
+**Discord** (0.8.2), only if you set it up in Settings → Discord with an application of your own
+([how](docs/discord.md)): LibreShard talks to the Discord app on your PC through its local pipe,
+and connects to `discord.com` only to get its access once you authorize it in Discord and to renew
+that access every few days. Those requests carry your application's ID and secret, with the same
+generic User-Agent, and nothing about you, your devices or your shards. The secret and the access
+are stored encrypted like connectors' secrets, and never go to tablets, shards, logs or backups.
+Discord tells LibreShard which account is signed in, as it does to any program that connects;
+LibreShard doesn't keep or log it. **Forget** in Settings removes it all.
 
 To help with bug reports, the app keeps a log on your PC (`logs/libreshard.log` in its data folder).
 It never leaves the PC unless you copy it into a report yourself, and it holds no keys typed, window

@@ -37,6 +37,19 @@ All notable changes to LibreShard are listed here. The format follows
 - A shard can bring MIDI as its default (a shard for a DAW), which the review shows like a key:
   `{ "midi": { "type": "note", "channel": 10, "number": 36 } }`. Needs LibreShard 0.8.2.
 
+### Discord
+
+- **Mute and deafen in Discord.** **System…** can make a button mute or deafen you in Discord,
+  and the button lights up while you are, even when you change it in Discord itself.
+- Discord only allows this to an application of your own: Settings → Discord has a link to a
+  step-by-step guide to make one in Discord's Developer Portal, which takes a few minutes, once.
+  Paste its ID and secret, press **Authorize** and accept in Discord. LibreShard renews its access
+  by itself and connects again whenever Discord opens.
+- The secret and the access stay encrypted on the PC. LibreShard only connects to `discord.com`
+  to get and renew that access.
+- A shard can bring them as defaults: `{ "builtin": "discord-mute" }` and
+  `{ "builtin": "discord-deafen" }`, with their state in `v.actions`. Needs LibreShard 0.8.2.
+
 ### Lock and GPU
 
 - **Lock the PC.** **System…** can also make a button lock the PC (Windows, and Linux with
