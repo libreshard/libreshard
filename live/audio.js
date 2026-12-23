@@ -4,7 +4,9 @@
 // - createActionStates({ audio }): what the tablet gets for an action bound to one of these targets,
 //   read from audio.snapshot() only while some open shard has one: mic-mute is on while the
 //   microphone is muted, audio-output while its device is the default output, and app-volume has
-//   the program's volume on the action's range (null while it plays nothing).
+//   the program's volume on the action's range (null while it plays nothing). Discord's buttons
+//   (live/discord.js) come from its own notices: discord-mute is on while muted or deafened (Discord
+//   then reports mute: false), discord-deafen while deafened.
 const { nullLog, once } = require('../log');
 
 const EVERY_MS = 500;
@@ -24,11 +26,14 @@ function onRange(action, level) {
   return Math.min(max, Number((min + steps * step).toPrecision(12)));
 }
 
-// The state of one resolved action ({ kind, min, max, step, binding }) from a snapshot: { on },
-// { value }, or undefined for an action without one. null values: not known (no microphone…).
-function stateOf(action, snap) {
+// The state of one resolved action ({ kind, min, max, step, binding }) from a snapshot and Discord's
+// voice ({ mute, deaf } or null): { on }, { value }, or undefined for an action without one. null
+// values: not known (no microphone, Discord not connected…).
+function stateOf(action, snap, voice = null) {
   const b = action && action.binding;
   if (!b || !b.builtin) return undefined;
+  if (b.builtin === 'discord-mute') return { on: voice ? voice.mute || voice.deaf : null };
+  if (b.builtin === 'discord-deafen') return { on: voice ? voice.deaf : null };
   if (b.builtin === 'mic-mute') return { on: snap && snap.mic ? snap.mic.muted === true : null };
   if (b.builtin === 'audio-output') return { on: snap ? snap.output === b.device.id : null };
   if (b.builtin === 'app-volume') {
@@ -39,10 +44,19 @@ function stateOf(action, snap) {
 }
 
 // - audio: createAudio()'s module, or null (every state then reads null)
+// - discord: live/discord.js createDiscord(), or null: { voice(), onChange(cb) → stop }
 // - every: how often it's read while watched (ms)
-function createActionStates({ audio, every = EVERY_MS, log = nullLog } = {}) {
+function createActionStates({ audio, discord = null, every = EVERY_MS, log = nullLog } = {}) {
   const warnOnce = once(log);
   const subs = new Set();
+  // Discord tells when its voice changes: watchers hear it at once, without polling
+  let lastVoice = JSON.stringify(discord ? discord.voice() : null);
+  const stopDiscord = discord ? discord.onChange(() => {
+    const v = JSON.stringify(discord.voice());
+    if (v === lastVoice) return;
+    lastVoice = v;
+    if (read) for (const cb of [...subs]) cb();
+  }) : null;
   let snap = null;
   let read = false; // a first snapshot came (or failed)
   let timer = null;
@@ -85,7 +99,7 @@ function createActionStates({ audio, every = EVERY_MS, log = nullLog } = {}) {
     of(actions) {
       const out = {};
       for (const a of actions) {
-        const st = stateOf(a, snap);
+        const st = stateOf(a, snap, discord ? discord.voice() : null);
         if (st !== undefined) out[a.id] = st;
       }
       return out;
@@ -98,7 +112,7 @@ function createActionStates({ audio, every = EVERY_MS, log = nullLog } = {}) {
       timer = null;
       poll();
     },
-    close() { subs.clear(); stop(); },
+    close() { subs.clear(); stop(); if (stopDiscord) stopDiscord(); },
   };
 }
 

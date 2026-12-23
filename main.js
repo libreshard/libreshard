@@ -34,6 +34,7 @@ const { createLiveData, defaultSources } = require('./live');
 const { createAudio, createActionStates } = require('./live/audio');
 const { createLock } = require('./live/lock');
 const { createSystemMidi } = require('./live/midi');
+const { createDiscord, createDiscordStore } = require('./live/discord');
 const { NAMES: TAP_SOUNDS } = require('./viewer/tap-sounds');
 const { spawn } = require('child_process');
 const { createHotkeys } = require('./hotkeys');
@@ -77,6 +78,8 @@ const LINKS = {
   donate: 'https://libreshard.com/support/',
   // A correction to a translation: the issue form for it
   translation: 'https://github.com/libreshard/libreshard/issues/new?template=translation.yml',
+  // Settings → Discord: making the application in Discord's developer portal, step by step
+  discordGuide: 'https://github.com/libreshard/libreshard/blob/main/docs/discord.md',
 };
 // Links whose page the website also has in Spanish (under /es/)
 const LOCALIZED_LINKS = new Set(['aiGuide', 'donate']);
@@ -404,7 +407,11 @@ async function start() {
   };
   let audio = null;
   try { audio = createAudio(); } catch (e) { log.warn('audio-unavailable', { error: e }); }
-  const actionStates = createActionStates({ audio, log });
+  // Discord (0.8.2): mute and deafen through the user's own application (live/discord.js); connects
+  // only once it's set up in Settings → Discord
+  const discord = createDiscord({ store: createDiscordStore({ file: dataFile('discord.json'), secrets: connectorSecrets(encryption) }), log });
+  discord.start();
+  const actionStates = createActionStates({ audio, discord, log });
   // The PC's own targets for value actions: the master volume, set through the same source that
   // reads it, and a program's volume
   const valueTargets = {
@@ -416,6 +423,8 @@ async function start() {
   const triggerTargets = {
     ...(audio ? { 'audio-output': (b) => audio.setOutput(b.device.id), 'mic-mute': () => audio.toggleMic() } : {}),
     ...(lock ? { lock: () => lock.lock() } : {}),
+    'discord-mute': () => discord.toggle('mute'),
+    'discord-deafen': () => discord.toggle('deaf'),
     midi: (b, phase) => midi.play(b, phase),
   };
   valueTargets.midi = (level, b) => midi.set(b, level);
@@ -631,6 +640,8 @@ async function start() {
       })),
       connectorsRejected: connectorStore.rejected.map((r) => ({ folder: r.folder, root: r.root, errors: r.errors })),
       secretsPlain,
+      // Discord: its id and how the connection is, never the secret or tokens
+      discord: discord.info(),
     };
   }
 
@@ -651,6 +662,7 @@ async function start() {
   prepareMidi();
   sounds.on('change', push);
   devices.on('change', push);
+  discord.onChange(push);
   pairing.on('change', push);
   // Connectors follow the store: installed, removed, turned on or off, or new settings (they start
   // again with them)
@@ -1373,6 +1385,10 @@ async function start() {
     return { choosesPort: true, ok: true, ports: await midi.ports(), port: cfg.midiPort };
   };
   handle('midi:ports', midiPorts);
+  // Settings → Discord: the application's id and secret, authorizing it, forgetting it
+  handle('discord:set-app', (clientId, secret) => discord.setApp(clientId, secret));
+  handle('discord:authorize', () => discord.authorize());
+  handle('discord:forget', () => { discord.forget(); return { ok: true }; });
   handle('audio:apps', async () => (audio ? audio.apps() : []));
   handle('audio:outputs', async () => (audio ? audio.outputs() : []));
   handle('open:pick', (kind) => openPick(win, kind));

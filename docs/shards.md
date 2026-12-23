@@ -274,13 +274,17 @@ Shard.set('vol', 40);                 // a value action (since 0.7.2)
 - **The PC's audio** (LibreShard 0.8.2). In the Actions window, **System…** sends an action to the
   PC's sound instead of a key: a `value` action can set one program's volume (Spotify, a game,
   Discord) besides the master volume, and any other action can mute or unmute the microphone or
-  switch the sound to another output (headphones, speakers), or lock the PC. Programs and outputs belong to each
-  PC, so the user picks them there; the only ones a manifest can set as a `default` are
-  `{ "builtin": "mic-mute" }` and `{ "builtin": "lock" }`, which the review shows like a key. The PC runs each of these at most
+  switch the sound to another output (headphones, speakers), lock the PC, or mute or deafen the
+  user in Discord (once Discord is set up in the PC's settings: [how](discord.md)). Programs and
+  outputs belong to each PC, so the user picks them there; the only ones a manifest can set as a
+  `default` are `{ "builtin": "mic-mute" }`, `{ "builtin": "lock" }`,
+  `{ "builtin": "discord-mute" }` and `{ "builtin": "discord-deafen" }`, which the review shows
+  like a key. The PC runs each of these at most
   every 300 ms, and not while LibreShard is paused. The tablet learns the target and its name
   (`{ builtin: 'audio-output', name: 'Headphones' }`), never the device's id. Without asking for
   any permission, the shard also learns the state of these actions: `Shard.onState` gives
-  `v.actions` with `{ on }` for the microphone (muted) and an output (in use), and `{ value }`
+  `v.actions` with `{ on }` for the microphone (muted), an output (in use) and Discord (muted or
+  deafened; `null` while Discord isn't connected), and `{ value }`
   for a program's volume on the action's range (`null` while that program plays nothing). Set
   `minAppVersion` to `"0.8.2"` when you use them.
 - **MIDI** (LibreShard 0.8.2). An action can send MIDI to a music program, lighting or video

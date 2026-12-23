@@ -1637,6 +1637,7 @@ function renderSettings() {
     renderTapSound(),
     renderSounds(),
     renderMidi(),
+    renderDiscord(),
     h('h2', null, t('settings.folders')),
     h('div', { class: 'row' },
       h('button', { class: 'btn small', onclick: () => api.openPath('shards') }, t('shards.openShardsFolder')),
@@ -1743,6 +1744,74 @@ function renderMidi() {
       h('div', { class: 'grow' }, h('label', { for: 'set-midiPort' }, t('midi.port')), h('div', { class: 'hint small' }, midiInfo ? t('midi.portHint') : t('system.loading'))),
       select,
       h('button', { class: 'btn small', onclick: () => { midiInfo = null; renderSettings(); } }, t('system.refresh'))),
+  ];
+}
+
+/* ---------- Discord ---------- */
+
+// What is being typed (kept across redraws until saved) and the last answer to show
+const discordForm = { id: '', secret: '', note: '', bad: false };
+async function discordSave() {
+  const r = await api.discordSetApp(discordForm.id, discordForm.secret).catch(() => null);
+  if (r && r.ok) {
+    discordForm.id = '';
+    discordForm.secret = '';
+    discordForm.note = '';
+  } else {
+    discordForm.note = t('discord.invalid');
+    discordForm.bad = true;
+  }
+  renderSettings();
+}
+async function discordAuthorize() {
+  discordForm.note = '';
+  const r = await api.discordAuthorize().catch(() => null);
+  discordForm.note = r && r.ok ? '' : t('discord.result.' + ((r && r.reason) || 'failed'));
+  discordForm.bad = !(r && r.ok);
+  if (tab === 'settings') renderSettings();
+}
+async function discordForget() {
+  discordForm.note = '';
+  await call(api.discordForget);
+}
+
+// Ajustes → Discord (0.8.2): the user's own application (its id and secret), authorizing it once,
+// and how the connection is. The secret is never shown again: only that one is set.
+function renderDiscord() {
+  const d = state.discord || { setUp: false, status: 'not-set-up' };
+  const head = [
+    h('h2', null, t('discord.title')),
+    h('p', { class: 'hint small' }, t('discord.hint'), ' ',
+      h('button', { class: 'btn small', onclick: () => call(api.openLink, 'discordGuide') }, t('discord.guide'))),
+  ];
+  const note = discordForm.note ? h('div', { class: 'hint small' + (discordForm.bad ? ' warn-text' : '') }, discordForm.note) : null;
+  if (!d.setUp) {
+    return [
+      ...head,
+      h('div', { class: 'setting' },
+        h('div', { class: 'grow' }, h('label', { for: 'set-discordId' }, t('discord.clientId')), h('div', { class: 'hint small' }, t('discord.clientIdHint'))),
+        h('input', { id: 'set-discordId', type: 'text', inputmode: 'numeric', autocomplete: 'off', spellcheck: 'false', maxlength: '25', value: discordForm.id,
+          oninput: (e) => { discordForm.id = e.target.value; } })),
+      h('div', { class: 'setting' },
+        h('div', { class: 'grow' }, h('label', { for: 'set-discordSecret' }, t('discord.secret')),
+          h('div', { class: 'hint small' }, t(state.secretsPlain ? 'discord.secretPlain' : 'discord.secretHint'))),
+        h('input', { id: 'set-discordSecret', type: 'password', autocomplete: 'off', spellcheck: 'false', maxlength: '200', value: discordForm.secret,
+          oninput: (e) => { discordForm.secret = e.target.value; } })),
+      note,
+      h('div', { class: 'row' },
+        h('button', { class: 'btn small primary', onclick: discordSave }, t('discord.save'))),
+    ];
+  }
+  const status = d.authorizing ? t('discord.authorizing') : t('discord.status.' + d.status);
+  return [
+    ...head,
+    h('div', { class: 'setting' },
+      h('div', { class: 'grow' },
+        h('div', null, t('discord.app', { id: d.clientId })),
+        h('div', { class: 'hint small' + (d.status === 'ready' || d.authorizing ? '' : ' warn-text') }, status)),
+      ['unauthorized', 'not-running', 'failed'].includes(d.status) ? h('button', { class: 'btn small primary', disabled: d.authorizing, onclick: discordAuthorize }, t('discord.authorize')) : null,
+      h('button', { class: 'btn small', disabled: d.authorizing, onclick: discordForget }, t('discord.forget'))),
+    note,
   ];
 }
 

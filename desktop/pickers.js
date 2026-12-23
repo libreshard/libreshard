@@ -218,8 +218,8 @@
   }
 
   // "System" (0.8.2): the PC's own targets. For a value action (a slider) the master volume and the
-  // volume of a program that has sound now; for a button, muting the microphone, locking the PC
-  // and making an output the default. `p` is the picker's state: { apps, outputs } (null while loading).
+  // volume of a program that has sound now; for a button, muting the microphone, locking the PC,
+  // muting or deafening in Discord (set up in Settings) and making an output the default. `p` is the picker's state: { apps, outputs } (null while loading).
   // opts: { action (the shard's: { kind, options }), current (its binding), load() (the lists
   // again), use(binding), cancel() }
   function systemPicker(ui, p, opts) {
@@ -243,7 +243,9 @@
       body = [
         h('div', { class: 'sound-list' },
           item(t('builtin.mic-mute'), cur.builtin === 'mic-mute', { builtin: 'mic-mute' }, t('system.micHint')),
-          item(t('builtin.lock'), cur.builtin === 'lock', { builtin: 'lock' }, t('system.lockHint'))),
+          item(t('builtin.lock'), cur.builtin === 'lock', { builtin: 'lock' }, t('system.lockHint')),
+          item(t('builtin.discord-mute'), cur.builtin === 'discord-mute', { builtin: 'discord-mute' }, t('system.discordHint')),
+          item(t('builtin.discord-deafen'), cur.builtin === 'discord-deafen', { builtin: 'discord-deafen' }, t('system.discordHint'))),
         h('div', { class: 'hint small' }, t('system.outputsHint')),
         loading(p.outputs),
         p.outputs && !p.outputs.length ? h('div', { class: 'hint small' }, t('system.noOutputs')) : null,
