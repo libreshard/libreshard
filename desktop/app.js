@@ -932,7 +932,7 @@ const soundOf = (id) => (state.sounds?.list || []).find((x) => x.id === id) || n
 const bindingLabel = (b) => (!b ? '' : b.keys !== undefined ? keyLabel(b.keys) : b.open ? t('open.chip', { name: b.open.name })
   : b.http ? t('http.chip', { name: b.http.name })
   : b.sound ? (soundOf(b.sound) ? t('sound.chip', { name: soundOf(b.sound).name }) : t('sound.missing'))
-    : b.builtin ? t('builtin.' + b.builtin) : b.connector ? connectorChip(b) : t('macro.chip', { count: b.macro.length }));
+    : b.builtin ? t('builtin.' + b.builtin, { name: (b.app || b.device || {}).name }) : b.connector ? connectorChip(b) : t('macro.chip', { count: b.macro.length }));
 // A connector binding: "OBS: Scene · Gaming", by the connector's name and its action's label
 const connectorOf = (id) => (state.connectors || []).find((c) => c.id === id) || null;
 const connectorActionOf = (b) => connectorOf(b.connector)?.manifest.actions.find((a) => a.id === b.action) || null;
@@ -963,10 +963,11 @@ const fold = P.fold;
 // published lists, null while loading) }
 // webPick: the "Web request" picker, { action, method, url, name, body, headers: [{ name, value,
 // secret, ref (a secret header kept on the PC: left empty, it stays as it is) }], trying, result }
+// sysPick: the "System" picker (0.8.2), { action, apps, outputs (null while loading) }
 let actionsView = null;
 
 function actionsEditor(shard) {
-  actionsView = { id: shard.id, query: '', filter: 'all', open: new Set(), closed: new Set(), capture: null, chooser: null, macro: null, opener: null, soundPick: null, connPick: null, webPick: null, taken: {} };
+  actionsView = { id: shard.id, query: '', filter: 'all', open: new Set(), closed: new Set(), capture: null, chooser: null, macro: null, opener: null, soundPick: null, connPick: null, webPick: null, sysPick: null, taken: {} };
   drawActions();
   checkTaken();
   $('modal').hidden = false;
@@ -989,6 +990,32 @@ async function checkTaken() {
   if (r && r.ok && actionsView === v) { v.taken = { ...v.taken, ...r.taken }; drawActions(); }
 }
 
+// The "System" picker: the PC's own targets, with the programs that have sound and the outputs now
+function openSystemPick(a) {
+  const v = actionsView;
+  v.sysPick = { action: a.id, apps: null, outputs: null };
+  v.chooser = null; v.macro = null; v.opener = null; v.soundPick = null; v.capture = null; v.connPick = null; v.webPick = null;
+  loadSystemLists();
+  drawActions();
+}
+function closeSystemPick() {
+  if (!actionsView) return;
+  actionsView.sysPick = null;
+  drawActions();
+}
+async function loadSystemLists() {
+  const v = actionsView;
+  const p = v && v.sysPick;
+  if (!p) return;
+  p.apps = null; p.outputs = null;
+  drawActions();
+  const [apps, outputs] = await Promise.all([call(api.audioApps), call(api.audioOutputs)]);
+  if (actionsView !== v || v.sysPick !== p) return;
+  p.apps = Array.isArray(apps) ? apps : [];
+  p.outputs = Array.isArray(outputs) ? outputs : [];
+  drawActions();
+}
+
 // The "Connector" picker starts from what the action goes to now, or the first connector that fits
 function openConnectorPick(a) {
   const v = actionsView;
@@ -998,7 +1025,7 @@ function openConnectorPick(a) {
     action: a.id, connector: b ? b.connector : first && first.id, act: b ? b.action : null,
     params: b && b.params ? { ...b.params } : {}, value: b ? b.value : undefined, lists: null,
   };
-  v.chooser = null; v.macro = null; v.opener = null; v.soundPick = null; v.capture = null; v.webPick = null;
+  v.chooser = null; v.macro = null; v.opener = null; v.soundPick = null; v.capture = null; v.webPick = null; v.sysPick = null;
   loadConnectorLists();
   drawActions();
 }
@@ -1054,6 +1081,7 @@ function drawActions() {
     const lostSound = !!(a.binding && a.binding.sound && !soundOf(a.binding.sound));
     const connecting = v.connPick && v.connPick.action === a.id;
     const requesting = v.webPick && v.webPick.action === a.id;
+    const sysPicking = v.sysPick && v.sysPick.action === a.id;
     // Bound to a connector that isn't installed or is off: it does nothing until it is
     const lostConnector = !!(a.binding && a.binding.connector && a.unavailable);
     const conflict = conflictOf(a);
@@ -1079,19 +1107,20 @@ function drawActions() {
         h('div', { class: 'action-buttons' },
         // A value action only goes to one of the PC's own targets: offered while it goes to none
         a.kind === 'value' ? [
-          a.options || (a.binding && a.binding.builtin === 'volume') ? null : h('button', { class: 'btn small', onclick: () => setActionKey(a.id, { builtin: 'volume' }) }, t('builtin.volume')),
+          a.options ? null : systemButton(a, sysPicking),
           connectorButton(a, connecting)] : [
         h('button', { class: 'btn small' + (capturing ? ' primary' : ''), onclick: () => (capturing ? stopActionCapture() : startActionCapture(a.id)) },
           capturing ? t('editor.capturing') : t('actions.change')),
-        h('button', { class: 'btn small' + (choosing ? ' on' : ''), onclick: () => { v.chooser = choosing ? null : a.id; v.macro = null; v.opener = null; v.soundPick = null; v.connPick = null; v.webPick = null; drawActions(); } }, t('editor.chooseKey')),
+        h('button', { class: 'btn small' + (choosing ? ' on' : ''), onclick: () => { v.chooser = choosing ? null : a.id; v.macro = null; v.opener = null; v.soundPick = null; v.connPick = null; v.webPick = null; v.sysPick = null; drawActions(); } }, t('editor.chooseKey')),
         h('button', { class: 'btn small' + (editing ? ' on' : ''), onclick: () => (editing ? closeMacro() : openMacro(a)) }, t('actions.macro')),
         h('button', { class: 'btn small' + (opening ? ' on' : ''), onclick: () => (opening ? closeOpener() : openOpener(a)) }, t('actions.open')),
         h('button', { class: 'btn small' + (picking ? ' on' : ''), onclick: () => {
           v.soundPick = picking ? null : a.id;
-          v.chooser = null; v.macro = null; v.opener = null; v.capture = null; v.connPick = null; v.webPick = null;
+          v.chooser = null; v.macro = null; v.opener = null; v.capture = null; v.connPick = null; v.webPick = null; v.sysPick = null;
           drawActions();
         } }, t('actions.sound')),
         h('button', { class: 'btn small' + (requesting ? ' on' : ''), onclick: () => (requesting ? closeWebPick() : openWebPick(a)) }, t('actions.http')),
+        systemButton(a, sysPicking),
         connectorButton(a, connecting)],
         // Without a default, removing it is going back to how the shard left it
         a.binding ? h('button', { class: 'btn small', onclick: () => setActionKey(a.id, a.default ? { none: true } : null) }, t('actions.clear')) : null,
@@ -1106,7 +1135,8 @@ function drawActions() {
       opening ? opener(a) : null,
       picking ? soundPicker(a) : null,
       connecting ? connectorPicker(a) : null,
-      requesting ? webPicker(a) : null);
+      requesting ? webPicker(a) : null,
+      sysPicking ? systemPicker(a) : null);
   }
 
   // "Web request": the method, the address, headers (a secret one is kept encrypted on the PC and
@@ -1142,6 +1172,20 @@ function drawActions() {
         h('button', { class: 'btn small', onclick: closeWebPick }, t('action.cancel')),
         h('button', { class: 'btn small', disabled: p.trying, onclick: () => tryWebPick(a) }, t('http.try')),
         h('button', { class: 'btn small primary', onclick: () => useWebPick(a) }, t('actions.use'))));
+  }
+
+  // "System": the PC's own targets (the volume, a program's volume, the microphone, an output)
+  function systemButton(a, picking) {
+    return h('button', { class: 'btn small' + (picking ? ' on' : ''), onclick: () => (picking ? closeSystemPick() : openSystemPick(a)) }, t('actions.systemPick'));
+  }
+  function systemPicker(a) {
+    return P.systemPicker(ui, v.sysPick, {
+      action: a,
+      current: a.binding,
+      load: loadSystemLists,
+      use: (binding) => { v.sysPick = null; setActionKey(a.id, binding); },
+      cancel: closeSystemPick,
+    });
   }
 
   // "Connector": offered while some installed connector has an action this one can use
@@ -1268,6 +1312,7 @@ function startActionCapture(actionId, step) {
   actionsView.opener = null;
   actionsView.soundPick = null;
   actionsView.webPick = null;
+  actionsView.sysPick = null;
   if (actionsView.macro) actionsView.macro.chooser = null;
   refreshLayout();
   drawActions();
@@ -1284,6 +1329,7 @@ function openMacro(a) {
   actionsView.capture = null;
   actionsView.connPick = null;
   actionsView.webPick = null;
+  actionsView.sysPick = null;
   drawActions();
 }
 function closeMacro() {
@@ -1301,6 +1347,7 @@ function openOpener(a) {
   actionsView.soundPick = null;
   actionsView.connPick = null;
   actionsView.webPick = null;
+  actionsView.sysPick = null;
   drawActions();
   if (actionsView.opener.tab === 'app') loadApps();
 }
@@ -1318,7 +1365,7 @@ function openWebPick(a) {
     headers: b ? b.headers.map((x) => ({ name: x.name, value: x.value || '', secret: !!x.secret, ref: x.secret || null })) : [],
     trying: false, result: null,
   };
-  v.chooser = null; v.macro = null; v.opener = null; v.soundPick = null; v.capture = null; v.connPick = null;
+  v.chooser = null; v.macro = null; v.opener = null; v.soundPick = null; v.capture = null; v.connPick = null; v.sysPick = null;
   drawActions();
 }
 function closeWebPick() {
@@ -1743,7 +1790,7 @@ async function importBackup() {
       h('div', { class: 'label' }, t('backup.actionKeys', { count: s.actionKeys.length })),
       s.riskyActionKeys.length ? h('div', { class: 'warnbox warn' }, t('backup.actionKeysRisky')) : null,
       h('div', { class: 'action-review-list' }, s.actionKeys.map((a) => {
-        const b = a.keys ? { keys: a.keys } : a.macro ? { macro: a.macro } : a.sound ? { sound: a.sound } : a.builtin ? { builtin: a.builtin }
+        const b = a.keys ? { keys: a.keys } : a.macro ? { macro: a.macro } : a.sound ? { sound: a.sound } : a.builtin ? { builtin: a.builtin, ...(a.builtinName ? { app: { name: a.builtinName } } : {}) }
           : a.connector ? { connector: a.connector } : null;
         // A sound named as the backup names it: it may not be in this PC's library yet. A connector's
         // action by the names this PC gives it (the backup keeps no connectors)

@@ -6,6 +6,25 @@ All notable changes to LibreShard are listed here. The format follows
 
 ## [Unreleased]
 
+### The PC's sound
+
+- **A program's volume.** In the Actions window, **System…** lets a slider set the volume of a
+  single program (Spotify, a game, Discord) besides the master volume. The slider follows the
+  program's volume, and the tablet says so when that program isn't playing anything.
+- **Switch the output.** A button can send the sound to other speakers or headphones. It lights
+  up while that output is in use, and the tablet says so when the output isn't connected.
+- **Mute the microphone.** A button can mute and unmute the PC's microphone, and it lights up
+  while the microphone is muted. A shard can make this a default, which the review shows like a key.
+- Works on Windows, and on Linux with PulseAudio or PipeWire. Nothing runs while LibreShard is
+  paused or while a shard limited to some programs is blocked.
+- **In the shard editor**, an action can do **System**, and a slider can set a program's
+  volume. Buttons for the microphone or an output light up for them by default, and **Lights up
+  when** offers "Its action is on". A program or an output is picked on each PC, so a shared
+  panel leaves it out and the other PC picks its own.
+- For shard makers: `{ "builtin": "mic-mute" }` as a default, and `Shard.onState` gives
+  `v.actions` with each of these actions' state, with no permission. Panels use
+  `"state": { "action": true }`. These need LibreShard 0.8.2.
+
 ### Connectors
 
 - A connector can publish up to 250 state values, instead of 100, so the Star Citizen connector

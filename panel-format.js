@@ -42,11 +42,18 @@
 // LibreShard 0.8.0 and ask in permissions.connectors for the connectors whose state they show
 // (connectorsOf).
 //
+// The PC's own targets (0.8.2): an action's default may be { "builtin": "mic-mute" } (a button) or,
+// picked in the editor like a connector's params, { "builtin": "app-volume", "app": { exe, name } }
+// (a slider) or { "builtin": "audio-output", "device": { id, name } } (a button); those that name a
+// program or a device stay in panel.json and become this PC's binding (the manifest has the action
+// without a default). A press or toggle button with "state": { "action": true } is lit while its
+// action is on (the microphone muted, the output in use). Such panels need LibreShard 0.8.2.
+//
 // Format 1 (0.4–0.6) panels, with "key" and "keys" on the buttons, are read as format 2
 // (upgradePanel) and saved as format 2.
 const crypto = require('crypto');
 const { parse, normalize } = require('./keys');
-const { cleanMacro, ID: ACTION_ID, MAX_ACTIONS, BUILTINS, cleanConnector, isTextValue } = require('./actions');
+const { cleanMacro, ID: ACTION_ID, MAX_ACTIONS, BUILTIN_TARGETS, cleanConnector, cleanBuiltin, isTextValue } = require('./actions');
 
 const FORMAT = 2;
 const MIN_APP_VERSION = '0.7.0';
@@ -54,6 +61,8 @@ const MIN_APP_VERSION = '0.7.0';
 const LIVE_APP_VERSION = '0.7.2';
 // What a panel that uses connectors needs
 const CONNECTOR_APP_VERSION = '0.8.0';
+// What a panel that uses the PC's audio targets or action states needs
+const NATIVE_APP_VERSION = '0.8.2';
 const LIMITS = { grid: 24, pages: 50, text: 60, note: 120, actions: MAX_ACTIONS, combo: 64, image: 288, buttonImage: 640, background: 1920, repeat: [50, 1000], duration: [1, 24 * 3600], step: [1, 1000] };
 const ACTION_KINDS = ['keys', 'open', 'sound', 'value'];
 // Widgets work on the tablet alone: they send nothing to the PC and need no permission
@@ -289,7 +298,7 @@ function cleanButton(raw, ctx) {
   if (KEYED.has(b.type) || b.type === 'toggle') b.tapSound = oneOf(TAP_SOUNDS, raw.tapSound);
   if ((b.type === 'press' || b.type === 'toggle') && raw.state !== undefined) {
     b.state = cleanState(raw.state);
-    if (!b.state) warn(`${where}: "state" must be { "connector", "key", "is"? }`);
+    if (!b.state) warn(`${where}: "state" must be { "connector", "key", "is"? } or { "action": true }`);
   }
   Object.assign(b, cleanLook(raw, files));
   b.labelPos = oneOf(LABEL_POS, raw.labelPos);
@@ -303,8 +312,9 @@ function cleanButton(raw, ctx) {
 }
 
 // What a button follows: { connector, key, is? }, `is` a text or a number (lit while the state equals
-// it; without one, while it's true), or undefined
+// it; without one, while it's true), { action: true } (its own action's state, 0.8.2), or undefined
 function cleanState(v) {
+  if (isObject(v) && Object.keys(v).length === 1 && v.action === true) return { action: true };
   if (!isObject(v) || Object.keys(v).some((k) => !['connector', 'key', 'is'].includes(k))) return undefined;
   if (typeof v.connector !== 'string' || !CONNECTOR_ID.test(v.connector) || typeof v.key !== 'string' || !STATE_KEY.test(v.key)) return undefined;
   if (v.is !== undefined && !isTextValue(v.is) && !(typeof v.is === 'number' && Number.isFinite(v.is))) return undefined;
@@ -324,13 +334,18 @@ function cleanAction(raw, warn, where) {
   if (d === undefined) return compact(a);
   // A connector's action (0.8), with what it needs picked in the editor
   const conn = isObject(d) && 'connector' in d ? cleanConnector(d) : null;
+  // One of the PC's own targets, with the program or device picked in the editor (0.8.2)
+  const own = isObject(d) && 'builtin' in d ? cleanBuiltin(d) : null;
+  const ownKind = own && BUILTIN_TARGETS[own.builtin].kind;
   if (kind === 'value') {
     // What it sets: a built-in target, such as the master volume, or a connector's value action
-    if (isObject(d) && Object.keys(d).length === 1 && BUILTINS.includes(d.builtin)) a.default = { builtin: d.builtin };
+    if (ownKind === 'value') a.default = own;
     else if (conn && conn.value === undefined) a.default = conn;
-    else warn(`action "${raw.id}": "default" must be { "builtin": "${BUILTINS.join('" | "')}" } or { "connector", "action", "params"? }`);
+    else warn(`action "${raw.id}": "default" must be { "builtin": "volume" | "app-volume", … } or { "connector", "action", "params"? }`);
   } else if (kind !== 'keys') warn(`action "${raw.id}": an "${kind}" action has no default`);
   else if (conn) a.default = conn;
+  else if (ownKind === 'trigger') a.default = own;
+  else if (isObject(d) && 'builtin' in d) warn(`action "${raw.id}": unknown builtin target`);
   else if (isObject(d) && 'connector' in d) warn(`action "${raw.id}": unknown connector action`);
   else if (typeof d === 'string') {
     a.default = key(d);
@@ -478,6 +493,7 @@ function keysOf(panel) {
 // How actions without a name of their own are named; main passes the user's language
 const NAMES = {
   key: (combo) => combo, macro: 'Macro', open: 'Open', sound: 'Sound', value: 'Slider', connector: (d) => `${d.connector}: ${d.action}`,
+  builtin: (d) => (d.app || d.device ? `${d.builtin}: ${(d.app || d.device).name}` : d.builtin),
   long: (label) => `${label} (long press)`, double: (label) => `${label} (double tap)`,
 };
 
@@ -502,7 +518,7 @@ function actionLabels(panel, names = {}) {
   for (const a of panel.actions) {
     if (a.label) out[a.id] = a.label;
     else if (!out[a.id]) {
-      out[a.id] = a.default?.connector ? n.connector(a.default) : a.kind === 'value' ? n.value : typeof a.default === 'string' ? n.key(a.default) : a.default ? n.macro
+      out[a.id] = a.default?.connector ? n.connector(a.default) : a.default?.builtin && a.kind !== 'value' ? n.builtin(a.default) : a.kind === 'value' ? n.value : typeof a.default === 'string' ? n.key(a.default) : a.default ? n.macro
         : a.kind === 'open' ? n.open : a.kind === 'sound' ? n.sound : a.id;
     }
   }
@@ -532,13 +548,19 @@ function connectorsOf(panel) {
   const ids = new Set();
   for (const p of panel.pages) {
     for (const b of p.buttons) {
-      if (b.state) ids.add(b.state.connector);
+      if (b.state && b.state.connector) ids.add(b.state.connector);
       for (const text of [b.label, b.alt?.label]) for (const m of (text || '').matchAll(CONNECTOR_TEXT)) ids.add(m[1]);
     }
   }
   return [...ids];
 }
 const usesConnectors = (panel) => connectorsOf(panel).length > 0 || panel.actions.some((a) => a.default?.connector);
+// The PC's own targets beyond the master volume, or a button following its action (0.8.2)
+const usesNative = (panel) => panel.actions.some((a) => a.default?.builtin && a.default.builtin !== 'volume')
+  || panel.pages.some((p) => p.buttons.some((b) => b.state?.action));
+// A default with something picked on this PC (a connector's params, a program, a device): the
+// manifest has the action without it, and saving makes it this PC's binding
+const pickedHere = (d) => !!(d && (d.params || d.app || d.device));
 
 // Every image a panel uses (icons and backgrounds of buttons and toggle second states, and the panel background)
 function imagesOf(panel) {
@@ -609,8 +631,9 @@ function copyOfPanel({ id, meta, format }) {
 // The manifest's "actions": every action with a label (actionLabels) and its default
 function manifestActions(panel, names) {
   const labels = actionLabels(panel, names);
-  // A connector action that needs params has no default in the manifest: they're this PC's
-  return panel.actions.map((a) => compact({ id: a.id, label: labels[a.id], kind: a.kind, default: a.default?.params ? undefined : a.default }));
+  // A connector action that needs params, or a program's volume or an output, has no default in the
+  // manifest: what they name is this PC's
+  return panel.actions.map((a) => compact({ id: a.id, label: labels[a.id], kind: a.kind, default: pickedHere(a.default) ? undefined : a.default }));
 }
 
 // `names` (see actionLabels) names the actions that have no name of their own
@@ -626,7 +649,7 @@ function buildShard({ panel, meta = {}, template = {}, names }) {
     description: text(meta.description, 300),
     license: typeof meta.license === 'string' ? meta.license : undefined,
     url: typeof meta.url === 'string' ? meta.url : undefined,
-    minAppVersion: usesConnectors(panel) ? CONNECTOR_APP_VERSION : usesLive(panel) ? LIVE_APP_VERSION : MIN_APP_VERSION,
+    minAppVersion: usesNative(panel) ? NATIVE_APP_VERSION : usesConnectors(panel) ? CONNECTOR_APP_VERSION : usesLive(panel) ? LIVE_APP_VERSION : MIN_APP_VERSION,
     apps: Array.isArray(meta.apps) && meta.apps.length ? meta.apps : undefined,
     tags: Array.isArray(meta.tags) && meta.tags.length ? meta.tags : undefined,
     actions: manifestActions(panel, names),
@@ -645,4 +668,4 @@ function buildShard({ panel, meta = {}, template = {}, names }) {
   };
 }
 
-module.exports = { WIDGETS, LIVE_TOKENS, validatePanel, liveKinds, connectorsOf, upgradePanel, keysOf, actionLabels, actionsOfButton, usesOf, imagesOf, importedImages, imageFile, buildShard, panelId, nextVersion, isOwnPanel, copyName, copyOfPanel, FORMAT, LIMITS, MIN_APP_VERSION };
+module.exports = { WIDGETS, LIVE_TOKENS, validatePanel, liveKinds, connectorsOf, upgradePanel, keysOf, actionLabels, actionsOfButton, usesOf, imagesOf, importedImages, imageFile, buildShard, panelId, nextVersion, isOwnPanel, copyName, copyOfPanel, pickedHere, FORMAT, LIMITS, MIN_APP_VERSION };

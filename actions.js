@@ -34,8 +34,14 @@
 // The user's choices live in <userData>/action-bindings.json: { "shard-id": { "action-id": binding } },
 // where a binding is { "keys": "ctrl+f13" }, { "macro": [steps] }, { "open": { kind, target, name } }
 // (an app, file, folder or web page the user picked on the PC), { "sound": id } (a sound of the PC's
-// library, by its hash: sounds.js), { "builtin": "volume" } (a value action's target) or
+// library, by its hash: sounds.js), { "builtin": "volume" } (one of the PC's own targets, below) or
 // { "none": true } (left unassigned on purpose), or { "connector", "action", "params"?, "value"? }.
+//
+// The PC's own targets (0.7.2, more in 0.8.2): { "builtin": "volume" } (the master volume) and
+// { "builtin": "app-volume", "app": { exe, name } } (a program's volume) take a value action;
+// { "builtin": "audio-output", "device": { id, name } } (makes that output the default) and
+// { "builtin": "mic-mute" } (mutes or unmutes the microphone) take a trigger. What names a program or
+// a device is only picked on the PC, so a manifest's default can only be "volume" or "mic-mute".
 //
 // "Web request" (0.8): { "http": { method, url, headers, body?, name } }, typed only on the PC, like
 // what an "Open" opens: a webhook (Home Assistant, n8n, Node-RED). A header the user marked secret
@@ -56,8 +62,18 @@ const MACRO = { steps: 50, waitMin: 10, waitMax: 5000, waitTotal: 10000, text: 5
 // Text steps are one line of printable text: no control characters (Enter is a keys step)
 const CONTROL = /[\u0000-\u001f\u007f-\u009f]/;
 const KINDS = ['keys', 'open', 'sound', 'value'];
-// The PC's own targets for value actions
-const BUILTINS = ['volume'];
+// The PC's own targets: the kind of action each serves, and what it names (picked on the PC)
+const BUILTIN_TARGETS = {
+  volume: { kind: 'value' },
+  'app-volume': { kind: 'value', names: 'app' },
+  'audio-output': { kind: 'trigger', names: 'device' },
+  'mic-mute': { kind: 'trigger' },
+};
+const BUILTINS = Object.keys(BUILTIN_TARGETS);
+// Targets with a state the tablet gets for the action (0.8.2): on/off, or a value
+const STATEFUL_BUILTINS = ['app-volume', 'audio-output', 'mic-mute'];
+// What a target names: a program's executable (a file name) and a device's id, with a name to show
+const BUILTIN_NAME = { exe: 260, id: 512, name: 100 };
 const VALUE_LIMIT = 1e6; // min and max of a value action stay within ±this
 // Connector bindings (0.8). The same shapes as connectors/manifest.js (not required here: that
 // module needs manifest.js, which needs this one)
@@ -214,8 +230,8 @@ function validateActions(list) {
       if (raw.default !== undefined) {
         // A connector's value action, or (a number only) one of the PC's own targets
         const conn = cleanConnector(raw.default);
-        const d = conn && conn.value === undefined && !conn.params ? conn : !action.options ? cleanBuiltin(raw.default) : null;
-        if (!d) { errors.push(`action "${raw.id}": a "value" action's default must be ${action.options ? '' : `{ "builtin": "${BUILTINS.join('" | "')}" } or `}{ "connector": "…", "action": "…" }`); continue; }
+        const d = conn && conn.value === undefined && !conn.params ? conn : !action.options ? cleanBuiltinDefault(raw.default, 'value') : null;
+        if (!d) { errors.push(`action "${raw.id}": a "value" action's default must be ${action.options ? '' : `{ "builtin": "${defaultBuiltins('value').join('" | "')}" } or `}{ "connector": "…", "action": "…" }`); continue; }
         action.default = d;
       }
     }
@@ -225,7 +241,11 @@ function validateActions(list) {
       const d = cleanConnector(raw.default);
       if (!d || d.params) { errors.push(`action "${raw.id}": a connector default is { "connector": "…", "action": "…", "value"?: … } (params are picked on the PC)`); continue; }
     }
-    const def = kind === 'value' ? { value: action.default } : connDefault ? { value: cleanConnector(raw.default) } : cleanDefault(raw.default);
+    // One of the PC's own triggers as the default (one that names nothing: mic-mute)
+    const builtinDefault = kind === 'keys' && raw.default && typeof raw.default === 'object' && !Array.isArray(raw.default) && 'builtin' in raw.default;
+    if (builtinDefault && !cleanBuiltinDefault(raw.default, 'trigger')) { errors.push(`action "${raw.id}": a builtin default is { "builtin": "${defaultBuiltins('trigger').join('" | "')}" }`); continue; }
+    const def = kind === 'value' ? { value: action.default } : connDefault ? { value: cleanConnector(raw.default) }
+      : builtinDefault ? { value: cleanBuiltinDefault(raw.default, 'trigger') } : cleanDefault(raw.default);
     if (def.error) { errors.push(`action "${raw.id}": ${def.error}`); continue; }
     if (raw.group !== undefined) {
       const group = cleanLabel(raw.group);
@@ -250,8 +270,34 @@ function cleanRange(raw) {
   return { value: { min, max, step } };
 }
 
-// { builtin } naming one of the PC's targets, or null
-const cleanBuiltin = (v) => (v && typeof v === 'object' && !Array.isArray(v) && Object.keys(v).length === 1 && BUILTINS.includes(v.builtin) ? { builtin: v.builtin } : null);
+// A name to show: one line, cut to its limit
+const cleanName = (v) => (typeof v === 'string' ? v.replace(CONTROL, '').trim().slice(0, BUILTIN_NAME.name) : '');
+
+// One of the PC's targets, with what it names: { builtin }, { builtin, app: { exe, name } } or
+// { builtin, device: { id, name } }, or null. A program is its executable's file name, never a path.
+function cleanBuiltin(v) {
+  if (!v || typeof v !== 'object' || Array.isArray(v) || !BUILTINS.includes(v.builtin)) return null;
+  const names = BUILTIN_TARGETS[v.builtin].names;
+  if (Object.keys(v).length !== (names ? 2 : 1)) return null;
+  if (!names) return { builtin: v.builtin };
+  const t = v[names];
+  if (!t || typeof t !== 'object' || Array.isArray(t) || Object.keys(t).some((k) => !['exe', 'id', 'name'].includes(k))) return null;
+  if (names === 'app') {
+    const { exe } = t;
+    if (typeof exe !== 'string' || !exe || exe.length > BUILTIN_NAME.exe || CONTROL.test(exe) || /[\\/]/.test(exe) || t.id !== undefined) return null;
+    return { builtin: v.builtin, app: { exe, name: cleanName(t.name) || exe.replace(/\.exe$/i, '') } };
+  }
+  const { id } = t;
+  if (typeof id !== 'string' || !id || id.length > BUILTIN_NAME.id || CONTROL.test(id) || t.exe !== undefined) return null;
+  return { builtin: v.builtin, device: { id, name: cleanName(t.name) || id } };
+}
+
+// The targets a shard's default may name: those of that kind that name nothing
+const defaultBuiltins = (kind) => BUILTINS.filter((b) => BUILTIN_TARGETS[b].kind === kind && !BUILTIN_TARGETS[b].names);
+const cleanBuiltinDefault = (v, kind) => {
+  const b = cleanBuiltin(v);
+  return b && defaultBuiltins(kind).includes(b.builtin) ? b : null;
+};
 
 // Whether a value is one a value action takes: a number in its range, on one of its steps (with
 // room for floating point), or a text for an action with options (whether it's in the connector's
@@ -273,11 +319,12 @@ function mapRange(from, to, v) {
   return Math.min(to.max, Number((to.min + steps * to.step).toPrecision(12))); // no 0.30000000000000004
 }
 
-// Whether a binding can serve an action of this kind: a value action only goes to a builtin target
-// (a number) or a connector's action (taking the tablet's value, so without a fixed one; a trigger
-// may fix one), and a builtin target serves nothing else. Whether the connector's action itself fits
-// is checked against its manifest (main.js, connectorFits). `options`: the action takes texts.
-const fitsKind = (kind, b, options = false) => (b && b.builtin ? kind === 'value' && !options
+// Whether a binding can serve an action of this kind: a value action only goes to a builtin value
+// target (a number) or a connector's action (taking the tablet's value, so without a fixed one; a
+// trigger may fix one); a builtin target serves its own kind only. Whether the connector's action
+// itself fits is checked against its manifest (main.js, connectorFits). `options`: the action takes texts.
+const fitsKind = (kind, b, options = false) => (b && b.builtin
+  ? (BUILTIN_TARGETS[b.builtin]?.kind === 'value' ? kind === 'value' && !options : !!BUILTIN_TARGETS[b.builtin] && kind !== 'value')
   : b && b.connector ? kind !== 'value' || b.value === undefined : kind !== 'value');
 
 // Whether a connector binding fits the connector's action (its manifest's, connectors/manifest.js):
@@ -393,7 +440,7 @@ function cleanBinding(v) {
 // A binding as one string, to compare and to keep as approved: the combo itself for keys (so what
 // was approved before macros existed still matches), "macro:" and its steps for a macro
 const bindingKey = (b) => (!b ? null : b.keys !== undefined ? b.keys : b.open ? 'open:' + JSON.stringify(b.open) : b.http ? 'http:' + JSON.stringify(b.http)
-  : b.sound ? 'sound:' + b.sound : b.builtin ? 'builtin:' + b.builtin
+  : b.sound ? 'sound:' + b.sound : b.builtin ? 'builtin:' + b.builtin + (b.app ? ':' + b.app.exe.toLowerCase() : b.device ? ':' + b.device.id : '')
     : b.connector ? 'connector:' + JSON.stringify([b.connector, b.action, b.params || null, b.value === undefined ? null : b.value])
       : 'macro:' + JSON.stringify(b.macro));
 
@@ -456,14 +503,15 @@ function resolveActions(actions, { system, bindings = new Map(), approved = {}, 
 }
 
 // What the tablet gets: { actionId: { keys } | { macro: true } | { open: name } | { http: name } | { sound: true } |
-// { builtin: 'volume' } | { connector: id } | null }, null when the action can't run now
+// { builtin, name? } | { connector: id } | null }, null when the action can't run now. A target
+// that names a program or a device gives its name only (never a device's id)
 // (unassigned, its default still waits for approval, or its connector isn't there). A macro's steps,
 // what an action opens (its path or address), a web request (its address, headers and body) and a
 // connector action's params stay on the PC: the
 // tablet only gets a name to show.
 function publicActions(resolved) {
   const pub = (b) => (b.keys !== undefined ? { keys: b.keys } : b.open ? { open: b.open.name } : b.http ? { http: b.http.name } : b.sound ? { sound: true }
-    : b.builtin ? { builtin: b.builtin } : b.connector ? { connector: b.connector } : { macro: true });
+    : b.builtin ? { builtin: b.builtin, ...(b.app || b.device ? { name: (b.app || b.device).name } : {}) } : b.connector ? { connector: b.connector } : { macro: true });
   return Object.fromEntries(resolved.map((a) => [a.id, a.binding && !a.pending && !a.unavailable ? pub(a.binding) : null]));
 }
 
@@ -483,5 +531,6 @@ module.exports = {
   validateActions, currentSystem, resolveDefault, cleanBinding, cleanCombo, cleanMacro, cleanOpen, loadBindings, saveBindings,
   resolveActions, publicActions, conflicts, bindingKey, bindingKeys, bindingTypes, isOpen, valueFits, toPercent, fitsKind,
   cleanConnector, connectorFits, mapRange, isTextValue, cleanHttp,
-  ID, MAX_ACTIONS, HTTP, SECRET_REF, MACRO, OPEN_KINDS, SOUND_ID, SYSTEMS, DESKTOPS, BUILTINS, MAX_TEXT_VALUE,
+  ID, MAX_ACTIONS, HTTP, SECRET_REF, MACRO, OPEN_KINDS, SOUND_ID, SYSTEMS, DESKTOPS, BUILTINS, BUILTIN_TARGETS, STATEFUL_BUILTINS, MAX_TEXT_VALUE,
+  cleanBuiltin, cleanBuiltinDefault, defaultBuiltins,
 };

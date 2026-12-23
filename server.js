@@ -9,7 +9,7 @@ const { parse, normalize, unavailable, withLayout } = require('./keys');
 const { hostAllowed, isLoopback, isPrivateAddress } = require('./net');
 const { Pairing, Devices, RateLimiter, cleanName, safeEqual } = require('./pairing');
 const { ShardStore } = require('./shard-store');
-const { ID: ACTION_ID, valueFits, toPercent, mapRange, isTextValue } = require('./actions');
+const { ID: ACTION_ID, valueFits, toPercent, mapRange, isTextValue, STATEFUL_BUILTINS } = require('./actions');
 const BUTTONS = ['left', 'right', 'middle']; // mouse buttons, as pointer.js names them
 const { appLabel, appMatches, exeKey, isSelfApp } = require('./focus/apps');
 const i18n = require('./i18n');
@@ -34,6 +34,7 @@ const MAX_HELD = 10; // combos held at once per connection
 const STEP_GAP_MS = 30; // between a macro's steps, so each one lands before the next
 const WAIT_SLICE_MS = 50; // a macro's waits are cut into slices, so pausing stops it at once
 const OPEN_EVERY_MS = 1000; // an "open" action runs at most once a second, so a repeating button can't open 20 windows
+const BUILTIN_EVERY_MS = 300; // one of the PC's own triggers (the microphone…) at most this often per action
 const MAX_FIELD = 64; // length of "shard" and "keys"
 const TAP_WHERE = ['none', 'pc', 'tablet']; // where the sound on tap plays
 const ALLOW_WINDOW_MS = 60000; // how long after a block the tablet may answer "allow here too"
@@ -190,7 +191,13 @@ function cleanCarry(carry) {
 //   with permissions.connectors ({ has, action, invoke, values, watch }). Without one, those actions
 //   fail and shards read no connector.
 // - targets: the PC's own targets for value actions, { volume: async (level 0–100) → { ok } or
-//   { ok: false, reason } } (main.js: live/volume-*.js). Without one, setting it fails.
+//   { ok: false, reason }, 'app-volume': async (level, binding) → the same } (main.js:
+//   live/volume-*.js, live/audio.js). Without one, setting it fails.
+// - triggers: the PC's own targets for triggers (0.8.2), { 'audio-output' | 'mic-mute': async
+//   (binding) → { ok } or { ok: false, reason } } (main.js: live/audio.js). Without one, they fail.
+// - actionStates: live/audio.js createActionStates(), the state of actions bound to those targets
+//   ({ watch, ready, of, refresh }), sent with live data to the shard that has them open. Without one,
+//   tablets get no action states.
 // - log: where events and errors go (log.js); by default nowhere. Never device names, IPs or keys typed.
 // The returned server also has releaseAll(), setPaused(on) and isPaused().
 function startServer({
@@ -201,7 +208,7 @@ function startServer({
   fixedUrl = () => null, moveTtlMs = MOVE_TTL_MS, pcId = null,
   confirmTimeoutMs = CONFIRM_TIMEOUT_MS, onShardOpened, layoutModifiers, textInput, opener = async () => ({ ok: false, reason: 'failed' }), webRequest = async () => ({ ok: false, reason: 'network' }),
   player = { play: async () => ({ ok: false, reason: 'failed' }), stopAll: () => {} },
-  tapSound = () => null, liveData = null, targets = {}, pointer, isOverSelf = () => false, connectors = null,
+  tapSound = () => null, liveData = null, targets = {}, triggers = {}, actionStates = null, pointer, isOverSelf = () => false, connectors = null,
 }) {
   const warnOnce = once(log);
   // The sound on tap as tablets get it: they only play built-in sounds, so a library one is "tap" there
@@ -365,6 +372,7 @@ function startServer({
   let paused = false;
   let pauseCount = 0; // pauses so far: a running macro stops if this changes
   const lastOpen = new Map(); // "shard\naction" → when it last opened something
+  const lastBuiltin = new Map(); // "shard\naction" → when one of the PC's own triggers last ran
 
   const broadcast = (obj) => {
     const data = JSON.stringify(obj);
@@ -393,7 +401,8 @@ function startServer({
   };
   const onShards = () => { broadcast({ type: 'shards-changed' }); updateFocusPolling(); refreshWatches(); };
   const onSettings = (id, values) => broadcast({ type: 'settings', shard: id, values });
-  const onActions = (id, actions) => broadcast({ type: 'actions', shard: id, actions });
+  // Rebinding an action may start or stop following its state
+  const onActions = (id, actions) => { broadcast({ type: 'actions', shard: id, actions }); refreshWatches(); };
   const onFiles = (id) => broadcast({ type: 'shard-files-changed', shard: id });
   devices.on('removed', onRemoved);
   store.on('change', onShards);
@@ -480,6 +489,11 @@ function startServer({
   // stays open on that connection; a pause doesn't stop it (reading acts on nothing).
   const liveKindsOf = (shard) => (liveData && shard ? [...shard.liveKinds] : []);
   const connectorsOf = (shard) => (connectors && shard ? [...(shard.connectors || [])] : []);
+  // The shard's actions with a state of their own (0.8.2): approved, bound to one of the PC's targets
+  // that has one. Their state needs no permission: the shard only learns about its own actions.
+  const statefulOf = (shard) => (actionStates && shard ? [...shard.actionMap.values()]
+    .filter((a) => a.binding && !a.pending && STATEFUL_BUILTINS.includes(a.binding.builtin)) : []);
+  const statefulKey = (list) => JSON.stringify(list.map((a) => [a.id, a.binding, a.min, a.max, a.step]));
   function stopWatch(c) {
     if (!c.watch) return;
     c.watch.stop();
@@ -490,18 +504,21 @@ function startServer({
     stopWatch(c);
     const kinds = liveKindsOf(shard);
     const ids = connectorsOf(shard);
-    if (!kinds.length && !ids.length) return;
-    // Live data waits for its first values (live/index.js); connectors have theirs at once
-    const w = { shard: shard.id, kinds, ids, last: 0, timer: null, ready: !kinds.length };
+    const stateful = statefulOf(shard);
+    if (!kinds.length && !ids.length && !stateful.length) return;
+    // Live data and action states wait for their first values (live/index.js, live/audio.js);
+    // connectors have theirs at once
+    const w = { shard: shard.id, kinds, ids, stateful: statefulKey(stateful), last: 0, timer: null, ready: !kinds.length, statesReady: !stateful.length };
     const flush = () => {
       w.timer = null;
       if (c.watch !== w) return;
       w.last = Date.now();
       const values = { ...(kinds.length ? liveData.values(kinds) : {}), ...(ids.length ? connectors.values(ids) : {}) };
+      if (stateful.length) values.actions = actionStates.of(stateful);
       if (c.ws.readyState === c.ws.OPEN) c.ws.send(JSON.stringify({ type: 'state', shard: w.shard, values }));
     };
     const changed = () => {
-      if (!w.ready || w.timer || c.watch !== w) return;
+      if (!w.ready || !w.statesReady || w.timer || c.watch !== w) return;
       const wait = w.last + STATE_EVERY_MS - Date.now();
       if (wait <= 0) flush(); else w.timer = setTimeout(flush, wait);
     };
@@ -509,8 +526,9 @@ function startServer({
     const stops = [];
     if (kinds.length) stops.push(liveData.watch(kinds, () => { w.ready = true; changed(); }));
     if (ids.length) stops.push(connectors.watch(ids, changed));
+    if (stateful.length) stops.push(actionStates.watch(() => { w.statesReady = true; changed(); }));
     w.stop = () => stops.forEach((stop) => stop());
-    if (!kinds.length) queueMicrotask(changed);
+    if (!kinds.length && !stateful.length) queueMicrotask(changed);
   }
   // The shards changed (approved, updated, disabled): each watch follows what its shard may read now.
   // A shard that may read nothing any more gets empty values.
@@ -520,9 +538,10 @@ function startServer({
       const shard = store.get(c.watch.shard);
       const kinds = liveKindsOf(shard);
       const ids = connectorsOf(shard);
-      if (kinds.join() === c.watch.kinds.join() && ids.join() === c.watch.ids.join()) continue;
+      const stateful = statefulOf(shard);
+      if (kinds.join() === c.watch.kinds.join() && ids.join() === c.watch.ids.join() && statefulKey(stateful) === c.watch.stateful) continue;
       const id = c.watch.shard;
-      if (kinds.length || ids.length) startWatch(c, shard);
+      if (kinds.length || ids.length || stateful.length) startWatch(c, shard);
       else {
         stopWatch(c);
         if (c.ws.readyState === c.ws.OPEN) c.ws.send(JSON.stringify({ type: 'state', shard: id, values: {} }));
@@ -732,6 +751,33 @@ function startServer({
       }).catch((e) => log.error('connector-action-failed', { shard: shard.id, error: e }));
     }
 
+    // One of the PC's own triggers (0.8.2): the default output, the microphone. The same checks as a
+    // sound (no key reaches the window in front), at most once every BUILTIN_EVERY_MS per action.
+    // The action's state is read again at once, so its button follows without waiting.
+    async function startBuiltin(shard, actionId, action, msg) {
+      const b = action.binding;
+      if (action.kind === 'value') return; // a value action takes 'set'
+      const key = shard.id + '\n' + actionId;
+      const now = Date.now();
+      if (now - (lastBuiltin.get(key) || 0) < BUILTIN_EVERY_MS) return;
+      lastBuiltin.set(key, now);
+      const run = triggers[b.builtin];
+      if (typeof run !== 'function') return send({ type: 'error', code: 'builtin-failed', builtin: b.builtin, reason: 'unavailable' });
+      const block = await frontBlock(shard, '', { appsOnly: true });
+      if (block) return send(block);
+      tapFeedback(shard, msg);
+      let r;
+      try { r = await run(b); } catch (e) {
+        log.error('builtin-failed', { shard: shard.id, builtin: b.builtin, error: e });
+        r = { ok: false, reason: 'failed' };
+      }
+      actionStates?.refresh?.();
+      if (r && r.ok) return;
+      const reason = (r && r.reason) || 'failed';
+      log.info('builtin-failed', { shard: shard.id, builtin: b.builtin, reason });
+      send({ type: 'error', code: 'builtin-failed', builtin: b.builtin, reason, ...(b.device ? { name: b.device.name } : {}) });
+    }
+
     // Value actions ('set', 0.7.2): a slider sends many values. Only the latest of each action is
     // kept, and they're applied one at a time beside the queue, so a slow target never holds the
     // messages behind it.
@@ -791,14 +837,17 @@ function startServer({
       const block = await frontBlock(shard, '', { appsOnly: true });
       if (block) return notice(shardId, block);
       let r;
-      try { r = await target(toPercent(action, value)); } catch (e) {
+      try { r = await target(toPercent(action, value), action.binding); } catch (e) {
         log.error('set-failed', { shard: shardId, error: e });
         r = { ok: false, reason: 'failed' };
       }
-      if (r && r.ok) return liveData?.refresh?.(action.binding.builtin);
+      if (r && r.ok) {
+        if (action.binding.builtin === 'volume') liveData?.refresh?.('volume'); else actionStates?.refresh?.();
+        return;
+      }
       const reason = (r && r.reason) || 'failed';
       warnOnce('set-failed', { shard: shardId, reason });
-      notice(shardId, { type: 'error', code: 'set-failed', reason });
+      notice(shardId, { type: 'error', code: 'set-failed', reason, ...(action.binding.app ? { name: action.binding.app.name } : {}) });
     }
 
     async function setConnector(shard, action, value) {
@@ -1057,7 +1106,7 @@ function startServer({
       if (msg.type === 'watch') {
         if (!validField(msg.shard) || msg.shard !== c.open) return;
         const shard = store.get(msg.shard);
-        if (liveKindsOf(shard).length || connectorsOf(shard).length) startWatch(c, shard);
+        if (liveKindsOf(shard).length || connectorsOf(shard).length || statefulOf(shard).length) startWatch(c, shard);
         return;
       }
 
@@ -1124,6 +1173,7 @@ function startServer({
         if (action.binding.http) return startHttp(shard, msg.action, action.binding.http, msg);
         if (action.binding.sound) return startSound(shard, action.binding.sound, msg);
         if (action.binding.connector) return startConnector(shard, action, msg);
+        if (action.binding.builtin) return startBuiltin(shard, msg.action, action, msg);
         combo = action.binding.keys;
       } else {
         combo = normalize(msg.keys);

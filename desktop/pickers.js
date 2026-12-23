@@ -217,5 +217,44 @@
         h('button', { class: 'btn small primary', disabled: !ready, onclick: use }, t('actions.connectorUse'))));
   }
 
-  root.Pickers = { fold, chooser, macroEditor, openerState, opener, soundPicker, connectorServes, connectorPicker };
+  // "System" (0.8.2): the PC's own targets. For a value action (a slider) the master volume and the
+  // volume of a program that has sound now; for a button, muting the microphone and making an
+  // output the default. `p` is the picker's state: { apps, outputs } (null while loading).
+  // opts: { action (the shard's: { kind, options }), current (its binding), load() (the lists
+  // again), use(binding), cancel() }
+  function systemPicker(ui, p, opts) {
+    const { h, t } = ui;
+    const cur = opts.current || {};
+    const item = (label, on, binding, hint) => h('div', { class: 'sound-item' + (on ? ' current' : '') },
+      h('span', { class: 'grow' }, label, hint ? h('span', { class: 'hint small' }, ' · ' + hint) : null),
+      h('button', { class: 'btn small primary', onclick: () => opts.use(binding) }, t('actions.use')));
+    const loading = (list) => (list === null ? h('div', { class: 'hint small' }, t('system.loading')) : null);
+    let body;
+    if (opts.action.kind === 'value') {
+      body = [
+        h('div', { class: 'sound-list' }, item(t('builtin.volume'), cur.builtin === 'volume', { builtin: 'volume' })),
+        h('div', { class: 'hint small' }, t('system.appsHint')),
+        loading(p.apps),
+        p.apps && !p.apps.length ? h('div', { class: 'hint small' }, t('system.noApps')) : null,
+        p.apps && p.apps.length ? h('div', { class: 'sound-list' }, p.apps.map((x) => item(x.name, cur.builtin === 'app-volume' && cur.app.exe.toLowerCase() === x.exe.toLowerCase(),
+          { builtin: 'app-volume', app: { exe: x.exe, name: x.name } }, x.name.toLowerCase() === x.exe.replace(/\.exe$/i, '').toLowerCase() ? '' : x.exe))) : null,
+      ];
+    } else {
+      body = [
+        h('div', { class: 'sound-list' }, item(t('builtin.mic-mute'), cur.builtin === 'mic-mute', { builtin: 'mic-mute' }, t('system.micHint'))),
+        h('div', { class: 'hint small' }, t('system.outputsHint')),
+        loading(p.outputs),
+        p.outputs && !p.outputs.length ? h('div', { class: 'hint small' }, t('system.noOutputs')) : null,
+        p.outputs && p.outputs.length ? h('div', { class: 'sound-list' }, p.outputs.map((x) => item(x.name, cur.builtin === 'audio-output' && cur.device.id === x.id,
+          { builtin: 'audio-output', device: { id: x.id, name: x.name } }, x.default ? t('system.inUse') : ''))) : null,
+      ];
+    }
+    return h('div', { class: 'ed-chooser sound-picker' },
+      body,
+      h('div', { class: 'row' },
+        h('button', { class: 'btn small', onclick: opts.load }, t('system.refresh')),
+        h('button', { class: 'btn small', onclick: opts.cancel }, t('action.cancel'))));
+  }
+
+  root.Pickers = { fold, chooser, macroEditor, openerState, opener, soundPicker, connectorServes, connectorPicker, systemPicker };
 })(this);
