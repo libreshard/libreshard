@@ -589,7 +589,7 @@ Two side effects: `mask-image` with a file from the shard may fail (embed masks 
   files are MIT-0, so copying them adds no obligations.
 - **Respect other people's material.** Only include images, logos, icons, fonts and sounds you have
   the right to share. Game fan kits and icon packs often allow personal use but not redistribution:
-  the [SC MFD](https://github.com/libreshard/libreshard-sc-mfd) game shard draws its own
+  the [SC MFD](https://github.com/libreshard/gallery-shards/tree/main/sc-mfd) game shard draws its own
   icons and uses no game artwork for that reason.
 - **Name it clearly.** "Photo tools for LibreShard" is fine; see [TRADEMARKS.md](../TRADEMARKS.md).
 - **Selling it?** See [Selling your shard](selling-shards.md): a license to start from, where to sell,
