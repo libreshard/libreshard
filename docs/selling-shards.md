@@ -34,7 +34,7 @@ gallery.
   commercial use and redistribution. Game fan kits often allow personal or non-commercial use only.
 - **Games and programs have their own rules.** Read the fan content or trademark policy of the game
   or program your shard is for before selling something with its name or look. Drawing your own
-  icons, as the [SC MFD](https://github.com/libreshard/libreshard-sc-mfd) does, avoids most problems.
+  icons, as the [SC MFD](https://github.com/libreshard/gallery-shards/tree/main/sc-mfd) does, avoids most problems.
 - **Name it clearly.** "MFD for LibreShard" is fine; nothing that suggests it's official or made by
   LibreShard (see [TRADEMARKS.md](../TRADEMARKS.md)).
 - **The template and LibreShard's base files are MIT-0:** you can use them in a closed, paid shard,
